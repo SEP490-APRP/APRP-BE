@@ -2062,27 +2062,12 @@ public class OrderServiceImpl implements OrderService {
     }
 
     /**
-     * Quy đổi đơn vị tính của nông sản sang kilôgam (kg)
+     * Quy đổi đơn vị tính của nông sản sang kilôgam (kg).
+     * Hệ thống đã chuẩn hoá toàn bộ sản phẩm theo đơn vị kg (1 đơn vị = 1 kg),
+     * tránh phát sinh số lẻ (0.4, 0.5, 1.2...) khi tính cân nặng giải cứu & phí ship.
      */
     private BigDecimal getKgPerUnit(String unit) {
-        if (unit == null || unit.isBlank()) {
-            return BigDecimal.valueOf(1.0);
-        }
-        String u = unit.trim().toLowerCase();
-        if (u.contains("kg") || u.contains("kilogram") || u.contains("ký") || u.contains("kí")) {
-            return BigDecimal.valueOf(1.0);
-        } else if (u.contains("gram") || u.equals("g")) {
-            return BigDecimal.valueOf(0.001);
-        } else if (u.contains("bó") || u.contains("bo")) {
-            return BigDecimal.valueOf(0.4);
-        } else if (u.contains("túi") || u.contains("gói") || u.contains("khay") || u.contains("tui") || u.contains("goi")) {
-            return BigDecimal.valueOf(0.5);
-        } else if (u.contains("trái") || u.contains("quả") || u.contains("qua") || u.contains("trai")) {
-            return BigDecimal.valueOf(1.2);
-        } else if (u.contains("hộp") || u.contains("phần") || u.contains("hop") || u.contains("phan")) {
-            return BigDecimal.valueOf(0.5);
-        }
-        return BigDecimal.valueOf(1.0);
+        return BigDecimal.ONE;
     }
 
     /**
