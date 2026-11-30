@@ -47,3 +47,16 @@ capnong:
     window-days: ${CAPNONG_REFERRAL_WINDOW_DAYS:7}
     # Giới hạn số lượt nhấp được ghi nhận từ 1 IP trong 1 phút
     click-rate-limit-per-ip: ${CAPNONG_REFERRAL_CLICK_RATE_LIMIT:10}
+  shipping:
+    # Cước ship lẻ theo khoảng cách (VND)
+    fee-under-5km: ${CAPNONG_SHIP_FEE_UNDER_5KM:18000}
+    fee-5-to-10km: ${CAPNONG_SHIP_FEE_5_TO_10KM:25000}
+    fee-per-km-over-10: ${CAPNONG_SHIP_FEE_PER_KM_OVER_10:4500}
+    default-fee: ${CAPNONG_SHIP_DEFAULT_FEE:18000}
+    # Phụ phí cân nặng theo bậc (VND) — miễn phí <= free-weight-kg
+    free-weight-kg: ${CAPNONG_SHIP_FREE_WEIGHT_KG:10}
+    surcharge-10-to-20kg: ${CAPNONG_SHIP_SURCHARGE_10_20KG:5000}
+    surcharge-20-to-35kg: ${CAPNONG_SHIP_SURCHARGE_20_35KG:10000}
+    surcharge-35-to-60kg: ${CAPNONG_SHIP_SURCHARGE_35_60KG:15000}
+    surcharge-over-60-base: ${CAPNONG_SHIP_SURCHARGE_OVER_60_BASE:20000}
+    surcharge-per-10kg-over-60: ${CAPNONG_SHIP_SURCHARGE_PER_10KG_OVER_60:3000}

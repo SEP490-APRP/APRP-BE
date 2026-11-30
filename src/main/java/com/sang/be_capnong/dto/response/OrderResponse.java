@@ -44,6 +44,7 @@ public class OrderResponse {
     Double shopLongitude;
     Double distanceKm;
     BigDecimal rescuedWeight;
+    BigDecimal totalWeightKg;
     BigDecimal refundAmount;
     /** Phần đã trả bằng ví người mua */
     BigDecimal walletPaidAmount;

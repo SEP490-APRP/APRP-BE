@@ -32,6 +32,9 @@ public class CheckoutPreviewResponse {
         int shopId;
         String shopName;
         BigDecimal goodsAmount;
+        BigDecimal totalWeightKg;
+        BigDecimal baseDistanceFee;
+        BigDecimal weightSurcharge;
         BigDecimal shippingFee;
         BigDecimal voucherDiscount;
         BigDecimal totalAmount;

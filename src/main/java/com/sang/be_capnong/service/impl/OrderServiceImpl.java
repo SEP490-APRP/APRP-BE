@@ -665,15 +665,23 @@ public class OrderServiceImpl implements OrderService {
                     .reduce(BigDecimal.ZERO, BigDecimal::add)
                 .setScale(0, java.math.RoundingMode.HALF_UP);
 
+            BigDecimal shopWeightKg = calculateWeightFromDetails(details);
+            BigDecimal baseDistanceFee;
+            BigDecimal weightSurcharge;
             BigDecimal shippingFee;
             try {
                 ShippingFeeRequest feeReq = new ShippingFeeRequest();
                 feeReq.setShopId(shop.getId());
                 feeReq.setBuyerAddress(shippingAddress);
+                feeReq.setTotalWeightKg(shopWeightKg);
                 ShippingFeeResponse feeRes = shippingFeeService.calculateShippingFee(feeReq);
-                shippingFee = (feeRes != null && feeRes.getShippingFee() != null) ? feeRes.getShippingFee() : BigDecimal.valueOf(15_000);
+                shippingFee = (feeRes != null && feeRes.getShippingFee() != null) ? feeRes.getShippingFee() : BigDecimal.valueOf(18_000);
+                baseDistanceFee = (feeRes != null && feeRes.getBaseDistanceFee() != null) ? feeRes.getBaseDistanceFee() : shippingFee;
+                weightSurcharge = (feeRes != null && feeRes.getWeightSurcharge() != null) ? feeRes.getWeightSurcharge() : BigDecimal.ZERO;
             } catch (Exception e) {
-                shippingFee = BigDecimal.valueOf(15_000);
+                shippingFee = BigDecimal.valueOf(18_000);
+                baseDistanceFee = shippingFee;
+                weightSurcharge = BigDecimal.ZERO;
             }
 
             totalGoodsAmount = totalGoodsAmount.add(shopGoodsAmount);
@@ -708,6 +716,9 @@ public class OrderServiceImpl implements OrderService {
                 .shopId(shop.getId())
                 .shopName(shop.getShopName() != null ? shop.getShopName() : shop.getFullName())
                 .goodsAmount(shopGoodsAmount)
+                .totalWeightKg(shopWeightKg)
+                .baseDistanceFee(baseDistanceFee)
+                .weightSurcharge(weightSurcharge)
                 .shippingFee(shippingFee)
                 .voucherDiscount(BigDecimal.ZERO)
                 .items(itemResponses)
@@ -2032,6 +2043,7 @@ public class OrderServiceImpl implements OrderService {
                 .shippingLongitude(destLng)
                 .distanceKm(distanceKm)
                 .rescuedWeight(order.getRescuedWeight())
+                .totalWeightKg(order.getRescuedWeight() != null ? order.getRescuedWeight() : calculateWeightFromDetails(details))
                 .refundAmount(order.getRefundAmount())
                 .codReservedAmount(order.getCodReservedAmount())
                 .deliveredAt(order.getDeliveredAt())
@@ -2080,6 +2092,13 @@ public class OrderServiceImpl implements OrderService {
         List<OrderDetail> details = (order.getOrderDetails() != null && !order.getOrderDetails().isEmpty())
                 ? order.getOrderDetails()
                 : orderDetailRepository.findByOrder_OrderId(order.getOrderId());
+        return calculateWeightFromDetails(details);
+    }
+
+    /**
+     * Tính tổng khối lượng (kg) từ danh sách chi tiết đơn hàng (PRODUCT, MYSTERY_BOX, BUILD_COMBO)
+     */
+    private BigDecimal calculateWeightFromDetails(List<OrderDetail> details) {
 
         if (details == null || details.isEmpty()) {
             return BigDecimal.ZERO;
