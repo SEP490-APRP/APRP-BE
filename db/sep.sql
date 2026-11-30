@@ -146,7 +146,7 @@ CREATE TABLE IF NOT EXISTS products (
     shop_id INT NOT NULL,
     category_id INT,
     product_name VARCHAR(255) NOT NULL,
-    unit VARCHAR(50),
+    unit VARCHAR(50) DEFAULT 'kg',
     origin VARCHAR(100),
     selling_price DECIMAL(18,2) NOT NULL,
     stock_quantity INT NOT NULL DEFAULT 0,
@@ -942,36 +942,36 @@ ON DUPLICATE KEY UPDATE name=VALUES(name), description=VALUES(description);
 -- 3.4 PRODUCTS (ĐƯỢC GẮN VỚI SHOP 4 VÀ SHOP 5)
 INSERT INTO products (product_id, shop_id, category_id, product_name, unit, selling_price, stock_quantity, description, status, expiry_date, discount_percent) VALUES
 -- Shop 1 (id: 4) - Vườn Đà Lạt
-(101, 4, 1, 'Rau muống sạch Đà Lạt', 'bó', 12000, 100, 'Rau muống tươi xanh ngọn non mướt, thu hoạch sáng sớm từ vườn hữu cơ Đà Lạt.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 5 DAY), 0),
-(102, 4, 1, 'Cải ngọt tươi giòn', 'bó', 15000, 80, 'Cải ngọt trồng theo hướng hữu cơ, lá mướt xanh không dập nát, phù hợp xào nấu canh.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 4 DAY), 10),
-(103, 4, 1, 'Xà lách mỡ giòn ngọt', 'túi', 18000, 60, 'Xà lách mỡ tươi rửa sạch ăn sống ngay, thích hợp làm salad giải nhiệt.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 6 DAY), 0),
-(104, 4, 1, 'Cải bó xôi (Spinach)', 'túi', 22000, 50, 'Cải bó xôi giàu sắt và dinh dưỡng cho bé và cả gia đình.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 5 DAY), 0),
+(101, 4, 1, 'Rau muống sạch Đà Lạt', 'kg', 12000, 100, 'Rau muống tươi xanh ngọn non mướt, thu hoạch sáng sớm từ vườn hữu cơ Đà Lạt.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 5 DAY), 0),
+(102, 4, 1, 'Cải ngọt tươi giòn', 'kg', 15000, 80, 'Cải ngọt trồng theo hướng hữu cơ, lá mướt xanh không dập nát, phù hợp xào nấu canh.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 4 DAY), 10),
+(103, 4, 1, 'Xà lách mỡ giòn ngọt', 'kg', 18000, 60, 'Xà lách mỡ tươi rửa sạch ăn sống ngay, thích hợp làm salad giải nhiệt.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 6 DAY), 0),
+(104, 4, 1, 'Cải bó xôi (Spinach)', 'kg', 22000, 50, 'Cải bó xôi giàu sắt và dinh dưỡng cho bé và cả gia đình.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 5 DAY), 0),
 (105, 4, 2, 'Cà rốt Đà Lạt hữu cơ', 'kg', 25000, 120, 'Cà rốt vỏ cam tự nhiên, ngọt đậm vị củ tươi vừa nhổ, giàu beta-carotene.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 14 DAY), 5),
 (106, 4, 2, 'Khoai tây vàng Đà Lạt', 'kg', 30000, 90, 'Khoai tây bùi thơm, ruột vàng ruộm, vỏ mỏng không sâu mọt.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 20 DAY), 0),
 (107, 4, 2, 'Khoai lang mật tím', 'kg', 28000, 75, 'Khoai lang mật tím dẻo ngọt, nướng hoặc hấp thơm lừng.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 15 DAY), 0),
 (108, 4, 3, 'Cà chua bi ngọt mọng nước', 'kg', 35000, 60, 'Cà chua chín cây đỏ mọng, giàu vitamin C và chất chống oxy hóa lycopene.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 7 DAY), 0),
 (109, 4, 3, 'Dâu tây giống Nhật Đà Lạt', 'kg', 180000, 30, 'Dâu tây đỏ mọng hái sáng sớm tại nhà kính Đà Lạt, ngọt thanh chua nhẹ.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 3 DAY), 15),
-(209, 4, 5, 'Nấm đùi gà hữu cơ Đà Lạt', 'khay', 32000, 80, 'Nấm đùi gà thịt dày dai ngọt, giàu đạm thực vật và khoáng chất, tuyệt hảo cho món xào nướng lẩu.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 7 DAY), 0),
-(210, 4, 5, 'Nấm rơm tươi Đồng Nai', 'khay', 28000, 60, 'Nấm rơm tròn búp tươi ngon, vị ngọt thanh tự nhiên, phù hợp nấu súp, canh chay, kho quẹt.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 4 DAY), 0),
-(211, 4, 5, 'Đậu hũ non organic đậu nành', 'hộp', 14000, 100, 'Đậu hũ non mềm mịn béo ngậy từ 100% đậu nành không biến đổi gen, giàu protein thực vật.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 6 DAY), 0),
+(209, 4, 5, 'Nấm đùi gà hữu cơ Đà Lạt', 'kg', 32000, 80, 'Nấm đùi gà thịt dày dai ngọt, giàu đạm thực vật và khoáng chất, tuyệt hảo cho món xào nướng lẩu.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 7 DAY), 0),
+(210, 4, 5, 'Nấm rơm tươi Đồng Nai', 'kg', 28000, 60, 'Nấm rơm tròn búp tươi ngon, vị ngọt thanh tự nhiên, phù hợp nấu súp, canh chay, kho quẹt.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 4 DAY), 0),
+(211, 4, 5, 'Đậu hũ non organic đậu nành', 'kg', 14000, 100, 'Đậu hũ non mềm mịn béo ngậy từ 100% đậu nành không biến đổi gen, giàu protein thực vật.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 6 DAY), 0),
 (214, 4, 4, 'Bông cải xanh (Broccoli) Đà Lạt', 'kg', 38000, 70, 'Bông cải xanh đậm màu tươi giòn, giàu chất chống oxy hóa và chất xơ cao.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 6 DAY), 0),
 (217, 4, 2, 'Bí ngòi xanh Đà Lạt', 'kg', 26000, 65, 'Bí ngòi xanh vỏ bóng giòn ngọt, ít calo giàu nước, phù hợp xào tỏi hoặc nấu canh.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 7 DAY), 0),
 (218, 4, 3, 'Ớt chuông đỏ ngọt Đà Lạt', 'kg', 42000, 55, 'Ớt chuông đỏ dày cùi giòn ngọt, giàu vitamin C gấp 3 lần cam, lý tưởng làm salad.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 8 DAY), 0),
 
 -- Shop 2 (id: 5) - Vườn Miền Tây
-(201, 5, 1, 'Rau ngót vườn hữu cơ', 'bó', 10000, 80, 'Rau ngót lá nhỏ xanh đậm, nấu canh thịt bằm ngọt mát.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 4 DAY), 0),
-(202, 5, 1, 'Mồng tơi ngọn non', 'bó', 10000, 90, 'Mồng tơi xanh non, thích hợp nấu canh cua rau đay mồng tơi thanh mát.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 3 DAY), 0),
+(201, 5, 1, 'Rau ngót vườn hữu cơ', 'kg', 10000, 80, 'Rau ngót lá nhỏ xanh đậm, nấu canh thịt bằm ngọt mát.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 4 DAY), 0),
+(202, 5, 1, 'Mồng tơi ngọn non', 'kg', 10000, 90, 'Mồng tơi xanh non, thích hợp nấu canh cua rau đay mồng tơi thanh mát.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 3 DAY), 0),
 (203, 5, 2, 'Bí đỏ hồ lô dẻo ngọt', 'kg', 22000, 70, 'Bí đỏ hồ lô hạt lép thịt dày, giàu vitamin A, nấu chè hầm canh đều ngon.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 30 DAY), 0),
 (204, 5, 2, 'Củ cải trắng tươi mát', 'kg', 18000, 85, 'Củ cải trắng vị ngọt giòn thanh, dùng muối dưa, nấu súp hầm xương.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 10 DAY), 0),
 (205, 5, 3, 'Bưởi da xanh Bến Tre', 'kg', 65000, 50, 'Bưởi da xanh tép hồng mọng nước, vị ngọt thanh không chua, múi tróc vỏ.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 20 DAY), 0),
 (206, 5, 3, 'Cam sành Tiền Giang', 'kg', 35000, 150, 'Cam sành vỏ mỏng mọng nước, vị chua ngọt tự nhiên giàu vitamin C giải khát.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 12 DAY), 0),
 (207, 5, 3, 'Xoài cát Hòa Lộc Tiền Giang', 'kg', 85000, 40, 'Xoài cát Hòa Lộc nức tiếng thịt vàng ươm, thơm ngát, vị ngọt đậm đà.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 8 DAY), 10),
 (208, 5, 3, 'Dưa hấu ruột đỏ ngọt lịm', 'kg', 14000, 180, 'Dưa hấu vỏ mỏng ruột đỏ đặc ruột, ngọt lịm giải nhiệt.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 14 DAY), 0),
-(212, 5, 6, 'Hạt sen tươi Đồng Tháp Mười', 'gói', 45000, 50, 'Hạt sen tươi bỏ tâm không đắng, vị bùi bở thơm mát, bổ tâm an thần, tốt cho giấc ngủ.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 10 DAY), 0),
-(213, 5, 2, 'Bắp ngọt vàng Tiền Giang', 'trái', 12000, 120, 'Bắp ngọt hạt đều căng mọng, vị ngọt tự nhiên đậm đà, luộc hay nấu canh đều ngon.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 8 DAY), 0),
+(212, 5, 6, 'Hạt sen tươi Đồng Tháp Mười', 'kg', 45000, 50, 'Hạt sen tươi bỏ tâm không đắng, vị bùi bở thơm mát, bổ tâm an thần, tốt cho giấc ngủ.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 10 DAY), 0),
+(213, 5, 2, 'Bắp ngọt vàng Tiền Giang', 'kg', 12000, 120, 'Bắp ngọt hạt đều căng mọng, vị ngọt tự nhiên đậm đà, luộc hay nấu canh đều ngon.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 8 DAY), 0),
 (215, 5, 6, 'Bơ sáp Đắk Lắk dẻo béo', 'kg', 45000, 90, 'Bơ sáp loại 1 thịt vàng dẻo quánh, giàu chất béo tốt không bão hòa và vitamin E.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 7 DAY), 0),
-(216, 5, 4, 'Chuối già Nam Mỹ hữu cơ', 'nải', 25000, 80, 'Chuối chín thơm ngon dẻo ngọt, nguồn kali và năng lượng lành mạnh tự nhiên.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 6 DAY), 0)
-ON DUPLICATE KEY UPDATE product_name=VALUES(product_name), selling_price=VALUES(selling_price);
+(216, 5, 4, 'Chuối già Nam Mỹ hữu cơ', 'kg', 25000, 80, 'Chuối chín thơm ngon dẻo ngọt, nguồn kali và năng lượng lành mạnh tự nhiên.', 'ACTIVE', DATE_ADD(CURRENT_DATE, INTERVAL 6 DAY), 0)
+ON DUPLICATE KEY UPDATE product_name=VALUES(product_name), unit=VALUES(unit), selling_price=VALUES(selling_price);
 
 -- 3.5 MYSTERY BOXES & BUILD COMBOS (REFERENCED FROM EXE.SQL / SWD.SQL)
 -- Dữ liệu này giúp buyer page getMysteryBoxes / getCombos trả về data thực thay vì fallback mock.
@@ -997,78 +997,78 @@ ON DUPLICATE KEY UPDATE product_quantity=VALUES(product_quantity);
 -- 20 COMBOS PHỤC VỤ ĐẦY ĐỦ CÁC BỮA (SÁNG, TRƯA, TỐI, PHỤ) & CÁC CHẾ ĐỘ ĂN (CHAY, EAT CLEAN, TIẾT KIỆM)
 INSERT INTO build_combos (combo_id, shop_id, combo_name, price, description, type, meal_type, region, total_quantity, sold_quantity, image_url, status, cooking_suggestion) VALUES
 -- BỮA SÁNG (BREAKFAST)
-(1, 4, 'Combo Detox Củ Quả Sáng', 70000, 'Bộ củ quả giải độc buổi sáng: cà rốt tươi ngọt, cải ngọt giòn mát, khoai lang bùi ngọt và xà lách sạch.', 'Nước Ép & Luộc', 'BREAKFAST', 'MIEN_NAM', 50, 0, 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773916721/brands/uj1eoinkwvthfjvtpvpq.jpg', 'ACTIVE', 'Ép nước tươi uống giải độc hoặc luộc chấm muối mè; có thể ăn kèm 1 quả trứng luộc hoặc lát bánh mì nguyên cám.'),
-(2, 4, 'Combo Salad Eat Clean Đà Lạt', 75000, 'Bộ rau củ cho bữa salad eat clean: xà lách mỡ, cà chua bi, cải bó xôi và ớt chuông đỏ giàu vitamin C.', 'Salad Eat Clean', 'BREAKFAST', 'DA_LAT', 50, 0, 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773917431/brands/yif2icgotbydg5qvzvbf.jpg', 'ACTIVE', 'Trộn trực tiếp với sốt mè rang hoặc dầu giấm balsamic; gợi ý thêm 100g ức gà áp chảo hoặc đậu hũ cắt hạt lựu.'),
-(6, 5, 'Combo Ép Vitamin C Buổi Sáng', 85000, 'Trái cây giàu vitamin C khởi đầu ngày mới: cam sành mọng nước, bưởi da xanh và xoài cát thanh mát.', 'Nước Ép / Sinh Tố', 'BREAKFAST', 'MIEN_TAY', 50, 0, 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773916481/brands/s5ld5232nl4s4fwczawr.jpg', 'ACTIVE', 'Vắt nước cam hoặc ép bưởi da xanh uống tươi nguyên chất, không cần thêm nguyên liệu bên ngoài.'),
-(9, 4, 'Combo Súp Nấm Hạt Sen Dưỡng Thần', 80000, 'Bữa sáng ấm bụng nhẹ nhàng: nấm đùi gà dai ngọt, hạt sen tươi bổ dưỡng, bắp ngọt và cà rốt bùi.', 'Món Canh / Súp', 'BREAKFAST', 'MIEN_BAC', 50, 0, 'https://images.unsplash.com/photo-1547592166-23ac45744acd?w=600&h=400&fit=crop', 'ACTIVE', 'Nấu súp ngọt tự nhiên từ nấm và bắp ngọt; có thể thêm ức gà xé sợi hoặc nấu thuần chay thanh tịnh.'),
-(10, 4, 'Combo Canh Nấm Đậu Hũ Thanh Đạm', 75000, 'Bữa sáng ấm nóng: nấm rơm búp, đậu hũ non béo mềm, cải bó xôi và cà rốt giàu protein thực vật.', 'Món Canh', 'BREAKFAST', 'MIEN_TRUNG', 50, 0, 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600&h=400&fit=crop', 'ACTIVE', 'Món chay hoàn chỉnh giàu đạm thực vật từ đậu hũ non và nấm rơm; rắc hành ngò tiêu xay, không cần thêm thịt cá.'),
+(1, 4, 'Combo Detox Củ Quả Sáng', 70000, 'Bộ củ quả giải độc buổi sáng: cà rốt tươi ngọt, cải ngọt giòn mát, khoai lang bùi ngọt và xà lách sạch.', 'Nước Ép & Luộc', 'BREAKFAST', 'MIEN_NAM', 10, 0, 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773916721/brands/uj1eoinkwvthfjvtpvpq.jpg', 'ACTIVE', 'Ép nước tươi uống giải độc hoặc luộc chấm muối mè; có thể ăn kèm 1 quả trứng luộc hoặc lát bánh mì nguyên cám.'),
+(2, 4, 'Combo Salad Eat Clean Đà Lạt', 75000, 'Bộ rau củ cho bữa salad eat clean: xà lách mỡ, cà chua bi, cải bó xôi và ớt chuông đỏ giàu vitamin C.', 'Salad Eat Clean', 'BREAKFAST', 'DA_LAT', 10, 0, 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773917431/brands/yif2icgotbydg5qvzvbf.jpg', 'ACTIVE', 'Trộn trực tiếp với sốt mè rang hoặc dầu giấm balsamic; gợi ý thêm 100g ức gà áp chảo hoặc đậu hũ cắt hạt lựu.'),
+(6, 5, 'Combo Ép Vitamin C Buổi Sáng', 85000, 'Trái cây giàu vitamin C khởi đầu ngày mới: cam sành mọng nước, bưởi da xanh và xoài cát thanh mát.', 'Nước Ép / Sinh Tố', 'BREAKFAST', 'MIEN_TAY', 10, 0, 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773916481/brands/s5ld5232nl4s4fwczawr.jpg', 'ACTIVE', 'Vắt nước cam hoặc ép bưởi da xanh uống tươi nguyên chất, không cần thêm nguyên liệu bên ngoài.'),
+(9, 4, 'Combo Súp Nấm Hạt Sen Dưỡng Thần', 80000, 'Bữa sáng ấm bụng nhẹ nhàng: nấm đùi gà dai ngọt, hạt sen tươi bổ dưỡng, bắp ngọt và cà rốt bùi.', 'Món Canh / Súp', 'BREAKFAST', 'MIEN_BAC', 10, 0, 'https://images.unsplash.com/photo-1547592166-23ac45744acd?w=600&h=400&fit=crop', 'ACTIVE', 'Nấu súp ngọt tự nhiên từ nấm và bắp ngọt; có thể thêm ức gà xé sợi hoặc nấu thuần chay thanh tịnh.'),
+(10, 4, 'Combo Canh Nấm Đậu Hũ Thanh Đạm', 75000, 'Bữa sáng ấm nóng: nấm rơm búp, đậu hũ non béo mềm, cải bó xôi và cà rốt giàu protein thực vật.', 'Món Canh', 'BREAKFAST', 'MIEN_TRUNG', 10, 0, 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600&h=400&fit=crop', 'ACTIVE', 'Món chay hoàn chỉnh giàu đạm thực vật từ đậu hũ non và nấm rơm; rắc hành ngò tiêu xay, không cần thêm thịt cá.'),
 
 -- BỮA TRƯA (LUNCH)
-(3, 4, 'Combo Hầm Súp Củ Quả Đà Lạt', 85000, 'Rau củ đầy đủ hầm nồi súp trưa dinh dưỡng: khoai tây ruột vàng, cà rốt hữu cơ, khoai lang và cải bó xôi.', 'Món Kho / Hầm', 'LUNCH', 'DA_LAT', 50, 0, 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773916676/brands/bmgnazybi0rro8bnxhwp.jpg', 'ACTIVE', 'Hầm lấy nước ngọt tự nhiên từ củ quả Đà Lạt; rất hợp ninh cùng 200g sườn non heo hoặc thịt bắp bò mua ngoài chợ.'),
-(7, 5, 'Combo Xào Cà Tím & Canh Rau Ngót', 60000, 'Cơm trưa đậm vị quê nhà miền Tây: bí đỏ hồ lô, củ cải trắng ngọt mát, mồng tơi và rau ngót non.', 'Món Xào & Canh', 'LUNCH', 'MIEN_TAY', 50, 0, 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773943685/brands/sn8j7wqbpp6uhtitk5nf.jpg', 'ACTIVE', 'Cà tím xào thơm với tía tô hoặc thịt băm; rau ngót nấu canh tôm đồng hoặc thịt nạc dăm ngọt mát.'),
-(11, 5, 'Combo Canh Chua Nông Sản Nam Bộ', 70000, 'Canh chua thanh tịnh: cà chua bi chín cây, củ cải trắng thanh ngọt, bắp ngọt Tiền Giang và mồng tơi tươi.', 'Món Canh', 'LUNCH', 'MIEN_NAM', 50, 0, 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=600&h=400&fit=crop', 'ACTIVE', 'Rất hợp nấu canh chua cùng cá lóc hoặc tôm sông (mua ngoài chợ); hoặc nấu canh chua chay với đậu hũ non.'),
-(12, 4, 'Combo Rau Củ Kho Quẹt & Đậu Hũ', 80000, 'Đậu hũ non organic áp chảo ăn kèm đĩa rau củ hấp ngũ sắc: bông cải xanh, cà rốt và cải ngọt Đà Lạt.', 'Món Hấp / Luộc', 'LUNCH', 'MIEN_NAM', 50, 0, 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?w=600&h=400&fit=crop', 'ACTIVE', 'Hấp chín ngũ sắc chấm kèm kho quẹt tôm thịt hoặc kho quẹt nấm chay; đậu hũ áp chảo vàng giòn.'),
-(13, 4, 'Combo Nấm Xào Ngũ Sắc Dinh Dưỡng', 85000, 'Nấm đùi gà, nấm rơm xào cùng bông cải xanh giòn ngọt và cà rốt giàu chất xơ, đạm lành mạnh.', 'Món Xào', 'LUNCH', 'DA_LAT', 50, 0, 'https://images.unsplash.com/photo-1543339308-43e59d6b73a6?w=600&h=400&fit=crop', 'ACTIVE', 'Nấm và bông cải xào tỏi dầu hào; có thể xào cùng 150g thịt bò nạc thái mỏng hoặc giữ thuần chay ăn thanh đạm.'),
-(19, 4, 'Combo Cơm Nhà Đậu Sốt Cà & Rau Luộc', 75000, 'Mâm cơm trưa truyền thống ấm cúng: đậu hũ non sốt cà chua bi, canh rau muống luộc và bí ngòi xanh ngọt mát.', 'Món Mặn & Canh', 'LUNCH', 'MIEN_BAC', 50, 0, 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600&h=400&fit=crop', 'ACTIVE', 'Mâm cơm thanh đạm đạm thực vật hoàn chỉnh: Đậu hũ sốt cà chua, canh rau muống luộc dầm sấu/chanh, không cần thêm thịt cá.'),
+(3, 4, 'Combo Hầm Súp Củ Quả Đà Lạt', 85000, 'Rau củ đầy đủ hầm nồi súp trưa dinh dưỡng: khoai tây ruột vàng, cà rốt hữu cơ, khoai lang và cải bó xôi.', 'Món Kho / Hầm', 'LUNCH', 'DA_LAT', 10, 0, 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773916676/brands/bmgnazybi0rro8bnxhwp.jpg', 'ACTIVE', 'Hầm lấy nước ngọt tự nhiên từ củ quả Đà Lạt; rất hợp ninh cùng 200g sườn non heo hoặc thịt bắp bò mua ngoài chợ.'),
+(7, 5, 'Combo Xào Cà Tím & Canh Rau Ngót', 60000, 'Cơm trưa đậm vị quê nhà miền Tây: bí đỏ hồ lô, củ cải trắng ngọt mát, mồng tơi và rau ngót non.', 'Món Xào & Canh', 'LUNCH', 'MIEN_TAY', 10, 0, 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773943685/brands/sn8j7wqbpp6uhtitk5nf.jpg', 'ACTIVE', 'Cà tím xào thơm với tía tô hoặc thịt băm; rau ngót nấu canh tôm đồng hoặc thịt nạc dăm ngọt mát.'),
+(11, 5, 'Combo Canh Chua Nông Sản Nam Bộ', 70000, 'Canh chua thanh tịnh: cà chua bi chín cây, củ cải trắng thanh ngọt, bắp ngọt Tiền Giang và mồng tơi tươi.', 'Món Canh', 'LUNCH', 'MIEN_NAM', 10, 0, 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=600&h=400&fit=crop', 'ACTIVE', 'Rất hợp nấu canh chua cùng cá lóc hoặc tôm sông (mua ngoài chợ); hoặc nấu canh chua chay với đậu hũ non.'),
+(12, 4, 'Combo Rau Củ Kho Quẹt & Đậu Hũ', 80000, 'Đậu hũ non organic áp chảo ăn kèm đĩa rau củ hấp ngũ sắc: bông cải xanh, cà rốt và cải ngọt Đà Lạt.', 'Món Hấp / Luộc', 'LUNCH', 'MIEN_NAM', 10, 0, 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?w=600&h=400&fit=crop', 'ACTIVE', 'Hấp chín ngũ sắc chấm kèm kho quẹt tôm thịt hoặc kho quẹt nấm chay; đậu hũ áp chảo vàng giòn.'),
+(13, 4, 'Combo Nấm Xào Ngũ Sắc Dinh Dưỡng', 85000, 'Nấm đùi gà, nấm rơm xào cùng bông cải xanh giòn ngọt và cà rốt giàu chất xơ, đạm lành mạnh.', 'Món Xào', 'LUNCH', 'DA_LAT', 10, 0, 'https://images.unsplash.com/photo-1543339308-43e59d6b73a6?w=600&h=400&fit=crop', 'ACTIVE', 'Nấm và bông cải xào tỏi dầu hào; có thể xào cùng 150g thịt bò nạc thái mỏng hoặc giữ thuần chay ăn thanh đạm.'),
+(19, 4, 'Combo Cơm Nhà Đậu Sốt Cà & Rau Luộc', 75000, 'Mâm cơm trưa truyền thống ấm cúng: đậu hũ non sốt cà chua bi, canh rau muống luộc và bí ngòi xanh ngọt mát.', 'Món Mặn & Canh', 'LUNCH', 'MIEN_BAC', 10, 0, 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600&h=400&fit=crop', 'ACTIVE', 'Mâm cơm thanh đạm đạm thực vật hoàn chỉnh: Đậu hũ sốt cà chua, canh rau muống luộc dầm sấu/chanh, không cần thêm thịt cá.'),
 
 -- BỮA TỐI (DINNER)
-(4, 4, 'Combo Xào Củ Quả Thập Cẩm', 75000, 'Món xào tối ấm nóng nhanh gọn: bông cải xanh, cà chua bi mọng nước, khoai lang và cà rốt Đà Lạt.', 'Món Xào', 'DINNER', 'DA_LAT', 50, 0, 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773917463/brands/xjz74sedvolg7woxywpo.jpg', 'ACTIVE', 'Xào nhanh với tỏi và dầu hào giòn ngọt; có thể xào kèm mực tươi, thịt thăn heo hoặc xào chay.'),
-(14, 5, 'Combo Hầm Bí Đỏ Hạt Sen Hạnh Phúc', 85000, 'Món hầm tối bổ dưỡng an thần: bí đỏ hồ lô bùi dẻo, hạt sen tươi Đồng Tháp, cà rốt và nấm đùi gà.', 'Món Kho / Hầm', 'DINNER', 'MIEN_TAY', 50, 0, 'https://images.unsplash.com/photo-1505576399279-565b52d4ac71?w=600&h=400&fit=crop', 'ACTIVE', 'Món canh hầm bổ dưỡng an thần; rất thích hợp ninh cùng 200g sườn sụn heo hoặc hầm chay thanh nhẹ cho bữa tối.'),
-(15, 4, 'Combo Lẩu Nấm Thanh Tịnh Gia Đình', 110000, 'Set lẩu tối ấm cúng sum vầy: nấm đùi gà, nấm rơm búp, bắp ngọt, đậu hũ non mềm mịn và cải ngọt non.', 'Món Lẩu', 'DINNER', 'MIEN_BAC', 50, 0, 'https://images.unsplash.com/photo-1547592166-23ac45744acd?w=600&h=400&fit=crop', 'ACTIVE', 'Set lẩu sum họp cuối tuần ngọt nước từ củ quả; có thể nhúng thêm bò cuộn nấm kim châm, tôm tươi hoặc chả nấm chay.'),
-(16, 5, 'Combo Rau Củ Hầm Canh Ngọt Lành', 70000, 'Canh tối thanh nhẹ dễ tiêu hóa: khoai lang tím bùi, bắp ngọt vàng, củ cải trắng và mồng tơi xanh.', 'Món Canh', 'DINNER', 'MIEN_TRUNG', 50, 0, 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=600&h=400&fit=crop', 'ACTIVE', 'Canh tối thanh ngọt dễ tiêu; hợp nấu cùng 150g tôm sông băm nhỏ hoặc sườn non, giúp ấm bụng ngủ sâu giấc.'),
-(20, 4, 'Combo Bí Ngòi Xào Nấm & Canh Mồng Tơi', 75000, 'Bữa tối nhẹ nhàng ít calo: bí ngòi xanh ngọt giòn, nấm đùi gà xào thơm, canh mồng tơi thanh nhiệt.', 'Món Xào & Canh', 'DINNER', 'MIEN_BAC', 50, 0, 'https://images.unsplash.com/photo-1543339308-43e59d6b73a6?w=600&h=400&fit=crop', 'ACTIVE', 'Bí ngòi xào nấm đùi gà thơm ngậy; mồng tơi nấu canh cua đồng hoặc tôm băm ngọt mát thanh nhiệt.'),
+(4, 4, 'Combo Xào Củ Quả Thập Cẩm', 75000, 'Món xào tối ấm nóng nhanh gọn: bông cải xanh, cà chua bi mọng nước, khoai lang và cà rốt Đà Lạt.', 'Món Xào', 'DINNER', 'DA_LAT', 10, 0, 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773917463/brands/xjz74sedvolg7woxywpo.jpg', 'ACTIVE', 'Xào nhanh với tỏi và dầu hào giòn ngọt; có thể xào kèm mực tươi, thịt thăn heo hoặc xào chay.'),
+(14, 5, 'Combo Hầm Bí Đỏ Hạt Sen Hạnh Phúc', 85000, 'Món hầm tối bổ dưỡng an thần: bí đỏ hồ lô bùi dẻo, hạt sen tươi Đồng Tháp, cà rốt và nấm đùi gà.', 'Món Kho / Hầm', 'DINNER', 'MIEN_TAY', 10, 0, 'https://images.unsplash.com/photo-1505576399279-565b52d4ac71?w=600&h=400&fit=crop', 'ACTIVE', 'Món canh hầm bổ dưỡng an thần; rất thích hợp ninh cùng 200g sườn sụn heo hoặc hầm chay thanh nhẹ cho bữa tối.'),
+(15, 4, 'Combo Lẩu Nấm Thanh Tịnh Gia Đình', 110000, 'Set lẩu tối ấm cúng sum vầy: nấm đùi gà, nấm rơm búp, bắp ngọt, đậu hũ non mềm mịn và cải ngọt non.', 'Món Lẩu', 'DINNER', 'MIEN_BAC', 10, 0, 'https://images.unsplash.com/photo-1547592166-23ac45744acd?w=600&h=400&fit=crop', 'ACTIVE', 'Set lẩu sum họp cuối tuần ngọt nước từ củ quả; có thể nhúng thêm bò cuộn nấm kim châm, tôm tươi hoặc chả nấm chay.'),
+(16, 5, 'Combo Rau Củ Hầm Canh Ngọt Lành', 70000, 'Canh tối thanh nhẹ dễ tiêu hóa: khoai lang tím bùi, bắp ngọt vàng, củ cải trắng và mồng tơi xanh.', 'Món Canh', 'DINNER', 'MIEN_TRUNG', 10, 0, 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=600&h=400&fit=crop', 'ACTIVE', 'Canh tối thanh ngọt dễ tiêu; hợp nấu cùng 150g tôm sông băm nhỏ hoặc sườn non, giúp ấm bụng ngủ sâu giấc.'),
+(20, 4, 'Combo Bí Ngòi Xào Nấm & Canh Mồng Tơi', 75000, 'Bữa tối nhẹ nhàng ít calo: bí ngòi xanh ngọt giòn, nấm đùi gà xào thơm, canh mồng tơi thanh nhiệt.', 'Món Xào & Canh', 'DINNER', 'MIEN_BAC', 10, 0, 'https://images.unsplash.com/photo-1543339308-43e59d6b73a6?w=600&h=400&fit=crop', 'ACTIVE', 'Bí ngòi xào nấm đùi gà thơm ngậy; mồng tơi nấu canh cua đồng hoặc tôm băm ngọt mát thanh nhiệt.'),
 
 -- BỮA PHỤ / TRÁNG MIỆNG (SNACK)
-(5, 4, 'Combo Tráng Miệng Trái Cây Đà Lạt', 75000, 'Đĩa trái cây tươi bổ sung năng lượng: dâu tây giống Nhật chua ngọt, chuối già giàu kali và cà chua bi.', 'Tráng Miệng', 'SNACK', 'DA_LAT', 50, 0, 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773943061/brands/qtspypfmdjcxtsbme7xi.jpg', 'ACTIVE', 'Trái cây tươi Đà Lạt rửa sạch ăn liền trực tiếp, hoặc dầm với sữa chua không đường và hạt granola.'),
-(8, 5, 'Combo Giải Nhiệt Mùa Hè', 65000, 'Trái cây giải khát mọng nước miền Tây: dưa hấu ruột đỏ ngọt lịm, cam sành mọng nước và bưởi da xanh.', 'Tráng Miệng', 'SNACK', 'MIEN_TAY', 50, 0, 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773917373/brands/h0mivuwgipa6hssaawfi.jpg', 'ACTIVE', 'Đĩa trái cây giải khát mọng nước miền Tây ăn tráng miệng sau bữa trưa hoặc ướp lạnh ăn xế chiều.'),
-(17, 5, 'Combo Sinh Tố Bơ Sáp Dinh Dưỡng', 65000, 'Bữa phụ giàu chất béo tốt và vitamin: bơ sáp Đắk Lắk dẻo béo, chuối chín thơm và cam sành tươi.', 'Nước Ép / Sinh Tố', 'SNACK', 'MIEN_TRUNG', 50, 0, 'https://images.unsplash.com/photo-1523049673857-eb18f1d7b578?w=600&h=400&fit=crop', 'ACTIVE', 'Xay sinh tố bơ sáp chuối cùng sữa tươi ít đường và đá nhuyễn, bổ sung chất béo lành mạnh cho bữa phụ.'),
-(18, 5, 'Combo Đĩa Trái Cây Miền Tây Tươi Mát', 70000, 'Trái cây đặc sản miền Tây ngọt lịm: bưởi da xanh Bến Tre, dưa hấu đỏ và xoài cát Hòa Lộc thơm nức.', 'Tráng Miệng', 'SNACK', 'MIEN_TAY', 50, 0, 'https://images.unsplash.com/photo-1519996529931-28324d5a630e?w=600&h=400&fit=crop', 'ACTIVE', 'Đĩa trái cây đặc sản miền Tây ngọt lịm, bổ sung vitamin C và chất xơ tự nhiên cho cả gia đình.')
-ON DUPLICATE KEY UPDATE combo_name=VALUES(combo_name), price=VALUES(price), type=VALUES(type), meal_type=VALUES(meal_type), region=VALUES(region), description=VALUES(description), cooking_suggestion=VALUES(cooking_suggestion), image_url=VALUES(image_url), status=VALUES(status);
+(5, 4, 'Combo Tráng Miệng Trái Cây Đà Lạt', 75000, 'Đĩa trái cây tươi bổ sung năng lượng: dâu tây giống Nhật chua ngọt, chuối già giàu kali và cà chua bi.', 'Tráng Miệng', 'SNACK', 'DA_LAT', 10, 0, 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773943061/brands/qtspypfmdjcxtsbme7xi.jpg', 'ACTIVE', 'Trái cây tươi Đà Lạt rửa sạch ăn liền trực tiếp, hoặc dầm với sữa chua không đường và hạt granola.'),
+(8, 5, 'Combo Giải Nhiệt Mùa Hè', 65000, 'Trái cây giải khát mọng nước miền Tây: dưa hấu ruột đỏ ngọt lịm, cam sành mọng nước và bưởi da xanh.', 'Tráng Miệng', 'SNACK', 'MIEN_TAY', 10, 0, 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773917373/brands/h0mivuwgipa6hssaawfi.jpg', 'ACTIVE', 'Đĩa trái cây giải khát mọng nước miền Tây ăn tráng miệng sau bữa trưa hoặc ướp lạnh ăn xế chiều.'),
+(17, 5, 'Combo Sinh Tố Bơ Sáp Dinh Dưỡng', 65000, 'Bữa phụ giàu chất béo tốt và vitamin: bơ sáp Đắk Lắk dẻo béo, chuối chín thơm và cam sành tươi.', 'Nước Ép / Sinh Tố', 'SNACK', 'MIEN_TRUNG', 10, 0, 'https://images.unsplash.com/photo-1523049673857-eb18f1d7b578?w=600&h=400&fit=crop', 'ACTIVE', 'Xay sinh tố bơ sáp chuối cùng sữa tươi ít đường và đá nhuyễn, bổ sung chất béo lành mạnh cho bữa phụ.'),
+(18, 5, 'Combo Đĩa Trái Cây Miền Tây Tươi Mát', 70000, 'Trái cây đặc sản miền Tây ngọt lịm: bưởi da xanh Bến Tre, dưa hấu đỏ và xoài cát Hòa Lộc thơm nức.', 'Tráng Miệng', 'SNACK', 'MIEN_TAY', 10, 0, 'https://images.unsplash.com/photo-1519996529931-28324d5a630e?w=600&h=400&fit=crop', 'ACTIVE', 'Đĩa trái cây đặc sản miền Tây ngọt lịm, bổ sung vitamin C và chất xơ tự nhiên cho cả gia đình.')
+ON DUPLICATE KEY UPDATE combo_name=VALUES(combo_name), price=VALUES(price), total_quantity=VALUES(total_quantity), type=VALUES(type), meal_type=VALUES(meal_type), region=VALUES(region), description=VALUES(description), cooking_suggestion=VALUES(cooking_suggestion), image_url=VALUES(image_url), status=VALUES(status);
 
--- ĐỊNH LƯỢNG NGUYÊN LIỆU CHO TỪNG COMBO THEO GRAM (150g - 400g) ĐỂ TÍNH TOÁN CALO & MACRO CHUẨN XÁC
+-- ĐỊNH LƯỢNG NGUYÊN LIỆU CHO TỪNG COMBO THEO ĐƠN VỊ KG (1 kg / món -> mỗi combo nặng ~3-5 kg)
 DELETE FROM product_combo WHERE combo_id > 0;
 
 INSERT INTO product_combo (combo_id, product_id, product_quantity) VALUES
--- Combo 1: Detox Củ Quả Sáng (~308 kcal)
-(1, 105, 200), (1, 102, 200), (1, 107, 200), (1, 103, 150),
--- Combo 2: Salad Eat Clean Đà Lạt (~151 kcal)
-(2, 103, 200), (2, 108, 200), (2, 104, 200), (2, 218, 150),
--- Combo 3: Hầm Súp Củ Quả Đà Lạt (~480 kcal)
-(3, 106, 250), (3, 105, 200), (3, 107, 200), (3, 104, 150),
--- Combo 4: Xào Củ Quả Thập Cẩm (~354 kcal)
-(4, 214, 250), (4, 108, 200), (4, 107, 200), (4, 105, 150),
--- Combo 5: Tráng Miệng Trái Cây Đà Lạt (~269 kcal)
-(5, 109, 200), (5, 216, 200), (5, 108, 150),
--- Combo 6: Ép Vitamin C Buổi Sáng (~375 kcal)
-(6, 206, 300), (6, 205, 300), (6, 207, 200),
--- Combo 7: Xào Cà Tím & Canh Rau Ngót (~190 kcal)
-(7, 203, 300), (7, 204, 200), (7, 202, 200), (7, 201, 150),
--- Combo 8: Giải Nhiệt Mùa Hè (~332 kcal)
-(8, 208, 400), (8, 206, 250), (8, 205, 250),
--- Combo 9: Súp Nấm Hạt Sen Dưỡng Thần (~481 kcal)
-(9, 209, 200), (9, 212, 200), (9, 213, 200), (9, 105, 150),
--- Combo 10: Canh Nấm Đậu Hũ Thanh Đạm (~361 kcal)
-(10, 210, 200), (10, 211, 250), (10, 104, 200), (10, 105, 150),
--- Combo 11: Canh Chua Nông Sản Nam Bộ (~268 kcal)
-(11, 108, 200), (11, 204, 200), (11, 213, 200), (11, 202, 200),
--- Combo 12: Rau Củ Kho Quẹt & Đậu Hũ (~343 kcal)
-(12, 211, 250), (12, 214, 200), (12, 105, 150), (12, 102, 150),
--- Combo 13: Nấm Xào Ngũ Sắc Dinh Dưỡng (~263 kcal)
-(13, 209, 200), (13, 210, 200), (13, 214, 200), (13, 105, 150),
--- Combo 14: Hầm Bí Đỏ Hạt Sen Hạnh Phúc (~369 kcal)
-(14, 203, 300), (14, 212, 200), (14, 105, 150), (14, 209, 150),
--- Combo 15: Lẩu Nấm Thanh Tịnh Gia Đình (~545 kcal)
-(15, 209, 250), (15, 210, 200), (15, 213, 200), (15, 211, 250), (15, 102, 200),
--- Combo 16: Rau Củ Hầm Canh Ngọt Lành (~440 kcal)
-(16, 107, 250), (16, 213, 200), (16, 204, 200), (16, 202, 150),
--- Combo 17: Sinh Tố Bơ Sáp Dinh Dưỡng (~523 kcal)
-(17, 215, 200), (17, 216, 150), (17, 206, 150),
--- Combo 18: Đĩa Trái Cây Miền Tây Tươi Mát (~324 kcal)
-(18, 205, 300), (18, 208, 300), (18, 207, 200),
--- Combo 19: Cơm Nhà Đậu Sốt Cà & Rau Luộc (~298 kcal)
-(19, 211, 250), (19, 108, 200), (19, 101, 200), (19, 217, 200),
--- Combo 20: Bí Ngòi Xào Nấm & Canh Mồng Tơi (~201 kcal)
-(20, 217, 250), (20, 209, 200), (20, 202, 200), (20, 105, 150)
+-- Combo 1: Detox Củ Quả Sáng (4 kg)
+(1, 105, 1), (1, 102, 1), (1, 107, 1), (1, 103, 1),
+-- Combo 2: Salad Eat Clean Đà Lạt (4 kg)
+(2, 103, 1), (2, 108, 1), (2, 104, 1), (2, 218, 1),
+-- Combo 3: Hầm Súp Củ Quả Đà Lạt (4 kg)
+(3, 106, 1), (3, 105, 1), (3, 107, 1), (3, 104, 1),
+-- Combo 4: Xào Củ Quả Thập Cẩm (4 kg)
+(4, 214, 1), (4, 108, 1), (4, 107, 1), (4, 105, 1),
+-- Combo 5: Tráng Miệng Trái Cây Đà Lạt (3 kg)
+(5, 109, 1), (5, 216, 1), (5, 108, 1),
+-- Combo 6: Ép Vitamin C Buổi Sáng (3 kg)
+(6, 206, 1), (6, 205, 1), (6, 207, 1),
+-- Combo 7: Xào Cà Tím & Canh Rau Ngót (4 kg)
+(7, 203, 1), (7, 204, 1), (7, 202, 1), (7, 201, 1),
+-- Combo 8: Giải Nhiệt Mùa Hè (4 kg)
+(8, 208, 2), (8, 206, 1), (8, 205, 1),
+-- Combo 9: Súp Nấm Hạt Sen Dưỡng Thần (4 kg)
+(9, 209, 1), (9, 212, 1), (9, 213, 1), (9, 105, 1),
+-- Combo 10: Canh Nấm Đậu Hũ Thanh Đạm (4 kg)
+(10, 210, 1), (10, 211, 1), (10, 104, 1), (10, 105, 1),
+-- Combo 11: Canh Chua Nông Sản Nam Bộ (4 kg)
+(11, 108, 1), (11, 204, 1), (11, 213, 1), (11, 202, 1),
+-- Combo 12: Rau Củ Kho Quẹt & Đậu Hũ (4 kg)
+(12, 211, 1), (12, 214, 1), (12, 105, 1), (12, 102, 1),
+-- Combo 13: Nấm Xào Ngũ Sắc Dinh Dưỡng (4 kg)
+(13, 209, 1), (13, 210, 1), (13, 214, 1), (13, 105, 1),
+-- Combo 14: Hầm Bí Đỏ Hạt Sen Hạnh Phúc (4 kg)
+(14, 203, 1), (14, 212, 1), (14, 105, 1), (14, 209, 1),
+-- Combo 15: Lẩu Nấm Thanh Tịnh Gia Đình (5 kg)
+(15, 209, 1), (15, 210, 1), (15, 213, 1), (15, 211, 1), (15, 102, 1),
+-- Combo 16: Rau Củ Hầm Canh Ngọt Lành (4 kg)
+(16, 107, 1), (16, 213, 1), (16, 204, 1), (16, 202, 1),
+-- Combo 17: Sinh Tố Bơ Sáp Dinh Dưỡng (3 kg)
+(17, 215, 1), (17, 216, 1), (17, 206, 1),
+-- Combo 18: Đĩa Trái Cây Miền Tây Tươi Mát (3 kg)
+(18, 205, 1), (18, 208, 1), (18, 207, 1),
+-- Combo 19: Cơm Nhà Đậu Sốt Cà & Rau Luộc (4 kg)
+(19, 211, 1), (19, 108, 1), (19, 101, 1), (19, 217, 1),
+-- Combo 20: Bí Ngòi Xào Nấm & Canh Mồng Tơi (4 kg)
+(20, 217, 1), (20, 209, 1), (20, 202, 1), (20, 105, 1)
 ON DUPLICATE KEY UPDATE product_quantity=VALUES(product_quantity);
 
 -- 3.6 PRODUCT IMAGES
@@ -1614,6 +1614,192 @@ DATE_SUB(NOW(), INTERVAL 5 DAY), 'PUBLISHED', 'CAM_NANG', 178),
 'https://images.unsplash.com/photo-1500937386664-56d1dfef3854?w=900&auto=format&fit=crop',
 DATE_SUB(NOW(), INTERVAL 6 DAY), 'PUBLISHED', 'TIN_TUC_CAPNONG', 512)
 ON DUPLICATE KEY UPDATE title=VALUES(title), content=VALUES(content), picture_url=VALUES(picture_url), status=VALUES(status), category=VALUES(category), views=VALUES(views);
+
+-- 3.22 CAMPAIGN & HUB TRIP DEMO DATA (DÀNH CHO TEST BẢN ĐỒ ĐA CHẶNG SHIPPER)
+CREATE TABLE IF NOT EXISTS campaigns (
+    campaign_id INT AUTO_INCREMENT PRIMARY KEY,
+    code VARCHAR(30) NOT NULL UNIQUE,
+    title VARCHAR(200) NOT NULL,
+    product_name VARCHAR(200),
+    description TEXT,
+    category_id INT,
+    season VARCHAR(100),
+    target_volume_kg DECIMAL(12,2) NOT NULL DEFAULT 1000.00,
+    min_threshold_kg DECIMAL(12,2) NOT NULL DEFAULT 500.00,
+    booked_volume_kg DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    rescue_price_per_kg DECIMAL(15,2) NOT NULL DEFAULT 15000.00,
+    deposit_percent DECIMAL(5,4) NOT NULL DEFAULT 0.3000,
+    cutoff_at DATETIME(6) NOT NULL,
+    start_date DATE,
+    end_date DATE,
+    finish_date DATE,
+    delivery_date DATE,
+    collection_site_name VARCHAR(200),
+    collection_site_address VARCHAR(500),
+    collection_site_latitude DOUBLE,
+    collection_site_longitude DOUBLE,
+    pickup_enabled BIT DEFAULT 1,
+    status VARCHAR(30) NOT NULL,
+    created_by INT,
+    created_at DATETIME(6),
+    updated_at DATETIME(6)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS delivery_hubs (
+    hub_id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(150) NOT NULL,
+    address VARCHAR(500) NOT NULL,
+    latitude DOUBLE NOT NULL,
+    longitude DOUBLE NOT NULL,
+    phone VARCHAR(20),
+    open_hours VARCHAR(100),
+    note VARCHAR(500),
+    active BIT NOT NULL DEFAULT 1,
+    created_at DATETIME(6),
+    updated_at DATETIME(6)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS hub_trips (
+    trip_id INT AUTO_INCREMENT PRIMARY KEY,
+    campaign_id INT NOT NULL,
+    trip_no INT NOT NULL,
+    driver_id INT,
+    vehicle_kg INT,
+    total_kg DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    route_km DOUBLE,
+    fee_amount DECIMAL(15,2),
+    payout_amount DECIMAL(15,2),
+    pickup_date DATE,
+    confirmed BIT NOT NULL DEFAULT 1,
+    status VARCHAR(20) NOT NULL,
+    load_photo_url VARCHAR(500),
+    declined_driver_ids TEXT,
+    loaded_boxes TEXT,
+    stops_json TEXT,
+    accepted_at DATETIME(6),
+    started_at DATETIME(6),
+    delivered_at DATETIME(6),
+    paid_at DATETIME(6),
+    created_at DATETIME(6),
+    updated_at DATETIME(6)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS pre_orders (
+    pre_order_id INT AUTO_INCREMENT PRIMARY KEY,
+    code VARCHAR(30) NOT NULL UNIQUE,
+    campaign_id INT NOT NULL,
+    buyer_id INT NOT NULL,
+    hub_id INT,
+    shipper_id INT,
+    crate_size VARCHAR(10) NOT NULL DEFAULT 'KG_5',
+    crate_quantity INT NOT NULL DEFAULT 1,
+    total_kg DECIMAL(12,2) NOT NULL DEFAULT 5.00,
+    unit_price DECIMAL(15,2) NOT NULL DEFAULT 15000.00,
+    total_amount DECIMAL(15,2) NOT NULL DEFAULT 75000.00,
+    deposit_amount DECIMAL(15,2) NOT NULL DEFAULT 22500.00,
+    remaining_amount DECIMAL(15,2) NOT NULL DEFAULT 52500.00,
+    recipient_name VARCHAR(100),
+    recipient_phone VARCHAR(20),
+    shipping_address VARCHAR(500),
+    shipping_latitude DOUBLE,
+    shipping_longitude DOUBLE,
+    fulfillment_method VARCHAR(16) DEFAULT 'DELIVERY',
+    delivery_zone VARCHAR(100),
+    delivery_ward VARCHAR(150),
+    shipping_distance_km DOUBLE,
+    shipping_base_fee DECIMAL(38,2),
+    shipping_fee DECIMAL(38,2),
+    shipping_discount_amount DECIMAL(38,2) DEFAULT 0.00,
+    shipper_income_amount DECIMAL(15,2),
+    cod_reserved_amount DECIMAL(15,2),
+    retry_count INT DEFAULT 0,
+    status VARCHAR(20) NOT NULL,
+    qr_code VARCHAR(100),
+    hub_received_at DATETIME(6),
+    picked_up_at DATETIME(6),
+    ready_at DATETIME(6),
+    delivered_at DATETIME(6),
+    deposit_paid_at DATETIME(6),
+    created_at DATETIME(6),
+    updated_at DATETIME(6)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO delivery_hubs (hub_id, name, address, latitude, longitude, phone, open_hours, active, created_at, updated_at) VALUES
+(1, 'Hub Bình Thạnh', '480 Điện Biên Phủ, Phường 21, Bình Thạnh, TP. Hồ Chí Minh', 10.8015, 106.7145, '0933100001', '06:00 - 20:00', 1, NOW(), NOW()),
+(2, 'Hub Quận 1', '99 Nguyễn Huệ, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh', 10.7745, 106.7035, '0933100002', '06:00 - 20:00', 1, NOW(), NOW())
+ON DUPLICATE KEY UPDATE name=VALUES(name), address=VALUES(address), latitude=VALUES(latitude), longitude=VALUES(longitude), active=1;
+
+INSERT INTO campaigns (
+    campaign_id, code, title, product_name, description, category_id, season,
+    target_volume_kg, min_threshold_kg, booked_volume_kg, rescue_price_per_kg, deposit_percent,
+    cutoff_at, start_date, end_date, finish_date, delivery_date,
+    collection_site_name, collection_site_address, collection_site_latitude, collection_site_longitude,
+    pickup_enabled, status, created_by, created_at, updated_at
+) VALUES (
+    1, 'CAMP-MAP-01', 'Giải cứu Khoai lang mật Đà Lạt', 'Khoai lang mật',
+    'Chiến dịch mẫu phục vụ test bản đồ đa chặng Shipper: Tập kết -> Hub -> Giao khách.',
+    2, 'Vụ Đông 2026', 500.00, 100.00, 45.00, 18000.00, 0.3000,
+    DATE_SUB(NOW(), INTERVAL 1 DAY), DATE_SUB(CURRENT_DATE, INTERVAL 3 DAY), CURRENT_DATE, DATE_ADD(CURRENT_DATE, INTERVAL 2 DAY), CURRENT_DATE,
+    'Kho Tập Kết Thủ Đức', 'Số 1 Võ Văn Ngân, Phường Linh Chiểu, TP. Thủ Đức, TP. Hồ Chí Minh', 10.8506, 106.7719,
+    1, 'THRESHOLD_MET', 1, DATE_SUB(NOW(), INTERVAL 4 DAY), NOW()
+) ON DUPLICATE KEY UPDATE
+    title=VALUES(title),
+    collection_site_name=VALUES(collection_site_name),
+    collection_site_address=VALUES(collection_site_address),
+    collection_site_latitude=VALUES(collection_site_latitude),
+    collection_site_longitude=VALUES(collection_site_longitude),
+    status=VALUES(status);
+
+INSERT INTO hub_trips (
+    trip_id, campaign_id, trip_no, driver_id, vehicle_kg, total_kg, route_km,
+    fee_amount, payout_amount, pickup_date, confirmed, status, load_photo_url, stops_json,
+    accepted_at, started_at, created_at, updated_at
+) VALUES (
+    1, 1, 1, 6, 500, 45.00, 14.50,
+    350000.00, 339500.00, CURRENT_DATE, 1, 'IN_TRANSIT',
+    'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773916676/brands/bmgnazybi0rro8bnxhwp.jpg',
+    '[{"hubId":1,"hubName":"Hub Bình Thạnh","hubAddress":"480 Điện Biên Phủ, Phường 21, Bình Thạnh, TP. Hồ Chí Minh","hubLatitude":10.8015,"hubLongitude":106.7145,"kg":25.0,"orderCount":1,"orderIds":[1],"arrivedAt":null,"photoUrl":null},{"hubId":2,"hubName":"Hub Quận 1","hubAddress":"99 Nguyễn Huệ, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh","hubLatitude":10.7745,"hubLongitude":106.7035,"kg":20.0,"orderCount":1,"orderIds":[2],"arrivedAt":null,"photoUrl":null}]',
+    DATE_SUB(NOW(), INTERVAL 2 HOUR), DATE_SUB(NOW(), INTERVAL 1 HOUR), DATE_SUB(NOW(), INTERVAL 3 HOUR), NOW()
+) ON DUPLICATE KEY UPDATE
+    driver_id=VALUES(driver_id),
+    status=VALUES(status),
+    confirmed=VALUES(confirmed),
+    stops_json=VALUES(stops_json);
+
+INSERT INTO pre_orders (
+    pre_order_id, code, campaign_id, buyer_id, hub_id, shipper_id,
+    crate_size, crate_quantity, total_kg, unit_price, total_amount, deposit_amount, remaining_amount,
+    recipient_name, recipient_phone, shipping_address, shipping_latitude, shipping_longitude,
+    fulfillment_method, delivery_zone, shipping_distance_km, shipping_base_fee, shipping_fee,
+    shipper_income_amount, status, qr_code, hub_received_at, picked_up_at, ready_at, deposit_paid_at, created_at, updated_at
+) VALUES
+(
+    1, 'PO-MAP-01', 1, 2, 1, 6,
+    'KG_5', 2, 10.00, 18000.00, 180000.00, 54000.00, 126000.00,
+    'Ngô Gia Sang', '0911111111', '268 Lý Thường Kiệt, Phường 14, Quận 10, TP. Hồ Chí Minh', 10.7725, 106.6579,
+    'DELIVERY', 'Quận 10', 5.2, 25000.00, 25000.00,
+    24250.00, 'READY', 'QR-PO-MAP-01', DATE_SUB(NOW(), INTERVAL 30 MINUTE), NULL, DATE_SUB(NOW(), INTERVAL 25 MINUTE), DATE_SUB(NOW(), INTERVAL 2 DAY), DATE_SUB(NOW(), INTERVAL 2 DAY), NOW()
+),
+(
+    2, 'PO-MAP-02', 1, 2, 1, 6,
+    'KG_5', 1, 5.00, 18000.00, 90000.00, 27000.00, 63000.00,
+    'Ngô Gia Sang', '0911111111', '268 Lý Thường Kiệt, Phường 14, Quận 10, TP. Hồ Chí Minh', 10.7725, 106.6579,
+    'DELIVERY', 'Quận 10', 5.2, 25000.00, 25000.00,
+    24250.00, 'SHIPPING', 'QR-PO-MAP-02', DATE_SUB(NOW(), INTERVAL 40 MINUTE), DATE_SUB(NOW(), INTERVAL 15 MINUTE), DATE_SUB(NOW(), INTERVAL 35 MINUTE), DATE_SUB(NOW(), INTERVAL 2 DAY), DATE_SUB(NOW(), INTERVAL 2 DAY), NOW()
+),
+(
+    3, 'PO-MAP-03', 1, 3, 2, 6,
+    'KG_5', 2, 10.00, 18000.00, 180000.00, 54000.00, 126000.00,
+    'Trần Thị Mai', '0911111112', 'Chợ Bến Thành, Đường Lê Lợi, Phường Bến Thành, Quận 1, TP. Hồ Chí Minh', 10.7721, 106.6983,
+    'DELIVERY', 'Quận 1', 1.2, 18000.00, 18000.00,
+    17460.00, 'SHIPPING', 'QR-PO-MAP-03', DATE_SUB(NOW(), INTERVAL 40 MINUTE), DATE_SUB(NOW(), INTERVAL 10 MINUTE), DATE_SUB(NOW(), INTERVAL 35 MINUTE), DATE_SUB(NOW(), INTERVAL 2 DAY), DATE_SUB(NOW(), INTERVAL 2 DAY), NOW()
+)
+ON DUPLICATE KEY UPDATE
+    shipper_id=VALUES(shipper_id),
+    hub_id=VALUES(hub_id),
+    status=VALUES(status),
+    picked_up_at=VALUES(picked_up_at),
+    hub_received_at=VALUES(hub_received_at);
 
 SET FOREIGN_KEY_CHECKS = 1;
 

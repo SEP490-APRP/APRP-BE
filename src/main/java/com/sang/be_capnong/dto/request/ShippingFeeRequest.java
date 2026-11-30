@@ -3,12 +3,16 @@ package com.sang.be_capnong.dto.request;
 import lombok.*;
 import lombok.experimental.FieldDefaults;
 
+import java.math.BigDecimal;
+
 /**
  * Request body gửi lên khi muốn xem trước phí vận chuyển.
  *
  * Ví dụ:
  * {
- *   "address": "99 Nguyễn Huệ, Quận 1, TP Hồ Chí Minh"
+ *   "shopId": 12,
+ *   "buyerAddress": "99 Nguyễn Huệ, Quận 1, TP Hồ Chí Minh",
+ *   "totalWeightKg": 15
  * }
  */
 @Data
@@ -35,4 +39,9 @@ public class ShippingFeeRequest {
      * Chọn truyền lên FE 1 trong 2: buyerAddress hoặc buyerPlaceId.
      */
     String buyerPlaceId;
+
+    /**
+     * Tổng cân nặng ước tính của đơn hàng (kg). Tuỳ chọn; mặc định 0 (không phụ phí cân nặng).
+     */
+    BigDecimal totalWeightKg;
 }
