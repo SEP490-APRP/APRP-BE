@@ -37,11 +37,11 @@ public class GeminiChatbotAiClient implements ChatbotAiClient {
 
     public GeminiChatbotAiClient(
             @Value("${google.gemini.api-key:${GEMINI_API_KEY:${GEMINI_KEY_1:}}}") String apiKey,
-            @Value("${google.gemini.model:gemini-2.5-flash}") String model,
+            @Value("${google.gemini.model:gemini-flash-lite-latest}") String model,
             ObjectMapper objectMapper,
             Environment environment
     ) {
-        this.model = model != null && !model.isBlank() ? model.trim() : "gemini-2.5-flash";
+        this.model = model != null && !model.isBlank() ? model.trim() : "gemini-flash-lite-latest";
         this.objectMapper = objectMapper;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
@@ -628,13 +628,16 @@ public class GeminiChatbotAiClient implements ChatbotAiClient {
         int totalKeys = activeApiKeys.size();
         Exception lastException = null;
 
-        // Ưu tiên model gemini-2.5-flash
+        // Ưu tiên model cấu hình (mặc định gemini-flash-lite-latest), fallback sang gemini-flash-latest
         List<String> candidateModels = new ArrayList<>();
         if (this.model != null && !this.model.isBlank()) {
             candidateModels.add(this.model.trim());
         }
-        if (!candidateModels.contains("gemini-2.5-flash")) {
-            candidateModels.add("gemini-2.5-flash");
+        if (!candidateModels.contains("gemini-flash-lite-latest")) {
+            candidateModels.add("gemini-flash-lite-latest");
+        }
+        if (!candidateModels.contains("gemini-flash-latest")) {
+            candidateModels.add("gemini-flash-latest");
         }
 
         for (String targetModel : candidateModels) {

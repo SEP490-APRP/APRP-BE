@@ -256,16 +256,87 @@ public class MysteryBoxServiceImpl implements MysteryBoxService {
         }
 
         List<ProductMystery> items = productMysteryRepository.findByMysteryBox_MysteryId(id);
+        int sold = box.getSoldQuantity() != null ? box.getSoldQuantity() : 0;
+        int currentTotal = box.getTotalQuantity() != null ? box.getTotalQuantity() : 0;
 
-        // Adjust totalQuantity and inventory delta if requested
-        if (request.getTotalQuantity() != null) {
-            int newTotal = request.getTotalQuantity();
-            int sold = box.getSoldQuantity() != null ? box.getSoldQuantity() : 0;
+        if (request.getItems() != null) {
+            // Full two-way stock adjustment when component items/quantities are updated
+            if (request.getItems().isEmpty()) {
+                throw new AppException(ErrorCode.MYSTERY_BOX_ITEMS_REQUIRED);
+            }
+
+            Set<Integer> seenProductIds = new HashSet<>();
+            for (ProductMysteryItemRequest itemReq : request.getItems()) {
+                if (!seenProductIds.add(itemReq.getProductId())) {
+                    throw new AppException(ErrorCode.DUPLICATE_PRODUCT_IN_BOX);
+                }
+            }
+
+            int newTotal = request.getTotalQuantity() != null ? request.getTotalQuantity() : currentTotal;
             if (newTotal < sold) {
                 throw new AppException(ErrorCode.TOTAL_QUANTITY_LESS_THAN_SOLD);
             }
 
-            int currentTotal = box.getTotalQuantity() != null ? box.getTotalQuantity() : 0;
+            // 1. Refund stock held by old unsold boxes
+            int oldUnsold = Math.max(0, currentTotal - sold);
+            if (oldUnsold > 0) {
+                for (ProductMystery oldItem : items) {
+                    Product p = oldItem.getProduct();
+                    int refund = oldItem.getProductQuantity() * oldUnsold;
+                    p.setStockQuantity((p.getStockQuantity() != null ? p.getStockQuantity() : 0) + refund);
+                    productRepository.save(p);
+                }
+            }
+
+            // 2. Replace component items
+            productMysteryRepository.deleteByMysteryBox_MysteryId(id);
+            productMysteryRepository.flush();
+
+            // 3. Validate & deduct stock for new unsold boxes
+            int newUnsold = newTotal - sold;
+            List<Product> productsToUpdate = new ArrayList<>();
+            List<ProductMystery> newItemsToSave = new ArrayList<>();
+
+            for (ProductMysteryItemRequest itemReq : request.getItems()) {
+                Product p = productRepository.findById(itemReq.getProductId())
+                        .orElseThrow(() -> new AppException(ErrorCode.PRODUCT_NOT_FOUND));
+
+                if (p.getShop() == null || !Objects.equals(p.getShop().getId(), currentUserId)) {
+                    throw new AppException(ErrorCode.PRODUCT_NOT_BELONG_TO_SHOP);
+                }
+
+                if (!"ACTIVE".equalsIgnoreCase(p.getStatus())) {
+                    throw new AppException(ErrorCode.PRODUCT_NOT_ACTIVE);
+                }
+
+                int requiredStock = itemReq.getProductQuantity() * newUnsold;
+                if (newUnsold > 0) {
+                    if (p.getStockQuantity() == null || p.getStockQuantity() < requiredStock) {
+                        throw new AppException(ErrorCode.STOCK_INSUFFICIENT);
+                    }
+                    p.setStockQuantity(p.getStockQuantity() - requiredStock);
+                    productsToUpdate.add(p);
+                }
+
+                newItemsToSave.add(ProductMystery.builder()
+                        .mysteryBox(box)
+                        .product(p)
+                        .productQuantity(itemReq.getProductQuantity())
+                        .build());
+            }
+
+            if (!productsToUpdate.isEmpty()) {
+                productRepository.saveAll(productsToUpdate);
+            }
+            items = productMysteryRepository.saveAll(newItemsToSave);
+            box.setTotalQuantity(newTotal);
+        } else if (request.getTotalQuantity() != null) {
+            // Adjust totalQuantity and inventory delta only when items are unchanged
+            int newTotal = request.getTotalQuantity();
+            if (newTotal < sold) {
+                throw new AppException(ErrorCode.TOTAL_QUANTITY_LESS_THAN_SOLD);
+            }
+
             int delta = newTotal - currentTotal;
 
             if (delta != 0) {
