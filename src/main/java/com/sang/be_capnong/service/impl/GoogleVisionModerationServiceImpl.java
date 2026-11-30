@@ -338,7 +338,7 @@ public class GoogleVisionModerationServiceImpl implements ImageModerationService
                         Optional<AgriculturalProduceLabel> detectedOpt = AgriculturalProduceLabel.findByLabel(item.getLabelName());
                         if (detectedOpt.isPresent()) {
                             AgriculturalProduceLabel detected = detectedOpt.get();
-                            if (expected.isFamilyCompatibleWith(detected)) {
+                            if (detected.isSpecificProduce() && expected.isFamilyCompatibleWith(detected)) {
                                 hasExpectedProduceFamily = true;
                             } else if (detected.isSpecificProduce() && item.getConfidence().floatValue() >= 50.0f) {
                                 if (item.getConfidence().floatValue() > topConflictScore) {

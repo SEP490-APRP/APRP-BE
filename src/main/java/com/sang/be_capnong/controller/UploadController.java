@@ -37,7 +37,15 @@ public class UploadController {
         String url = cloudinaryService.uploadImage(file, folder);
 
         if (moderate) {
-            ModerationCheckResult checkResult = imageModerationService.checkImageUrl(url, productName, categoryId);
+            ModerationCheckResult checkResult;
+            try {
+                checkResult = imageModerationService.checkImageUrl(url, productName, categoryId);
+            } catch (RuntimeException ex) {
+                log.warn("Moderation threw exception for uploaded image (folder={}), cleaning up Cloudinary file: {}",
+                        folder, ex.getMessage());
+                cloudinaryService.deleteImageByUrl(url);
+                throw ex;
+            }
             if (!checkResult.isAgricultural()) {
                 log.warn("Uploaded image rejected by AI moderation (folder={}, reason={})", folder, checkResult.getRejectionReason());
                 cloudinaryService.deleteImageByUrl(url);
