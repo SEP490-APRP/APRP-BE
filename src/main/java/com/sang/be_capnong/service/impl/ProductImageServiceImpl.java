@@ -305,9 +305,21 @@ public class ProductImageServiceImpl implements ProductImageService {
         }
 
         if (wasPrimary) {
-            ProductImage nextPrimary = remaining.get(0);
+            ProductImage nextPrimary = remaining.stream()
+                    .filter(img -> !Boolean.TRUE.equals(img.getIsFlagged()) && !Boolean.FALSE.equals(img.getIsApproved()))
+                    .findFirst()
+                    .orElse(remaining.get(0));
             nextPrimary.setIsPrimary(true);
             productImageRepository.save(nextPrimary);
+
+            if ("ACTIVE".equalsIgnoreCase(product.getStatus())
+                    && (Boolean.TRUE.equals(nextPrimary.getIsFlagged()) || Boolean.FALSE.equals(nextPrimary.getIsApproved()))) {
+                product.setStatus("PENDING");
+                product.setRejectReason(null);
+                productRepository.save(product);
+                log.info("Product id: {} transitioned to PENDING because promoted primary image id: {} is flagged/unapproved",
+                        productId, nextPrimary.getId());
+            }
         }
 
         // Vấn đề 4: Tự động gỡ cờ cảnh báo nếu tất cả các ảnh còn lại đều sạch
@@ -377,6 +389,27 @@ public class ProductImageServiceImpl implements ProductImageService {
                             .product(product)
                             .moderationLabels(new ArrayList<>())
                             .build());
+
+            if (!checkResult.isFlagged()) {
+                List<ProductImage> allImages = productImageRepository
+                        .findByProduct_ProductIdOrderByDisplayOrderAscIdAsc(product.getProductId());
+                ProductImage remainingFlaggedImage = allImages.stream()
+                        .filter(img -> Boolean.TRUE.equals(img.getIsFlagged()))
+                        .findFirst()
+                        .orElse(null);
+
+                if (remainingFlaggedImage != null) {
+                    moderationResult.setIsFlagged(true);
+                    if (moderationResult.getFlagReason() == null || moderationResult.getFlagReason().isBlank()) {
+                        moderationResult.setFlagReason(remainingFlaggedImage.getFlagReason());
+                    }
+                    moderationResult.setCheckedAt(LocalDateTime.now());
+                    moderationResultRepository.save(moderationResult);
+                    log.info("Preserved flagged ModerationResult for product id: {} because image id: {} is still flagged",
+                            product.getProductId(), remainingFlaggedImage.getId());
+                    return;
+                }
+            }
 
             moderationResult.setIsFlagged(checkResult.isFlagged());
             moderationResult.setFlagReason(checkResult.getFlagReason());
