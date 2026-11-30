@@ -72,6 +72,13 @@ public class ShipperPreOrderController {
         return ApiResponse.<PreOrderResponse>builder().result(campaignService.releasePreOrder(id)).build();
     }
 
+    @Operation(summary = "Shipper báo hàng không hợp lệ tại hub (chụp ảnh, ghi lý do và từ chối nhận)")
+    @PutMapping("/{id}/reject-at-hub")
+    @PreAuthorize("hasRole('SHIPPER')")
+    public ApiResponse<PreOrderResponse> rejectAtHub(@PathVariable int id, @RequestBody com.sang.be_capnong.dto.request.campaign.ShipperHubRejectRequest request) {
+        return ApiResponse.<PreOrderResponse>builder().result(campaignService.rejectPreOrderAtHub(id, request)).build();
+    }
+
     @Operation(summary = "Giao thành công (ảnh POD), thu phần còn lại")
     @PutMapping("/{id}/deliver")
     @PreAuthorize("hasRole('SHIPPER')")

@@ -43,7 +43,13 @@ public class HubTripFeeCalculator {
 
     /** Hạng xe nhỏ nhất chở được số kg này; nặng hơn mọi hạng thì tính xe lớn nhất */
     public Tier tierFor(double totalKg) {
-        return TIERS.stream().filter(t -> totalKg <= t.maxKg()).findFirst().orElse(TIERS.get(TIERS.size() - 1));
+        return tierFor(totalKg, null);
+    }
+
+    /** Hạng xe tính cước: ưu tiên cỡ xe được chọn (hoặc chở quá tải thì lấy theo số kg thực tế) */
+    public Tier tierFor(double totalKg, Integer vehicleKg) {
+        double billKg = vehicleKg != null && vehicleKg > 0 ? Math.max(totalKg, vehicleKg) : totalKg;
+        return TIERS.stream().filter(t -> billKg <= t.maxKg()).findFirst().orElse(TIERS.get(TIERS.size() - 1));
     }
 
     /** Quãng đường điểm tập kết -> các hub theo thứ tự ghé (km), null nếu thiếu toạ độ */
@@ -62,8 +68,13 @@ public class HubTripFeeCalculator {
 
     /** Cước gộp (trước phí dịch vụ) của một chuyến; thiếu toạ độ thì tính giá mở cửa */
     public BigDecimal fee(Double routeKm, double totalKg) {
+        return fee(routeKm, totalKg, null);
+    }
+
+    /** Cước gộp (trước phí dịch vụ) của chuyến xe theo cỡ xe đăng ký hoặc số kg thực chở */
+    public BigDecimal fee(Double routeKm, double totalKg, Integer vehicleKg) {
         double km = routeKm != null ? routeKm : 0;
-        Tier t = tierFor(totalKg);
+        Tier t = tierFor(totalKg, vehicleKg);
         double raw = t.openFee()
                 + Math.max(0, Math.min(km, FAR_KM) - OPEN_KM) * t.perKm()
                 + Math.max(0, km - FAR_KM) * t.perKmOver20();

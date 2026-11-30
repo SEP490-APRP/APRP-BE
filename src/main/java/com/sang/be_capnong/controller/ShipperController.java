@@ -60,5 +60,15 @@ public class ShipperController {
                 .build();
     }
 
+    @Operation(summary = "Lấy vị trí thời gian thực của Shipper theo đơn đặt trước chiến dịch",
+            description = "[BUYER, SHIPPER, ADMIN] Lấy tọa độ và thông tin lộ trình của đơn chiến dịch.")
+    @GetMapping("/location/pre-order/{preOrderId}")
+    public ApiResponse<com.sang.be_capnong.dto.response.ShipperLocationResponse> getShipperLocationByPreOrder(@PathVariable Integer preOrderId) {
+        return ApiResponse.<com.sang.be_capnong.dto.response.ShipperLocationResponse>builder()
+                .result(shipperService.getShipperLocationByPreOrder(preOrderId))
+                .message("Shipper location for pre-order retrieved successfully")
+                .build();
+    }
+
     // Đã bỏ POST /shippers/{shipperId}/status/online|offline: không phân quyền, ai cũng bật/tắt hộ shipper khác được.
 }

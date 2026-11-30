@@ -143,6 +143,13 @@ public class AdminCampaignController {
         return ApiResponse.<CampaignResponse>builder().result(campaignService.closeTopUpCall(id)).build();
     }
 
+    @Operation(summary = "Danh sách tất cả báo hàng hư (mọi chiến dịch)")
+    @GetMapping("/damage-claims")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<List<com.sang.be_capnong.dto.response.campaign.DamageClaimResponse>> allDamageClaims() {
+        return ApiResponse.<List<com.sang.be_capnong.dto.response.campaign.DamageClaimResponse>>builder().result(damageClaimService.allClaims()).build();
+    }
+
     @Operation(summary = "Danh sách báo hàng hư của chiến dịch")
     @GetMapping("/{id}/damage-claims")
     @PreAuthorize("hasRole('ADMIN')")

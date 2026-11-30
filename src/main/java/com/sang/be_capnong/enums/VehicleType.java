@@ -64,6 +64,16 @@ public enum VehicleType {
         return capacityKg;
     }
 
+    /** Có phải xe tải (TRUCK_1T, TRUCK_2T, TRUCK_5T) hay không */
+    public boolean isTruck() {
+        return this == TRUCK_1T || this == TRUCK_2T || this == TRUCK_5T;
+    }
+
+    public static boolean isTruck(String type) {
+        VehicleType t = parse(type);
+        return t != null && t.isTruck();
+    }
+
     /** null hoặc không hợp lệ -> null */
     public static VehicleType parse(String s) {
         if (s == null || s.isBlank()) return null;

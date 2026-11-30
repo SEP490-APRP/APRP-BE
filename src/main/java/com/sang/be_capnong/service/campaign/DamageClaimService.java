@@ -111,6 +111,12 @@ public class DamageClaimService {
         return claimRepository.findByPreOrder_Campaign_CampaignIdOrderByCreatedAtDesc(campaignId).stream().map(this::toResponse).toList();
     }
 
+    @Transactional(readOnly = true)
+    public List<DamageClaimResponse> allClaims() {
+        return claimRepository.findAll(org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "createdAt"))
+                .stream().map(this::toResponse).toList();
+    }
+
     /** Admin duyệt: sàn trả tiền phần hư từ ví sàn vào ví người mua */
     @Transactional
     public DamageClaimResponse approve(int claimId, DamageClaimReviewRequest request) {

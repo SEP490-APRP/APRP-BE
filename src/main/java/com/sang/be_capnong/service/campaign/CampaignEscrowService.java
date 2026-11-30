@@ -170,6 +170,20 @@ public class CampaignEscrowService {
                 "Đơn đặt trước " + p.getCode() + ": " + reason + ", gỡ ký quỹ " + plain(amount) + "đ");
     }
 
+    /** Giảm bớt số tiền ký quỹ COD của shipper khi đơn hàng bị giảm số thùng tại Hub */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void adjustShipperCodReserve(PreOrder p, BigDecimal newRemaining) {
+        if (p.getShipper() == null || p.getCodReservedAmount() == null) return;
+        BigDecimal oldReserve = p.getCodReservedAmount();
+        BigDecimal diff = oldReserve.subtract(newRemaining);
+        if (diff.signum() <= 0) return;
+        Wallet w = walletRepository.findByIdForUpdate(userWallet(p.getShipper(), TYPE_SHIPPER).getWalletId())
+                .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_FOUND));
+        reserve(w, diff.negate(), WalletTransactionType.COD_RESERVE_RELEASED,
+                "Đơn đặt trước " + p.getCode() + ": điều chỉnh giảm ký quỹ do hub trừ thùng hư, giảm " + plain(diff) + "đ");
+        p.setCodReservedAmount(newRemaining);
+    }
+
     /** Shipper đã cầm tiền mặt của người mua: trừ ví shipper đúng số đó (sàn đã ghi nhận ở recordRemainingCollected) */
     @Transactional(propagation = Propagation.MANDATORY)
     public void shipperCashCollected(PreOrder p) {

@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.security.SecureRandom;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -314,6 +315,109 @@ public class CampaignProposalService {
         return toResponse(m.getProposal(), me, false);
     }
 
+    /**
+     * Shop chấp thuận các điều chỉnh của Admin so với đề xuất ban đầu và tự động đăng ký vào chiến dịch đã tạo
+     */
+    @Transactional
+    public CampaignProposalResponse acceptAdjustment(int proposalId) {
+        User me = currentShop();
+        CampaignProposal p = find(proposalId);
+        Campaign c = p.getCampaign();
+        if (c == null || p.getStatus() != CampaignProposalStatus.APPROVED) {
+            throw new AppException(ErrorCode.PROPOSAL_INVALID_STATUS);
+        }
+        List<CampaignProposalMember> members = memberRepository.findByProposal_ProposalIdOrderByMemberIdAsc(p.getProposalId());
+        CampaignProposalMember myMember = members.stream()
+                .filter(m -> m.getShop().getId() == me.getId())
+                .findFirst().orElse(null);
+        if (p.getInitiator().getId() != me.getId() && myMember == null) {
+            throw new AppException(ErrorCode.PROPOSAL_NOT_OWNER);
+        }
+        if (myMember != null && myMember.getStatus() == ProposalMemberStatus.DECLINED) {
+            myMember.setStatus(ProposalMemberStatus.ACCEPTED);
+            myMember.setRespondedAt(LocalDateTime.now());
+            memberRepository.save(myMember);
+        }
+
+        // Tự động tạo bản ghi đăng ký nếu chưa có
+        if (registrationRepository.findByCampaign_CampaignIdAndShop_Id(c.getCampaignId(), me.getId()).isEmpty()) {
+            BigDecimal kg = (myMember != null && myMember.getEstimatedKg() != null && myMember.getEstimatedKg().signum() > 0)
+                    ? myMember.getEstimatedKg()
+                    : BigDecimal.valueOf(200);
+
+            LocalDate harvest = p.getHarvestFrom() != null ? p.getHarvestFrom()
+                    : (c.getStartDate() != null ? c.getStartDate().minusDays(1) : LocalDate.now());
+            LocalDateTime now = LocalDateTime.now();
+
+            CampaignFarmRegistration reg = CampaignFarmRegistration.builder()
+                    .campaign(c)
+                    .shop(me)
+                    .surplusVolumeKg(scale2(kg))
+                    .harvestDate(harvest)
+                    .note("Nhà vườn chấp thuận điều chỉnh từ đề xuất " + p.getCode())
+                    .status(FarmRegistrationStatus.APPROVED)
+                    .reviewNote("Chấp thuận điều chỉnh của Admin")
+                    .reviewedAt(now)
+                    .productName(p.getProductName())
+                    .productImageUrls(p.getPhotoUrls())
+                    .proposedPricePerKg(scale2(c.getRescuePricePerKg()))
+                    .agreedPricePerKg(scale2(c.getRescuePricePerKg()))
+                    .priceCommitted(Boolean.TRUE)
+                    .shelfLifeTier(p.getShelfLifeTier())
+                    .createdAt(now)
+                    .updatedAt(now)
+                    .build();
+            registrationRepository.save(reg);
+            log.info("[Proposal] Shop #{} accepted adjustments and registered to campaign #{} from proposal {}",
+                    me.getId(), c.getCampaignId(), p.getCode());
+
+            if (p.getReviewedBy() != null) {
+                notify(p.getReviewedBy(), "Nhà vườn chấp thuận tham gia chiến dịch",
+                        shopName(me) + " đã chấp thuận các điều chỉnh và tham gia chiến dịch \"" + c.getTitle() + "\" với " + plain(kg) + " kg.");
+            }
+        }
+        return toResponse(p, me, false);
+    }
+
+    /**
+     * Shop từ chối tham gia chiến dịch sau khi xem các điều chỉnh của Admin
+     */
+    @Transactional
+    public CampaignProposalResponse declineAdjustment(int proposalId) {
+        User me = currentShop();
+        CampaignProposal p = find(proposalId);
+        Campaign c = p.getCampaign();
+        if (c == null || p.getStatus() != CampaignProposalStatus.APPROVED) {
+            throw new AppException(ErrorCode.PROPOSAL_INVALID_STATUS);
+        }
+        List<CampaignProposalMember> members = memberRepository.findByProposal_ProposalIdOrderByMemberIdAsc(p.getProposalId());
+        CampaignProposalMember myMember = members.stream()
+                .filter(m -> m.getShop().getId() == me.getId())
+                .findFirst().orElse(null);
+        if (p.getInitiator().getId() != me.getId() && myMember == null) {
+            throw new AppException(ErrorCode.PROPOSAL_NOT_OWNER);
+        }
+        if (myMember != null) {
+            myMember.setStatus(ProposalMemberStatus.DECLINED);
+            myMember.setRespondedAt(LocalDateTime.now());
+            memberRepository.save(myMember);
+        } else if (p.getInitiator().getId() == me.getId()) {
+            CampaignProposalMember self = CampaignProposalMember.builder()
+                    .proposal(p)
+                    .shop(me)
+                    .role(ProposalMemberRole.INITIATOR)
+                    .status(ProposalMemberStatus.DECLINED)
+                    .respondedAt(LocalDateTime.now())
+                    .build();
+            memberRepository.save(self);
+        }
+        if (p.getReviewedBy() != null) {
+            notify(p.getReviewedBy(), "Nhà vườn từ chối tham gia chiến dịch",
+                    shopName(me) + " đã từ chối tham gia chiến dịch \"" + c.getTitle() + "\" sau khi xem các điều chỉnh.");
+        }
+        return toResponse(p, me, false);
+    }
+
     // ═════════════════════════════ ADMIN ═════════════════════════════
 
     @Transactional(readOnly = true)
@@ -379,16 +483,33 @@ public class CampaignProposalService {
         for (CampaignProposal p : proposals) {
             // So bài đăng admin soạn với đơn shop gửi: giống thì báo duyệt bình thường, khác thì liệt kê thay đổi
             List<String> changes = diffWithProposal(p, cr);
-            String title = changes.isEmpty() ? "Đề xuất chiến dịch đã được duyệt" : "Đề xuất " + p.getCode() + " được duyệt, có điều chỉnh";
             String publish = cr.getPublishAt() != null ? " Bài đăng dự kiến lên lúc " + fmtDateTime(cr.getPublishAt()) + "." : "";
-            String body = "Đề xuất " + p.getCode() + " đã được duyệt thành chiến dịch \"" + created.getTitle() + "\"" + merged + "."
-                    + (changes.isEmpty() ? ""
-                    : " CapNong đã điều chỉnh so với đề xuất của bạn: " + String.join("; ", changes) + ". Có thắc mắc hãy nhắn tin cho CapNong.")
-                    + publish
-                    + " Khi CapNong đăng lời kêu gọi, hãy vào đăng ký số kg như mọi shop khác.";
-            for (CampaignProposalMember m : memberRepository.findByProposal_ProposalIdOrderByMemberIdAsc(p.getProposalId())) {
-                if (m.getStatus() != ProposalMemberStatus.ACCEPTED) continue;
-                notify(m.getShop(), title, body);
+
+            if (changes.isEmpty()) {
+                // TRƯỜNG HỢP 1: ADMIN GIỮ NGUYÊN MỌI THÔNG SỐ -> TỰ ĐỘNG ĐĂNG KÝ CHO SHOP
+                autoRegisterProposalMembers(campaign, p);
+
+                String title = "Đề xuất chiến dịch đã được duyệt (Tự động đăng ký)";
+                String body = "Đề xuất " + p.getCode() + " đã được CapNong duyệt nguyên bản thành chiến dịch \"" + created.getTitle() + "\"" + merged + "."
+                        + " Toàn bộ thông số (giá, thời gian, điểm tập kết) được giữ nguyên."
+                        + " Vườn bạn đã có sẵn trong danh sách đăng ký tham gia chiến dịch!"
+                        + publish;
+                for (CampaignProposalMember m : memberRepository.findByProposal_ProposalIdOrderByMemberIdAsc(p.getProposalId())) {
+                    if (m.getStatus() != ProposalMemberStatus.ACCEPTED) continue;
+                    notify(m.getShop(), title, body);
+                }
+            } else {
+                // TRƯỜNG HỢP 2: ADMIN CÓ THAY ĐỔI -> GỬI THÔNG BÁO ĐỂ SHOP BẬT POPUP CHẤP THUẬN / TỪ CHỐI
+                String title = "Đề xuất " + p.getCode() + " được duyệt, có điều chỉnh";
+                String diffSummary = String.join("; ", changes);
+                String body = "Đề xuất " + p.getCode() + " đã được duyệt thành chiến dịch \"" + created.getTitle() + "\"" + merged + "."
+                        + " CapNong đã điều chỉnh so với đề xuất của bạn: " + diffSummary + "."
+                        + " Vui lòng xem đối chiếu và bấm Chấp thuận hoặc Từ chối tham gia."
+                        + publish;
+                for (CampaignProposalMember m : memberRepository.findByProposal_ProposalIdOrderByMemberIdAsc(p.getProposalId())) {
+                    if (m.getStatus() != ProposalMemberStatus.ACCEPTED) continue;
+                    notifyInvite(m.getShop(), campaign.getCampaignId(), title, body);
+                }
             }
         }
         return created;
@@ -596,6 +717,13 @@ public class CampaignProposalService {
                 .toList();
         Campaign c = p.getCampaign();
         User init = p.getInitiator();
+        boolean alreadyReg = false;
+        if (c != null && viewer != null) {
+            alreadyReg = registrationRepository.findByCampaign_CampaignIdAndShop_Id(c.getCampaignId(), viewer.getId()).isPresent();
+        }
+        List<String> diffs = c != null ? diffWithCampaign(p, c) : List.of();
+        boolean declined = mine != null && mine.getStatus() == ProposalMemberStatus.DECLINED;
+
         return CampaignProposalResponse.builder()
                 .proposalId(p.getProposalId())
                 .code(p.getCode())
@@ -636,6 +764,10 @@ public class CampaignProposalService {
                 .myInvite(mine == null || mine.getRole() == ProposalMemberRole.INITIATOR ? null : toMember(mine, false))
                 .members(memberDtos)
                 .initiatorPastRegistrations(admin ? (long) registrationRepository.findByShop_IdOrderByCreatedAtDesc(init.getId()).size() : null)
+                .adjustments(diffs)
+                .alreadyRegistered(alreadyReg)
+                .myMemberStatus(mine != null ? mine.getStatus().name() : null)
+                .adjustmentDeclined(declined)
                 .build();
     }
 
@@ -857,6 +989,71 @@ public class CampaignProposalService {
             out.add("địa chỉ điểm tập kết → " + Objects.toString(cr.getCollectionSiteAddress(), ""));
         }
         return out;
+    }
+
+    /** Các điểm chiến dịch đã tạo khác đơn đề xuất ban đầu (dùng đối chiếu ở popup bên shop) */
+    private List<String> diffWithCampaign(CampaignProposal p, Campaign c) {
+        if (p == null || c == null) return List.of();
+        List<String> out = new ArrayList<>();
+        if (p.getDesiredPricePerKg() != null && c.getRescuePricePerKg() != null
+                && p.getDesiredPricePerKg().compareTo(c.getRescuePricePerKg()) != 0) {
+            out.add("giá " + fmtVnd(p.getDesiredPricePerKg()) + " → " + fmtVnd(c.getRescuePricePerKg()) + "/kg");
+        }
+        if (p.getProposedOpenDate() != null && c.getStartDate() != null && !p.getProposedOpenDate().equals(c.getStartDate())) {
+            out.add("ngày bắt đầu " + fmtDate(p.getProposedOpenDate()) + " → " + fmtDate(c.getStartDate()));
+        }
+        if (p.getProposedCloseDate() != null && c.getEndDate() != null && !p.getProposedCloseDate().equals(c.getEndDate())) {
+            out.add("ngày kết thúc " + fmtDate(p.getProposedCloseDate()) + " → " + fmtDate(c.getEndDate()));
+        }
+        if (!sameText(p.getSiteName(), c.getCollectionSiteName())) {
+            out.add("điểm tập kết \"" + Objects.toString(p.getSiteName(), "") + "\" → \"" + Objects.toString(c.getCollectionSiteName(), "") + "\"");
+        } else if (!sameText(p.getSiteAddress(), c.getCollectionSiteAddress())) {
+            out.add("địa chỉ điểm tập kết → " + Objects.toString(c.getCollectionSiteAddress(), ""));
+        }
+        return out;
+    }
+
+    private static BigDecimal scale2(BigDecimal v) {
+        return v == null ? BigDecimal.ZERO : v.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private void autoRegisterProposalMembers(Campaign campaign, CampaignProposal p) {
+        List<CampaignProposalMember> members = memberRepository.findByProposal_ProposalIdOrderByMemberIdAsc(p.getProposalId());
+        LocalDateTime now = LocalDateTime.now();
+        for (CampaignProposalMember m : members) {
+            if (m.getStatus() != ProposalMemberStatus.ACCEPTED) continue;
+            User shop = m.getShop();
+            if (shop == null) continue;
+            if (registrationRepository.findByCampaign_CampaignIdAndShop_Id(campaign.getCampaignId(), shop.getId()).isPresent()) {
+                continue;
+            }
+            BigDecimal kg = m.getEstimatedKg() != null && m.getEstimatedKg().signum() > 0 ? m.getEstimatedKg() : BigDecimal.valueOf(200);
+
+            LocalDate harvest = p.getHarvestFrom() != null ? p.getHarvestFrom()
+                    : (campaign.getStartDate() != null ? campaign.getStartDate().minusDays(1) : LocalDate.now());
+
+            CampaignFarmRegistration reg = CampaignFarmRegistration.builder()
+                    .campaign(campaign)
+                    .shop(shop)
+                    .surplusVolumeKg(scale2(kg))
+                    .harvestDate(harvest)
+                    .note("Đăng ký tự động từ đề xuất " + p.getCode() + " (Admin duyệt nguyên bản)")
+                    .status(FarmRegistrationStatus.APPROVED)
+                    .reviewNote("Tự động duyệt theo đề xuất " + p.getCode())
+                    .reviewedAt(now)
+                    .productName(p.getProductName())
+                    .productImageUrls(p.getPhotoUrls())
+                    .proposedPricePerKg(scale2(campaign.getRescuePricePerKg()))
+                    .agreedPricePerKg(scale2(campaign.getRescuePricePerKg()))
+                    .priceCommitted(Boolean.TRUE)
+                    .shelfLifeTier(p.getShelfLifeTier())
+                    .createdAt(now)
+                    .updatedAt(now)
+                    .build();
+            registrationRepository.save(reg);
+            log.info("[Proposal] Auto-registered shop #{} ({} kg) to campaign #{} from proposal {}",
+                    shop.getId(), kg, campaign.getCampaignId(), p.getCode());
+        }
     }
 
     private static boolean sameText(String a, String b) {

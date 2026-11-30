@@ -56,4 +56,12 @@ public class CampaignProposalResponse {
     List<ProposalMemberResponse> members;
     /** Admin: các chiến dịch trước đây shop khởi xướng đã tham gia (số lô đã đăng ký) */
     Long initiatorPastRegistrations;
+    /** Các điểm admin điều chỉnh so với đơn đề xuất ban đầu */
+    List<String> adjustments;
+    /** Shop xem đã có bản ghi đăng ký trong chiến dịch tạo từ đề xuất này chưa */
+    Boolean alreadyRegistered;
+    /** Trạng thái tham gia của shop xem đơn (PENDING, ACCEPTED, DECLINED) */
+    String myMemberStatus;
+    /** Shop xem đã từ chối điều chỉnh của chiến dịch hay chưa */
+    Boolean adjustmentDeclined;
 }
