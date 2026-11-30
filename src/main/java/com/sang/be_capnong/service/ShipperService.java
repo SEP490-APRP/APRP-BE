@@ -38,6 +38,8 @@ public interface ShipperService {
 
     ShipperLocationResponse getShipperLocationByOrder(Integer orderId);
 
+    ShipperLocationResponse getShipperLocationByPreOrder(Integer preOrderId);
+
     /** Huỷ gắn kết đơn hàng khỏi vị trí realtime của shipper khi đơn đã kết thúc */
     void detachOrderFromShipperLocation(int orderId);
 }

@@ -18,7 +18,7 @@ import java.math.BigDecimal;
  * Đơn từ 50 kg: miễn phí · từ 30 kg tới dưới 50 kg: 50.000đ · dưới 30 kg: 70.000đ · tự đến điểm tập kết lấy: 0đ
  * </pre>
  * Riêng phí gốc theo khoảng cách ({@link #baseFee}) chỉ dùng để tính cước trả shipper giao chặng cuối;
- * xe chở trên 1 tấn được cộng thêm {@link #vehicleSurcharge} mỗi đơn.
+ * xe tải (từ 1 tấn trở lên) được cộng thêm 5.000đ {@link #vehicleSurcharge} mỗi đơn so với xe máy.
  */
 @Component
 @RequiredArgsConstructor
@@ -64,9 +64,13 @@ public class CampaignShippingCalculator {
         return BigDecimal.valueOf(fee);
     }
 
-    /** Phụ thu cước chặng cuối theo xe của shipper: xe chở trên 1 tấn được cộng thêm, người mua không phải trả */
+    /** Phụ thu cước chặng cuối theo xe của shipper: xe tải (từ 1 tấn trở lên) được cộng thêm 5.000đ mỗi đơn so với xe máy, người mua không phải trả */
     public BigDecimal vehicleSurcharge(String vehicleType) {
-        return BigDecimal.valueOf(VehicleType.capacityKgOf(vehicleType) > heavyVehicleOverKg ? heavyVehicleSurcharge : 0);
+        return BigDecimal.valueOf(
+                VehicleType.isTruck(vehicleType) || VehicleType.capacityKgOf(vehicleType) >= heavyVehicleOverKg
+                        ? heavyVehicleSurcharge
+                        : 0
+        );
     }
 
     /** Phí giao người mua trả, cố định theo tổng kg của đơn */
