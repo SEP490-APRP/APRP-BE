@@ -141,8 +141,9 @@ public class HubTripService {
             t.setStopsJson(writeStops(pt.getStops()));
             Double km = feeCalculator.routeKm(c.getCollectionSiteLatitude(), c.getCollectionSiteLongitude(), pt.getStops());
             t.setRouteKm(km);
-            // Sàn trả cước theo bảng giá xe tải
-            t.setFeeAmount(feeCalculator.fee(km, pt.getTotalKg() == null ? 0 : pt.getTotalKg()));
+            // Sàn trả cước theo bảng giá xe tải (tính theo cỡ xe được chọn hoặc tải trọng thực tế)
+            Integer vehKg = pt.getVehicleKg() != null ? pt.getVehicleKg() : t.getVehicleKg();
+            t.setFeeAmount(feeCalculator.fee(km, pt.getTotalKg() == null ? 0 : pt.getTotalKg(), vehKg));
             if (chosen != null) requireCapacity(chosen, t.getTotalKg());
             if (confirm) t.setConfirmed(true);
             t.setUpdatedAt(now);
@@ -408,6 +409,57 @@ public class HubTripService {
         return tripRepository.findByCampaign_CampaignIdAndStatusNotOrderByTripNoAsc(campaignId, HubTripStatus.CANCELLED).stream()
                 .filter(t -> readStops(t.getStopsJson()).stream().anyMatch(s -> s.getOrderIds() != null && s.getOrderIds().contains(orderId)))
                 .map(HubTrip::getDriver).filter(java.util.Objects::nonNull).findFirst().orElse(null);
+    }
+
+    /**
+     * Khi Admin tại Hub duyệt nhận hàng (nhận đủ hoặc chốt nhận trừ hư),
+     * kiểm tra xem các chuyến xe chở hàng tới Hub này đã được Admin duyệt nhận đủ chưa.
+     * Nếu tất cả các đơn trên chuyến xe đã được duyệt nhận -> Tự động giải ngân cước xe cho tài xế!
+     */
+    @Transactional
+    public void tryFinishTripOnHubReceived(int campaignId, int hubId) {
+        List<HubTrip> trips = tripRepository.findByCampaign_CampaignIdAndStatusNotOrderByTripNoAsc(campaignId, HubTripStatus.CANCELLED);
+        LocalDateTime now = LocalDateTime.now();
+        for (HubTrip t : trips) {
+            if (t.getPaidAt() != null || t.getDriver() == null) continue;
+            List<HubTripStop> stops = readStops(t.getStopsJson());
+            boolean hasThisHub = stops.stream().anyMatch(s -> s.getHubId() != null && s.getHubId() == hubId);
+            if (!hasThisHub) continue;
+
+            boolean changed = false;
+            for (HubTripStop s : stops) {
+                if (s.getOrderIds() != null && !s.getOrderIds().isEmpty()) {
+                    List<PreOrder> orders = preOrderRepository.findAllById(s.getOrderIds());
+                    boolean stopOrdersReceived = orders.stream().allMatch(p -> p.getHubReceivedAt() != null || p.getStatus() == PreOrderStatus.CANCELLED);
+                    if (stopOrdersReceived && s.getArrivedAt() == null) {
+                        s.setArrivedAt(now.withNano(0).toString());
+                        changed = true;
+                    }
+                }
+            }
+
+            // Kiểm tra xem toàn bộ các đơn của chuyến xe này đã được xác nhận nhận tại Hub chưa
+            List<Integer> allTripOrderIds = stops.stream()
+                    .filter(s -> s.getOrderIds() != null)
+                    .flatMap(s -> s.getOrderIds().stream())
+                    .toList();
+            if (allTripOrderIds.isEmpty()) continue;
+
+            List<PreOrder> allOrders = preOrderRepository.findAllById(allTripOrderIds);
+            boolean allReceived = allOrders.stream().allMatch(p -> p.getHubReceivedAt() != null || p.getStatus() == PreOrderStatus.CANCELLED);
+            if (allReceived) {
+                stops.forEach(s -> {
+                    if (s.getArrivedAt() == null) s.setArrivedAt(now.withNano(0).toString());
+                });
+                t.setStopsJson(writeStops(stops));
+                finish(t, now);
+                log.info("[HubTrip] Trip #{} automatically finished & driver #{} paid because Admin verified goods at Hub",
+                        t.getTripId(), t.getDriver().getId());
+            } else if (changed) {
+                t.setStopsJson(writeStops(stops));
+                tripRepository.save(t);
+            }
+        }
     }
 
     // ═════════════════════════════ nội bộ ═════════════════════════════

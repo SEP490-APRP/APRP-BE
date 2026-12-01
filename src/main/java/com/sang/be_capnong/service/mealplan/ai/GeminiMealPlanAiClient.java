@@ -33,13 +33,13 @@ public class GeminiMealPlanAiClient implements MealPlanAiClient {
 
     public GeminiMealPlanAiClient(
             @Value("${google.gemini.api-key:${GEMINI_API_KEY:${GEMINI_KEY_1:}}}") String apiKey,
-            @Value("${google.gemini.model:gemini-2.5-flash}") String model,
+            @Value("${google.gemini.model:gemini-flash-lite-latest}") String model,
             @Value("${google.gemini.timeout-seconds:45}") int timeoutSeconds,
             ObjectMapper objectMapper,
             @Qualifier("fakeMealPlanAiClient") MealPlanAiClient fallbackClient,
             Environment environment
     ) {
-        this.model = model != null && !model.isBlank() ? model.trim() : "gemini-2.5-flash";
+        this.model = model != null && !model.isBlank() ? model.trim() : "gemini-flash-lite-latest";
         this.timeoutSeconds = timeoutSeconds > 0 ? timeoutSeconds : 45;
         this.objectMapper = objectMapper;
         this.fallbackClient = fallbackClient;
@@ -109,7 +109,10 @@ public class GeminiMealPlanAiClient implements MealPlanAiClient {
         }
 
         int totalKeys = activeApiKeys.size();
-        List<String> candidateModels = List.of(this.model, "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite");
+        Set<String> candidateModels = new LinkedHashSet<>();
+        candidateModels.add(this.model);
+        candidateModels.add("gemini-flash-lite-latest");
+        candidateModels.add("gemini-flash-latest");
 
         for (String targetModel : candidateModels) {
             int attempts = 0;
@@ -130,7 +133,7 @@ public class GeminiMealPlanAiClient implements MealPlanAiClient {
     }
 
     private String executeGeminiRequest(String modelName, String apiKeyToUse, String prompt) throws Exception {
-        String url = String.format("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", modelName, apiKeyToUse);
+        String url = String.format("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent", modelName);
 
         Map<String, Object> requestBody = Map.of(
                 "contents", List.of(Map.of("parts", List.of(Map.of("text", prompt)))),

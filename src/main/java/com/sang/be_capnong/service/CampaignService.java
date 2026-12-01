@@ -160,11 +160,20 @@ public interface CampaignService {
     /** Shipper bỏ nhận đơn chưa lấy */
     PreOrderResponse releasePreOrder(int preOrderId);
 
+    /** Shipper báo hàng không hợp lệ tại hub (chụp ảnh, ghi lý do và từ chối nhận) */
+    PreOrderResponse rejectPreOrderAtHub(int preOrderId, com.sang.be_capnong.dto.request.campaign.ShipperHubRejectRequest request);
+
     /** Hub xác nhận đã nhận đủ các đơn xe tải giao tới; trả về số đơn vừa xác nhận */
     int receiveAtHub(int hubId, com.sang.be_capnong.dto.request.campaign.PreOrderBatchRequest request);
 
     /** Hub báo đơn nhận bị thiếu / hư */
     PreOrderResponse reportHubIssue(int hubId, int preOrderId, com.sang.be_capnong.dto.request.hub.HubIssueRequest request);
+
+    /** Hub xác nhận nhận thực tế đơn có thiếu/hư (trừ thùng hư, tính lại tiền và hoàn cọc cho người mua) */
+    PreOrderResponse confirmHubIssue(int hubId, int preOrderId);
+
+    /** Hủy báo thiếu/hư để đưa đơn về trạng thái bình thường */
+    PreOrderResponse clearHubIssue(int hubId, int preOrderId);
 
     /** Đơn giao tận nơi gắn với một hub (đang tới, chờ shipper, đang giao, đã giao), kèm mã QR thùng */
     List<PreOrderResponse> getHubOrders(int hubId);

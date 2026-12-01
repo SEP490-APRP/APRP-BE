@@ -54,6 +54,22 @@ public class AdminDeliveryHubController {
                 .result(campaignService.reportHubIssue(id, preOrderId, request)).build();
     }
 
+    @Operation(summary = "Hub xác nhận nhận thực tế đơn có thiếu/hư (trừ thùng hư, hoàn cọc)")
+    @PutMapping("/{id}/orders/{preOrderId}/confirm-issue")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<com.sang.be_capnong.dto.response.campaign.PreOrderResponse> confirmIssue(@PathVariable int id, @PathVariable int preOrderId) {
+        return ApiResponse.<com.sang.be_capnong.dto.response.campaign.PreOrderResponse>builder()
+                .result(campaignService.confirmHubIssue(id, preOrderId)).build();
+    }
+
+    @Operation(summary = "Hủy báo đơn thiếu/hư")
+    @PutMapping("/{id}/orders/{preOrderId}/clear-issue")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<com.sang.be_capnong.dto.response.campaign.PreOrderResponse> clearIssue(@PathVariable int id, @PathVariable int preOrderId) {
+        return ApiResponse.<com.sang.be_capnong.dto.response.campaign.PreOrderResponse>builder()
+                .result(campaignService.clearHubIssue(id, preOrderId)).build();
+    }
+
     @Operation(summary = "Thêm hub")
     @PostMapping("")
     @PreAuthorize("hasRole('ADMIN')")

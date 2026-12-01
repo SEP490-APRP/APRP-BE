@@ -99,4 +99,16 @@ public class ShopCampaignProposalController {
     public ApiResponse<CampaignProposalResponse> decline(@PathVariable int memberId) {
         return ApiResponse.<CampaignProposalResponse>builder().result(service.declineInvite(memberId)).build();
     }
+
+    @Operation(summary = "Shop chấp thuận điều chỉnh của Admin và tự động đăng ký vào chiến dịch")
+    @PostMapping("/{id}/accept-adjustment")
+    public ApiResponse<CampaignProposalResponse> acceptAdjustment(@PathVariable int id) {
+        return ApiResponse.<CampaignProposalResponse>builder().result(service.acceptAdjustment(id)).build();
+    }
+
+    @Operation(summary = "Shop từ chối điều chỉnh của Admin")
+    @PostMapping("/{id}/decline-adjustment")
+    public ApiResponse<CampaignProposalResponse> declineAdjustment(@PathVariable int id) {
+        return ApiResponse.<CampaignProposalResponse>builder().result(service.declineAdjustment(id)).build();
+    }
 }

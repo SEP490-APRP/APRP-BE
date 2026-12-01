@@ -5,12 +5,15 @@ import com.sang.be_capnong.dto.request.ShipperStatusRequest;
 import com.sang.be_capnong.dto.response.ShipperLocationResponse;
 import com.sang.be_capnong.dto.response.ShipperStatusResponse;
 import com.sang.be_capnong.entity.Order;
+import com.sang.be_capnong.entity.PreOrder;
 import com.sang.be_capnong.entity.ShipperLocation;
 import com.sang.be_capnong.entity.User;
 import com.sang.be_capnong.enums.OrderStatus;
+import com.sang.be_capnong.enums.PreOrderStatus;
 import com.sang.be_capnong.exception.AppException;
 import com.sang.be_capnong.exception.ErrorCode;
 import com.sang.be_capnong.repository.OrderRepository;
+import com.sang.be_capnong.repository.PreOrderRepository;
 import com.sang.be_capnong.repository.ShipperLocationRepository;
 import com.sang.be_capnong.repository.UserRepository;
 import com.sang.be_capnong.service.GoogleMapService;
@@ -37,6 +40,7 @@ public class ShipperServiceImpl implements ShipperService {
     private final ShipperLocationRepository shipperLocationRepository;
     private final UserRepository userRepository;
     private final OrderRepository orderRepository;
+    private final PreOrderRepository preOrderRepository;
     private final GoogleMapService googleMapService;
 
     /** Quá số giây này không có heartbeat thì coi như offline */
@@ -149,11 +153,19 @@ public class ShipperServiceImpl implements ShipperService {
         } catch (NumberFormatException e) {
             return false;
         }
-        return orderRepository.findById(orderId)
-                .filter(o -> o.getShipper() != null && o.getShipper().getId() == userId)
-                .filter(o -> o.getStatus() == OrderStatus.SHIPPING
-                        || o.getStatus() == OrderStatus.PICKED_UP
-                        || o.getStatus() == OrderStatus.RETURNING_TO_SHOP)
+        java.util.Optional<Order> orderOpt = orderRepository.findById(orderId);
+        if (orderOpt.isPresent()) {
+            return orderOpt
+                    .filter(o -> o.getShipper() != null && o.getShipper().getId() == userId)
+                    .filter(o -> o.getStatus() == OrderStatus.SHIPPING
+                            || o.getStatus() == OrderStatus.PICKED_UP
+                            || o.getStatus() == OrderStatus.RETURNING_TO_SHOP)
+                    .isPresent();
+        }
+        return preOrderRepository.findById(orderId)
+                .filter(p -> p.getShipper() != null && p.getShipper().getId() == userId)
+                .filter(p -> p.getStatus() == PreOrderStatus.SHIPPING
+                        || p.getStatus() == PreOrderStatus.READY)
                 .isPresent();
     }
 
@@ -173,6 +185,9 @@ public class ShipperServiceImpl implements ShipperService {
     @Transactional
     public ShipperLocationResponse updateLocationByShipper(User shipper, ShipperLocationRequest request) {
         Order order = request.getOrderId() != null ? orderRepository.findById(request.getOrderId()).orElse(null) : null;
+        PreOrder preOrder = (order == null && request.getOrderId() != null)
+                ? preOrderRepository.findById(request.getOrderId()).orElse(null) : null;
+
         ShipperLocation location = findOrNew(shipper);
         LocalDateTime now = LocalDateTime.now();
         location.setOrder(order);
@@ -189,14 +204,20 @@ public class ShipperServiceImpl implements ShipperService {
         }
         shipperLocationRepository.save(location);
 
+        if (preOrder != null) {
+            return buildPreOrderLocationResponse(preOrder, shipper, location, request.getIsFake(), request.getGpsOff(), location.getDeliveryPhase());
+        }
+
         return buildLocationResponse(order, shipper, location, request.getIsFake(), request.getGpsOff(), location.getDeliveryPhase());
     }
 
     @Override
     @Transactional
     public ShipperLocationResponse getShipperLocationByOrder(Integer orderId) {
-        Order order = orderRepository.findById(orderId)
-                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        Order order = orderRepository.findById(orderId).orElse(null);
+        if (order == null) {
+            return getShipperLocationByPreOrder(orderId);
+        }
 
         // Phân quyền: chỉ Buyer của đơn, Shop của đơn, Shipper của đơn hoặc Admin mới được xem toạ độ
         Integer currentUserId = SecurityUtils.getCurrentUserIdOrNull();
@@ -242,6 +263,164 @@ public class ShipperServiceImpl implements ShipperService {
             phase = phaseOf(order.getStatus());
         }
         return buildLocationResponse(order, shipper, location, false, false, phase);
+    }
+
+    @Override
+    @Transactional
+    public ShipperLocationResponse getShipperLocationByPreOrder(Integer preOrderId) {
+        PreOrder preOrder = preOrderRepository.findById(preOrderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+
+        Integer currentUserId = SecurityUtils.getCurrentUserIdOrNull();
+        if (currentUserId != null && !SecurityUtils.isAdmin()) {
+            boolean isBuyer = preOrder.getBuyer() != null && preOrder.getBuyer().getId() == currentUserId;
+            boolean isShipper = preOrder.getShipper() != null && preOrder.getShipper().getId() == currentUserId;
+            if (!isBuyer && !isShipper) {
+                throw new AppException(ErrorCode.UNAUTHORIZED);
+            }
+        }
+
+        User shipper = preOrder.getShipper();
+        ShipperLocation location = null;
+        if (shipper != null) {
+            location = shipperLocationRepository.findFirstByShipperOrderByUpdatedAtDesc(shipper).orElse(null);
+        }
+
+        String phase = location != null ? location.getDeliveryPhase() : null;
+        if (phase == null || phase.isBlank()) {
+            if (preOrder.getStatus() == PreOrderStatus.SHIPPING) {
+                phase = "TO_BUYER";
+            } else if (preOrder.getStatus() == PreOrderStatus.DELIVERED) {
+                phase = "DELIVERED";
+            } else {
+                phase = "AT_SHOP";
+            }
+        }
+
+        return buildPreOrderLocationResponse(preOrder, shipper, location, false, false, phase);
+    }
+
+    private ShipperLocationResponse buildPreOrderLocationResponse(PreOrder preOrder, User shipper,
+                                                                  ShipperLocation location, Boolean isFake,
+                                                                  Boolean gpsOff, String deliveryPhase) {
+        PreOrderStatus status = preOrder.getStatus();
+        boolean isFinished = status == PreOrderStatus.DELIVERED
+                || status == PreOrderStatus.CANCELLED
+                || status == PreOrderStatus.FAILED;
+
+        // Origin: Hub (nếu có) hoặc Collection Site của Campaign
+        Double shopLat = null;
+        Double shopLng = null;
+        String shopName = null;
+        String shopAddress = null;
+
+        if (preOrder.getHub() != null) {
+            shopName = "Hub " + preOrder.getHub().getName();
+            shopAddress = preOrder.getHub().getAddress();
+            shopLat = preOrder.getHub().getLatitude();
+            shopLng = preOrder.getHub().getLongitude();
+        } else if (preOrder.getCampaign() != null) {
+            shopName = preOrder.getCampaign().getCollectionSiteName();
+            shopAddress = preOrder.getCampaign().getCollectionSiteAddress();
+        }
+
+        if ((shopLat == null || shopLng == null) && shopAddress != null && !shopAddress.isBlank()) {
+            double[] coords = geocode(shopAddress);
+            if (coords != null) {
+                shopLat = coords[0];
+                shopLng = coords[1];
+            }
+        }
+        if (shopLat == null || shopLng == null) {
+            shopLat = 10.8500;
+            shopLng = 106.7720;
+        }
+
+        // Destination: Buyer address
+        Double destLat = preOrder.getShippingLatitude();
+        Double destLng = preOrder.getShippingLongitude();
+        String destAddress = preOrder.getShippingAddress();
+        if ((destLat == null || destLng == null) && destAddress != null && !destAddress.isBlank()) {
+            double[] coords = geocode(destAddress);
+            if (coords != null) {
+                destLat = coords[0];
+                destLng = coords[1];
+                preOrder.setShippingLatitude(destLat);
+                preOrder.setShippingLongitude(destLng);
+                preOrderRepository.save(preOrder);
+            }
+        }
+        if (destLat == null || destLng == null) {
+            destLat = 10.7725;
+            destLng = 106.6578;
+        }
+
+        String shipperName = "Tài xế";
+        String shipperPhone = "";
+        String vehicleNumber = "";
+        Integer shipperId = null;
+        if (shipper != null) {
+            shipperId = shipper.getId();
+            shipperName = shipper.getFullName() != null ? shipper.getFullName() : "Tài xế";
+            shipperPhone = shipper.getPhoneNumber() != null ? shipper.getPhoneNumber() : "";
+            vehicleNumber = shipper.getVehicleNumber() != null ? shipper.getVehicleNumber() : "";
+        }
+
+        Double lat = location != null ? location.getLatitude() : null;
+        Double lng = location != null ? location.getLongitude() : null;
+        LocalDateTime updatedAt = location != null ? location.getUpdatedAt() : LocalDateTime.now();
+
+        double curLat = lat != null ? lat : (isFinished ? destLat : shopLat);
+        double curLng = lng != null ? lng : (isFinished ? destLng : shopLng);
+
+        Double remainingKm;
+        Integer etaMinutes;
+        if ("DELIVERED".equals(deliveryPhase) || isFinished) {
+            remainingKm = 0.0;
+            etaMinutes = 0;
+        } else {
+            boolean toShop = !"TO_BUYER".equals(deliveryPhase);
+            double targetLat = toShop ? shopLat : destLat;
+            double targetLng = toShop ? shopLng : destLng;
+            remainingKm = GeoUtils.roadKm(curLat, curLng, targetLat, targetLng);
+            etaMinutes = GeoUtils.etaMinutes(remainingKm);
+        }
+
+        boolean isGpsOff = gpsOff != null ? gpsOff : (location != null && !isFresh(location));
+
+        List<String> proofUrls = preOrder.getPodImageUrl() != null && !preOrder.getPodImageUrl().isBlank()
+                ? List.of(preOrder.getPodImageUrl()) : List.of();
+
+        return ShipperLocationResponse.builder()
+                .orderId(preOrder.getPreOrderId())
+                .shipperId(shipperId)
+                .shipperName(shipperName)
+                .shipperPhone(shipperPhone)
+                .vehicleNumber(vehicleNumber)
+                .latitude(curLat)
+                .longitude(curLng)
+                .updatedAt(updatedAt)
+                .shopLatitude(shopLat)
+                .shopLongitude(shopLng)
+                .shopAddress(shopAddress)
+                .shopName(shopName)
+                .destinationLatitude(destLat)
+                .destinationLongitude(destLng)
+                .destinationAddress(destAddress)
+                .recipientName(preOrder.getRecipientName() != null ? preOrder.getRecipientName() : (preOrder.getBuyer() != null ? preOrder.getBuyer().getFullName() : null))
+                .recipientPhone(preOrder.getRecipientPhone() != null ? preOrder.getRecipientPhone() : (preOrder.getBuyer() != null ? preOrder.getBuyer().getPhoneNumber() : null))
+                .orderStatus(status != null ? status.name() : "")
+                .isFake(isFake)
+                .gpsOff(isGpsOff)
+                .deliveryPhase(deliveryPhase)
+                .distanceKm(remainingKm)
+                .estimatedMinutes(etaMinutes)
+                .trackingActive(!isFinished)
+                .proofImageUrls(proofUrls)
+                .paymentMethod("COD")
+                .codAmount(preOrder.getRemainingAmount())
+                .totalAmount(preOrder.getTotalAmount())
+                .build();
     }
 
     private ShipperLocationResponse buildFinishedLocationResponse(Order order) {
