@@ -21,4 +21,7 @@ public class FailOrderRequest {
     String note;
     Integer callAttempts;
     List<String> proofImageUrls;
+    /** Toạ độ GPS hiện tại của Shipper để đối soát bán kính Geofence <= 500m */
+    Double latitude;
+    Double longitude;
 }

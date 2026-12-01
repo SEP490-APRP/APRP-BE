@@ -23,14 +23,19 @@ import com.sang.be_capnong.repository.specification.ReturnRequestSpecification;
 import com.sang.be_capnong.service.UserService;
 import org.springframework.data.jpa.domain.Specification;
 import com.sang.be_capnong.repository.UserRepository;
+import com.sang.be_capnong.service.GoogleMapService;
 import com.sang.be_capnong.service.NotificationService;
 import com.sang.be_capnong.service.ReturnRequestService;
+import com.sang.be_capnong.service.ShipperService;
 import com.sang.be_capnong.service.WalletService;
+import com.sang.be_capnong.util.GeoUtils;
 import com.sang.be_capnong.util.SecurityUtils;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
+import lombok.experimental.NonFinal;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -64,6 +69,12 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
     WalletService walletService;
     WalletRepository walletRepository;
     UserService userService;
+    GoogleMapService googleMapService;
+    ShipperService shipperService;
+
+    @NonFinal
+    @Value("${capnong.order.geofence-radius-meters:500}")
+    double geofenceRadiusMeters = 500;
 
     public static final Set<ReturnStatus> TERMINAL_STATUSES = Set.of(
             ReturnStatus.COMPLETED,
@@ -480,11 +491,20 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
             throw new AppException(ErrorCode.INVALID_RETURN_STATUS);
         }
 
+        String proofUrl = requireProofImage(request);
+        Order order = returnRequest.getOrderDetail().getOrder();
+        validateReturnGeofence(
+                returnId,
+                currentUserId,
+                request != null ? request.getLatitude() : null,
+                request != null ? request.getLongitude() : null,
+                order.getShippingLatitude(),
+                order.getShippingLongitude(),
+                order.getShippingAddress());
+
         returnRequest.setStatus(ReturnStatus.RETURN_PICKED_UP);
         returnRequest.setPickedUpAt(LocalDateTime.now());
-        if (request != null && request.getProofImageUrl() != null && !request.getProofImageUrl().isBlank()) {
-            saveShipperProofImage(returnRequest, request.getProofImageUrl());
-        }
+        saveShipperProofImage(returnRequest, proofUrl);
         ReturnRequest updated = returnRequestRepository.save(returnRequest);
 
         String prodName = returnRequestMapper.mapProductName(returnRequest.getOrderDetail());
@@ -522,16 +542,24 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
             throw new AppException(ErrorCode.INVALID_RETURN_STATUS);
         }
 
+        String proofUrl = requireProofImage(request);
+        Order order = returnRequest.getOrderDetail().getOrder();
+        String shopAddress = returnRequest.getShop() != null ? returnRequest.getShop().getAddress() : null;
+        validateReturnGeofence(
+                returnId,
+                currentUserId,
+                request != null ? request.getLatitude() : null,
+                request != null ? request.getLongitude() : null,
+                order.getShopLatitude(),
+                order.getShopLongitude(),
+                shopAddress);
+
         returnRequest.setStatus(ReturnStatus.RETURN_DELIVERED);
         returnRequest.setReturnedAt(LocalDateTime.now());
-        if (request != null && request.getProofImageUrl() != null && !request.getProofImageUrl().isBlank()) {
-            saveShipperProofImage(returnRequest, request.getProofImageUrl());
-        }
+        saveShipperProofImage(returnRequest, proofUrl);
 
         // Sau khi giao hàng hoàn về cho shop -> hoàn tất quy trình
         returnRequest.setStatus(ReturnStatus.COMPLETED);
-
-        Order order = returnRequest.getOrderDetail().getOrder();
         processRefundSettlement(order, returnRequest);
 
         ReturnRequest updated = returnRequestRepository.save(returnRequest);
@@ -567,9 +595,29 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
             throw new AppException(ErrorCode.SHIPPER_NOT_ASSIGNED_TO_RETURN);
         }
 
-        if (request != null && request.getProofImageUrl() != null && !request.getProofImageUrl().isBlank()) {
-            saveShipperProofImage(returnRequest, request.getProofImageUrl());
+        String proofUrl = requireProofImage(request);
+        Order failOrder = returnRequest.getOrderDetail().getOrder();
+        if (returnRequest.getStatus() == ReturnStatus.RETURN_SHIPPING) {
+            validateReturnGeofence(
+                    returnId,
+                    currentUserId,
+                    request != null ? request.getLatitude() : null,
+                    request != null ? request.getLongitude() : null,
+                    failOrder.getShippingLatitude(),
+                    failOrder.getShippingLongitude(),
+                    failOrder.getShippingAddress());
+        } else if (returnRequest.getStatus() == ReturnStatus.RETURN_PICKED_UP) {
+            String shopAddress = returnRequest.getShop() != null ? returnRequest.getShop().getAddress() : null;
+            validateReturnGeofence(
+                    returnId,
+                    currentUserId,
+                    request != null ? request.getLatitude() : null,
+                    request != null ? request.getLongitude() : null,
+                    failOrder.getShopLatitude(),
+                    failOrder.getShopLongitude(),
+                    shopAddress);
         }
+        saveShipperProofImage(returnRequest, proofUrl);
         String note = request != null && request.getNote() != null && !request.getNote().isBlank()
                 ? request.getNote().trim() : "Giao nhận hàng hoàn không thành công";
 
@@ -882,6 +930,62 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
             }
             orderRepository.save(order);
             log.info("[ReturnRequest] Restored order #{} status to {}", order.getOrderId(), order.getStatus());
+        }
+    }
+
+    private String requireProofImage(ShipperReturnActionRequest request) {
+        if (request == null || request.getProofImageUrl() == null || request.getProofImageUrl().isBlank()) {
+            throw new AppException(ErrorCode.DELIVERY_PROOF_REQUIRED);
+        }
+        return request.getProofImageUrl().trim();
+    }
+
+    private void validateReturnGeofence(
+            int returnId,
+            int shipperId,
+            Double reqLat,
+            Double reqLng,
+            Double targetLat,
+            Double targetLng,
+            String targetAddress) {
+        Double destLat = targetLat;
+        Double destLng = targetLng;
+        if ((destLat == null || destLng == null) && targetAddress != null && !targetAddress.isBlank()) {
+            try {
+                double[] coords = googleMapService.geocodeAddress(targetAddress);
+                if (coords != null && coords.length == 2) {
+                    destLat = coords[0];
+                    destLng = coords[1];
+                }
+            } catch (Exception e) {
+                log.warn("[Geofence] Cannot geocode address '{}' for return #{}: {}", targetAddress, returnId, e.getMessage());
+            }
+        }
+
+        Double shipperLat = reqLat;
+        Double shipperLng = reqLng;
+        if (shipperLat == null || shipperLng == null) {
+            double[] lastPos = shipperService.getLastPosition(shipperId);
+            if (lastPos != null && lastPos.length == 2) {
+                shipperLat = lastPos[0];
+                shipperLng = lastPos[1];
+            }
+        }
+
+        if (destLat != null && destLng != null && geofenceRadiusMeters > 0) {
+            if (shipperLat == null || shipperLng == null) {
+                throw new AppException(ErrorCode.DELIVERY_LOCATION_REQUIRED);
+            }
+            double dist = GeoUtils.haversineMeters(shipperLat, shipperLng, destLat, destLng);
+            if (dist > geofenceRadiusMeters) {
+                throw new AppException(ErrorCode.DELIVERY_GEOFENCE_EXCEEDED,
+                        ErrorCode.DELIVERY_GEOFENCE_EXCEEDED.getMessage(),
+                        java.util.Map.of(
+                                "currentDistanceMeters", Math.round(dist),
+                                "allowedRadiusMeters", Math.round(geofenceRadiusMeters),
+                                "destinationAddress", targetAddress != null ? targetAddress : ""
+                        ));
+            }
         }
     }
 
