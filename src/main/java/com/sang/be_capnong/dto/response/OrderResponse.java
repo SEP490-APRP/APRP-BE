@@ -44,6 +44,7 @@ public class OrderResponse {
     Double shopLongitude;
     Double distanceKm;
     BigDecimal rescuedWeight;
+    BigDecimal totalWeightKg;
     BigDecimal refundAmount;
     /** Phần đã trả bằng ví người mua */
     BigDecimal walletPaidAmount;
@@ -54,6 +55,7 @@ public class OrderResponse {
     /** Khoảng cách từ Shipper (vị trí gửi lên) tới nhà vườn, chỉ có ở GET /orders/ready */
     Double distanceToShopKm;
     LocalDateTime deliveredAt;
+    List<String> pickupProofUrls;
     List<String> deliveryProofUrls;
     String failReason;
     String failNote;
