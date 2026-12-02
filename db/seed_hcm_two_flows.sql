@@ -15,7 +15,8 @@
 --   shop1..shop6@gmail.com    cụm Hóc Môn - Củ Chi - Bình Chánh (cách điểm tập kết Hóc Môn dưới 10 km)
 --   shop7..shop11@gmail.com   cụm Thủ Đức (quanh 20 Võ Văn Ngân)
 --   shop12@gmail.com          shop tạm ngưng: không được hiện trong danh sách shop lân cận
---   buyer1..buyer10@gmail.com người mua, ví CapNong có 20.000.000đ để cọc không cần PayOS
+--   buyer1..buyer10@gmail.com người mua, ví CapNong có 50.000.000đ để cọc không cần PayOS
+--   (Tất cả các role: buyer, shop, tài xế/shipper, admin/platform đều có 50.000.000đ trong ví để demo)
 --   taixe1..taixe9@gmail.com  tài xế xe ra hub, rải quanh điểm tập kết để thử bán kính:
 --       trong 3 km: taixe1 (1 tấn), taixe2 (bán tải), taixe3 (1 tấn)
 --       3 - 5 km: taixe4 (2 tấn) · 5 - 10 km: taixe5 (2 tấn), taixe6 (5 tấn)
@@ -135,6 +136,10 @@ SELECT CONCAT('shop', t.n, '@gmail.com'), @pwd, 2, 'ACTIVE', t.owner, CONCAT('09
        'Nhà vườn TP. Hồ Chí Minh dùng để test chiến dịch giải cứu.', @logo, t.lat, t.lon, @now
 FROM tmp_hv_shop t ORDER BY t.n;
 
+INSERT INTO wallets (user_id, status, type, total_balance, frozen_balance, total_revenue_all_time, total_withdrawn, commission_wallet, cod_reserved, create_at, update_at)
+SELECT u.id, 'ACTIVE', 'SHOP', 50000000, 0, 0, 0, 0, 0, @now, @now
+FROM users u WHERE u.role_id = 2;
+
 -- Mỗi shop bán vài mặt hàng ở các danh mục khác nhau (để lọc "cùng danh mục" khi mời shop)
 DROP TEMPORARY TABLE IF EXISTS tmp_hv_product;
 CREATE TEMPORARY TABLE tmp_hv_product (
@@ -208,7 +213,7 @@ FROM tmp_hv_buyer t
 JOIN users u ON u.email = CONCAT('buyer', t.n, '@gmail.com') COLLATE utf8mb4_unicode_ci;
 
 INSERT INTO wallets (user_id, status, type, total_balance, frozen_balance, total_revenue_all_time, total_withdrawn, commission_wallet, cod_reserved, create_at, update_at)
-SELECT u.id, 'ACTIVE', 'BUYER', 2000000, 0, 0, 0, 0, 0, @now, @now
+SELECT u.id, 'ACTIVE', 'BUYER', 50000000, 0, 0, 0, 0, 0, @now, @now
 FROM users u WHERE u.role_id = 1;
 
 -- ------------------------------------------------------------------------------
@@ -242,7 +247,7 @@ SELECT t.email, @pwd, 3, 'ACTIVE', t.full_name, t.phone, 'TP. Hồ Chí Minh', 0
 FROM tmp_hv_ship t;
 
 INSERT INTO wallets (user_id, status, type, total_balance, frozen_balance, total_revenue_all_time, total_withdrawn, commission_wallet, cod_reserved, create_at, update_at)
-SELECT u.id, 'ACTIVE', 'SHIPPER', 2000000, 0, 0, 0, 0, 0, @now, @now
+SELECT u.id, 'ACTIVE', 'SHIPPER', 50000000, 0, 0, 0, 0, 0, @now, @now
 FROM users u JOIN tmp_hv_ship t ON u.email = t.email COLLATE utf8mb4_unicode_ci;
 
 INSERT INTO shipper_locations (order_id, shipper_id, latitude, longitude, updated_at, delivery_phase, online, last_seen_at)
@@ -288,7 +293,7 @@ JOIN (
     UNION ALL SELECT 'shop3@gmail.com', 490
 ) v ON s.email = v.email COLLATE utf8mb4_unicode_ci;
 
--- 21 đơn đã cọc = 2.890 kg (20 đơn giao tận nơi, trong đó 1 đơn xa mọi hub; 1 đơn tự đến lấy). Cỡ thùng: 15, 10 hoặc 5 kg
+-- 21 đơn đã cọc = 2.890 kg (20 đơn giao tận nơi, trong đó 1 đơn xa mọi hub; 1 đơn tự đến lấy). Cỡ thùng: 20, 15, 10 hoặc 5 kg
 DROP TEMPORARY TABLE IF EXISTS tmp_hv_po;
 CREATE TEMPORARY TABLE tmp_hv_po (
     n INT, buyer INT, method VARCHAR(10), address VARCHAR(300), ward VARCHAR(150), lat DOUBLE, lon DOUBLE, kg INT
@@ -470,6 +475,139 @@ UPDATE campaigns c
 INSERT INTO wallets (user_id, status, type, total_balance, frozen_balance, total_revenue_all_time, total_withdrawn, commission_wallet, cod_reserved, create_at, update_at)
 SELECT @admin, 'ACTIVE', 'PLATFORM', 50000000, (SELECT COALESCE(SUM(amount), 0) FROM campaign_deposits), 0, 0, 0, 0, @now, @now;
 
+-- ------------------------------------------------------------------------------
+-- 7. CHIẾN DỊCH ĐANG MỞ BÁN (ACTIVE) ĐỂ BUYER DEMO ĐẶT TRƯỚC & CỌC NGAY
+-- ------------------------------------------------------------------------------
+INSERT INTO campaigns
+ (code, title, product_name, description, category_id, season, cover_image_url,
+  target_volume_kg, min_threshold_kg, booked_volume_kg, rescue_price_per_kg, deposit_percent,
+  publish_at, farm_cutoff_at, cutoff_at, start_date, end_date, finish_date, delivery_date,
+  collection_site_name, collection_site_address, collection_site_latitude, collection_site_longitude,
+  banner_badge, banner_cta_text, banner_headline, banner_subline, banner_theme, banner_on_home,
+  pickup_enabled, status, created_by, created_at, updated_at, published_at, call_posted_at)
+VALUES
+('TEST-HV-02', 'Giải cứu Cam sành Thủ Đức - Vụ Thu Đông', 'Cam sành',
+ '<p>Cam sành mọng nước từ các nhà vườn cụm Thủ Đức đang vào vụ rộ. Chỉ cần đặt cọc 30% bằng ví CapNong hoặc PayOS.</p>',
+ 3, 'Vụ Thu Đông 2026', 'https://images.unsplash.com/photo-1611080626919-7cf5a9dbab5b?auto=format&fit=crop&w=800&q=80',
+ 2500, 800, 0, 14000, 0.3000,
+ @now - INTERVAL 2 DAY, @now + INTERVAL 3 DAY, @now + INTERVAL 5 DAY, @today + INTERVAL 6 DAY, @today + INTERVAL 7 DAY, @today + INTERVAL 9 DAY, @today + INTERVAL 7 DAY,
+ 'Điểm tập kết Thủ Đức - 20 Võ Văn Ngân', '20 Võ Văn Ngân, Phường Linh Chiểu, TP. Thủ Đức, TP. Hồ Chí Minh', 10.8506, 106.7719,
+ 'CHỈ CỌC 30%', 'ĐẶT TRƯỚC NGAY', 'Giải cứu Cam sành Thủ Đức - Ngọt thanh chuẩn VietGAP',
+ 'Đang mở bán cho Buyer đặt trước theo thùng 5 / 10 / 15 / 20 kg.', 'EMERALD', 1,
+ 1, 'ACTIVE', @admin, @now - INTERVAL 3 DAY, @now, @now - INTERVAL 2 DAY, @now - INTERVAL 2 DAY);
+
+SET @camp2 := LAST_INSERT_ID();
+
+INSERT INTO campaign_farm_registrations
+ (campaign_id, shop_id, surplus_volume_kg, harvest_date, note, status, review_note, reviewed_at, product_name, product_image_urls,
+  proposed_price_per_kg, agreed_price_per_kg, price_committed, shelf_life_tier, allocated_volume_kg,
+  created_at, updated_at)
+SELECT @camp2, s.id, v.kg, @today + INTERVAL 5 DAY, NULL, 'APPROVED', NULL, @now - INTERVAL 2 DAY, 'Cam sành', '',
+       14000, 14000, 1, 'DAYS_5_6', v.kg, @now - INTERVAL 2 DAY, @now
+FROM users s
+JOIN (
+    SELECT 'shop7@gmail.com' AS email, 1000 AS kg
+    UNION ALL SELECT 'shop8@gmail.com', 800
+    UNION ALL SELECT 'shop9@gmail.com', 700
+) v ON s.email = v.email COLLATE utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------------------------
+-- 8. ẢNH SẢN PHẨM, COMBO, TÚI MÙ (MYSTERY BOX) VÀ VOUCHER ĐỂ DEMO ĐẦY ĐỦ LUỒNG MUA HÀNG
+-- ------------------------------------------------------------------------------
+SET @shop1 := (SELECT id FROM users WHERE email = 'shop1@gmail.com' LIMIT 1);
+
+-- Sản phẩm tồn kho thấp (2 kg) để demo Exception Case: 2 người cùng mua, A thanh toán trước -> B báo hết hàng
+INSERT INTO products (shop_id, category_id, product_name, unit, origin, selling_price, stock_quantity, description, status, updated_at, discount_percent)
+VALUES (@shop1, 3, 'Dâu tây Đà Lạt Organic (Cuối ngày)', 'kg', 'Đà Lạt', 45000, 2,
+        'Dâu tây organic giải cứu cuối ngày, số lượng giới hạn chỉ còn 2 kg để demo tranh chấp tồn kho.', 'ACTIVE', @now, 20);
+
+INSERT INTO product_images (product_id, image_url, is_primary, display_order, is_approved, is_flagged, created_at)
+SELECT p.product_id,
+       CASE
+           WHEN p.product_name LIKE '%Dâu tây%' THEN 'https://images.unsplash.com/photo-1464965911861-746a04b4bca6?auto=format&fit=crop&w=800&q=80'
+           WHEN p.category_id = 1 THEN 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80'
+           WHEN p.category_id = 2 THEN 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80'
+           ELSE 'https://images.unsplash.com/photo-1619566636858-adf3ef46400b?auto=format&fit=crop&w=800&q=80'
+       END,
+       1, 1, 1, 0, @now
+FROM products p;
+
+-- 16 Combo theo các bữa (BREAKFAST, LUNCH, DINNER, SNACK) phục vụ cả mua trực tiếp & AI Meal Plan
+SET @shop2 := (SELECT id FROM users WHERE email = 'shop2@gmail.com' LIMIT 1);
+SET @shop3 := (SELECT id FROM users WHERE email = 'shop3@gmail.com' LIMIT 1);
+SET @shop4 := (SELECT id FROM users WHERE email = 'shop4@gmail.com' LIMIT 1);
+SET @shop5 := (SELECT id FROM users WHERE email = 'shop5@gmail.com' LIMIT 1);
+SET @shop6 := (SELECT id FROM users WHERE email = 'shop6@gmail.com' LIMIT 1);
+SET @shop7 := (SELECT id FROM users WHERE email = 'shop7@gmail.com' LIMIT 1);
+SET @shop8 := (SELECT id FROM users WHERE email = 'shop8@gmail.com' LIMIT 1);
+SET @shop9 := (SELECT id FROM users WHERE email = 'shop9@gmail.com' LIMIT 1);
+SET @shop10 := (SELECT id FROM users WHERE email = 'shop10@gmail.com' LIMIT 1);
+SET @shop11 := (SELECT id FROM users WHERE email = 'shop11@gmail.com' LIMIT 1);
+
+INSERT INTO build_combos (shop_id, combo_name, price, description, type, meal_type, region, total_quantity, sold_quantity, image_url, status, cooking_suggestion) VALUES
+(@shop1,  'Combo Khoai Lang & Cải Ngọt Bữa Sáng', 55000, 'Khoai lang mật ngọt bùi kết hợp cải ngọt xanh mướt, phù hợp bữa sáng eat clean.', 'Eat Clean', 'BREAKFAST', 'MIEN_NAM', 30, 2, 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Luộc khoai lang mật ăn kèm cải ngọt luộc chấm muối mè.'),
+(@shop2,  'Combo Bí Đỏ & Khoai Tím Cơm Nhà Trưa', 68000, 'Bí đỏ hồ lô béo ngậy cùng khoai lang tím dẻo thơm cho mâm cơm trưa gia đình.', 'Cơm gia đình', 'LUNCH', 'MIEN_NAM', 25, 3, 'https://images.unsplash.com/photo-1547592166-23ac45744acd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nấu canh bí đỏ hầm xương hoặc hấp khoai lang tím.'),
+(@shop4,  'Combo Rau Muống & Cải Thìa Thanh Đạm', 45000, 'Rau xanh thu hoạch sáng sớm tại Hóc Môn, tươi giòn không thuốc bảo vệ thực vật.', 'Món Xào & Luộc', 'LUNCH', 'MIEN_NAM', 40, 5, 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Rau muống xào tỏi và cải thìa sốt dầu hào nấm đông cô.'),
+(@shop6,  'Combo Salad Xà Lách & Cà Chua Tối Nhẹ Nhàng', 62000, 'Xà lách giòn ngọt kết hợp cà chua chín mọng giúp bữa tối nhẹ bụng, giàu vitamin.', 'Salad Eat Clean', 'DINNER', 'MIEN_NAM', 25, 1, 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Trộn salad dầu giấm cùng ức gà hoặc trứng luộc.'),
+(@shop9,  'Combo Trái Cây Nhiệt Đới Giải Nhiệt', 89000, 'Xoài cát thơm ngọt kết hợp ổi nữ hoàng giòn tan, giàu vitamin C.', 'Tráng Miệng', 'SNACK', 'MIEN_NAM', 30, 4, 'https://images.unsplash.com/photo-1619566636858-adf3ef46400b?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Ăn tươi trực tiếp hoặc làm sinh tố xoài giải nhiệt.'),
+(@shop1,  'Thùng Lớn Nông Sản Gia Đình 10kg (Bulk)', 165000, 'Thùng nông sản tổng hợp 10kg gồm khoai lang mật và cải ngọt tiết kiệm 25%.', 'BULK', 'DINNER', 'MIEN_NAM', 15, 2, 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Phù hợp dự trữ cho gia đình 4 người ăn trong tuần.'),
+(@shop3,  'Combo Củ Cải & Dưa Leo Thanh Mát Sáng', 42000, 'Củ cải trắng ngọt thanh cùng dưa leo giòn mát cho bữa sáng nhẹ bụng.', 'Món Canh & Salad', 'BREAKFAST', 'MIEN_NAM', 35, 1, 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Làm salad dưa leo hoặc nấu súp củ cải trắng.'),
+(@shop7,  'Combo Cà Rốt & Rau Dền Dinh Dưỡng Sáng', 48000, 'Cà rốt giàu vitamin A kết hợp rau dền đỏ bổ máu cho cả gia đình.', 'Bồi Bổ', 'BREAKFAST', 'MIEN_NAM', 30, 2, 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nấu cháo cà rốt rau dền hoặc ép nước cà rốt buổi sáng.'),
+(@shop10, 'Combo Chanh Tươi & Rau Thơm Detox Sáng', 49000, 'Chanh không hạt mọng nước kết hợp rau thơm vườn cho thức uống detox buổi sáng.', 'Detox', 'BREAKFAST', 'MIEN_NAM', 25, 0, 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Pha nước chanh mật ong ấm hoặc ăn kèm bún phở sáng.'),
+(@shop5,  'Combo Khoai Mì & Bí Đao Cơm Quê Trưa', 39000, 'Bí đao thanh nhiệt và khoai mì bở thơm cho bữa trưa tiết kiệm.', 'Cơm gia đình', 'LUNCH', 'MIEN_NAM', 40, 3, 'https://images.unsplash.com/photo-1547592166-23ac45744acd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nấu canh bí đao tôm khô và hấp khoai mì nước cốt dừa.'),
+(@shop8,  'Combo Khoai Tây & Khổ Qua Bữa Trưa', 58000, 'Khoai tây bùi ngậy kết hợp khổ qua thanh mát giải nhiệt ngày nắng.', 'Cơm gia đình', 'LUNCH', 'MIEN_NAM', 30, 2, 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Làm khổ qua dồn thịt và khoai tây chiên áp chảo ít dầu.'),
+(@shop11, 'Combo Khoai Mật & Cải Bẹ Xanh Bữa Tối', 52000, 'Khoai lang mật ngọt dịu cùng cải bẹ xanh cay nồng nhẹ ấm bụng buổi tối.', 'Món Canh / Hấp', 'DINNER', 'MIEN_NAM', 35, 1, 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nấu canh cải bẹ xanh gừng tươi và nướng khoai lang mật.'),
+(@shop3,  'Combo Dưa Leo & Củ Cải Chua Ngọt Tối', 44000, 'Bữa tối ít calo với dưa leo tươi và củ cải trắng giòn ngọt.', 'Eat Clean', 'DINNER', 'MIEN_NAM', 30, 2, 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Trộn gỏi dưa leo củ cải hoặc luộc chấm kho quẹt.'),
+(@shop7,  'Combo Cà Rốt Ép & Rau Dền Bữa Phụ', 38000, 'Bữa xế nhẹ nhàng giàu chất xơ và beta-carotene từ vườn Thủ Đức.', 'Nước Ép / Snack', 'SNACK', 'MIEN_NAM', 30, 1, 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Ép nước cà rốt tươi uống giải khát buổi chiều.'),
+(@shop10, 'Combo Chanh Không Hạt & Thảo Mộc Chiều', 46000, 'Thức uống thanh lọc cơ thể buổi chiều từ chanh không hạt và rau thơm sạch.', 'Detox / Snack', 'SNACK', 'MIEN_NAM', 25, 1, 'https://images.unsplash.com/photo-1619566636858-adf3ef46400b?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Pha trà chanh sả mật ong giải nhiệt buổi chiều.'),
+(@shop2,  'Combo Khoai Tím & Bí Đỏ Ăn Vặt Healthy', 54000, 'Khoai lang tím hấp dẻo và bí đỏ nướng mật ong cho bữa phụ ít béo.', 'Healthy Snack', 'SNACK', 'MIEN_NAM', 25, 2, 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nướng nồi chiên không dầu hoặc hấp chín ăn xế.');
+
+-- Liên kết nguyên liệu vào product_combo để tính tồn kho động (BR-08)
+INSERT INTO product_combo (combo_id, product_id, product_quantity)
+SELECT c.combo_id, p.product_id, 2
+FROM build_combos c
+JOIN products p ON p.shop_id = c.shop_id;
+
+-- 8 Túi mù (Mystery Boxes) đang ACTIVE
+INSERT INTO mystery_boxes (shop_id, box_type, image_url, price, description, note, is_active, total_quantity, sold_quantity) VALUES
+(@shop1, 'Túi Mù Rau Củ Hóc Môn 3kg', 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=800&q=80', 59000, 'Túi mù nông sản giải cứu gồm 2-3 loại rau củ tươi thu hoạch trong ngày tại Xuân Thới Sơn.', 'Giá trị thực tế cao hơn 30% giá bán', 1, 30, 5),
+(@shop2, 'Túi Mù Củ Quả Bồi Bổ 4kg', 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80', 75000, 'Ngẫu nhiên bí đỏ hồ lô, khoai lang tím và củ quả theo mùa từ nông trại Tân Xuân.', 'Giao trong ngày, đảm bảo tươi ngon', 1, 25, 3),
+(@shop6, 'Túi Mù Salad & Rau Tươi Vĩnh Lộc', 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80', 65000, 'Gồm xà lách, cà chua và rau ăn sống sạch chuẩn VietGAP cho gia đình.', 'Thu hoạch buổi sáng, đóng gói cẩn thận', 1, 20, 2),
+(@shop9, 'Túi Mù Trái Cây Thủ Đức 3.5kg', 'https://images.unsplash.com/photo-1553279768-865429fa0078?auto=format&fit=crop&w=800&q=80', 95000, 'Trải nghiệm túi mù trái cây vườn gồm xoài cát, ổi nữ hoàng chín cây tự nhiên.', 'Cam kết đủ cân, không dập nát', 1, 25, 6),
+(@shop3, 'Túi Mù Củ Quả Bà Điểm 3kg', 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=800&q=80', 49000, 'Túi mù gồm củ cải trắng, dưa leo và rau củ tươi cắt buổi sáng tại Hóc Môn.', 'Tiết kiệm 30% so với mua lẻ', 1, 30, 4),
+(@shop5, 'Túi Mù Nông Sản Củ Chi 5kg', 'https://images.unsplash.com/photo-1547592166-23ac45744acd?auto=format&fit=crop&w=800&q=80', 55000, 'Túi mù trọng lượng lớn gồm khoai mì, bí đao đồng quê từ vườn Củ Chi.', 'Phù hợp gia đình nấu cơm tuần', 1, 35, 5),
+(@shop7, 'Túi Mù Rau Sạch Linh Trung 3kg', 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80', 52000, 'Ngẫu nhiên rau dền, cà rốt và rau lá xanh chuẩn hữu cơ tại Thủ Đức.', 'Thu hoạch sáng sớm, giao ngay', 1, 25, 2),
+(@shop8, 'Túi Mù Củ Quả Hiệp Phú 4kg', 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80', 69000, 'Túi mù gồm khoai tây, khổ qua và củ quả giàu dinh dưỡng.', 'Đảm bảo tươi mới 100%', 1, 25, 3);
+
+-- Liên kết sản phẩm vào product_mystery
+INSERT INTO product_mystery (mystery_id, product_id, product_quantity)
+SELECT m.mystery_id, p.product_id, 2
+FROM mystery_boxes m
+JOIN products p ON p.shop_id = m.shop_id;
+
+-- 4 Voucher mẫu để test lúc Checkout
+INSERT INTO vouchers (shop_id, voucher_code, discount_value, max_discount, min_order_value, usage_limit, used_count, per_user_limit, claim_limit, claimed_count, expiry_date, voucher_type, voucher_scope, voucher_target, active, create_at) VALUES
+(@admin, 'CAPNONG20K',  20000, 20000, 100000, 200, 0, 5, 200, 0, @now + INTERVAL 30 DAY, 'FIXED_AMOUNT',  'PLATFORM', 'ORDER',    1, @now),
+(@admin, 'FREESHIP15K', 15000, 15000,  50000, 200, 0, 5, 200, 0, @now + INTERVAL 30 DAY, 'FREE_SHIPPING', 'PLATFORM', 'SHIPPING', 1, @now),
+(@shop1, 'SHOP1GIAM10',    10, 30000,  80000, 100, 0, 3, 100, 0, @now + INTERVAL 30 DAY, 'PERCENTAGE',    'SHOP',     'ORDER',    1, @now),
+(@shop9, 'TRAICAY15K',  15000, 15000,  70000, 100, 0, 3, 100, 0, @now + INTERVAL 30 DAY, 'FIXED_AMOUNT',  'SHOP',     'ORDER',    1, @now),
+(@admin, 'GIAM10K',     10000, 10000,      0, 500, 0, 5, 500, 0, @now + INTERVAL 30 DAY, 'FIXED_AMOUNT',  'PLATFORM', 'ORDER',    1, @now),
+(@admin, 'FREESHIP20K', 20000, 20000,      0, 500, 0, 5, 500, 0, @now + INTERVAL 30 DAY, 'FREE_SHIPPING', 'PLATFORM', 'SHIPPING', 1, @now),
+(@shop2, 'SHOP2GIAM10K',10000, 10000,  30000, 200, 0, 5, 200, 0, @now + INTERVAL 30 DAY, 'FIXED_AMOUNT',  'SHOP',     'ORDER',    1, @now),
+(@admin, 'SAN5K',        5000,  null,  50000, 500, 0, 5, 500, 0, @now + INTERVAL 30 DAY, 'FIXED_AMOUNT',  'PLATFORM', 'ORDER',    1, @now),
+(@admin, 'SAN10K',      10000,  null, 100000, 500, 0, 5, 500, 0, @now + INTERVAL 30 DAY, 'FIXED_AMOUNT',  'PLATFORM', 'ORDER',    1, @now),
+(@admin, 'SANSHIP10K',  10000,  null, 100000, 500, 0, 5, 500, 0, @now + INTERVAL 30 DAY, 'FREE_SHIPPING', 'PLATFORM', 'SHIPPING', 1, @now),
+(@admin, 'WELCOME15K',  15000,  null,      0, 500, 0, 5, 500, 0, @now + INTERVAL 30 DAY, 'FIXED_AMOUNT',  'WELCOME',  'ORDER',    1, @now),
+(@admin, 'SHIPCO10K',   10000,  null, 100000, 500, 0, 5, 500, 0, @now + INTERVAL 30 DAY, 'FIXED_AMOUNT',  'PLATFORM', 'SHIPPING', 1, @now),
+(@admin, 'SHIP50PT',       50, 10000, 100000, 500, 0, 5, 500, 0, @now + INTERVAL 30 DAY, 'PERCENTAGE',    'PLATFORM', 'SHIPPING', 1, @now);
+
+-- Cấp sẵn toàn bộ voucher vào ví voucher của tất cả Buyer (role_id = 1) để áp dụng ngay khi thanh toán
+INSERT INTO voucher_users (user_id, voucher_id, quantity, quantity_used, claim_at)
+SELECT u.id, v.voucher_id, 5, 0, @now
+FROM users u
+CROSS JOIN vouchers v
+WHERE u.role_id = 1 AND v.active = 1;
+
 DROP TEMPORARY TABLE IF EXISTS tmp_hv_shop;
 DROP TEMPORARY TABLE IF EXISTS tmp_hv_product;
 DROP TEMPORARY TABLE IF EXISTS tmp_hv_hub;
@@ -480,11 +618,14 @@ DROP TEMPORARY TABLE IF EXISTS tmp_hv_po2;
 
 SET SQL_SAFE_UPDATES = @old_safe;
 
--- Kết quả mong đợi: 5 hub, 12 shop, 10 người mua, 13 tài xế / shipper, 2 chiến dịch gom hàng (21 đơn 2.890 kg + 10 đơn 1.200 kg)
+-- Kết quả mong đợi: 5 hub, 12 shop, 10 người mua, 13 tài xế / shipper, 2 chiến dịch gom hàng (21 đơn 2.890 kg + 10 đơn 1.200 kg), 6 combo, 4 túi mù, voucher
 SELECT (SELECT COUNT(*) FROM delivery_hubs) AS so_hub,
        (SELECT COUNT(*) FROM users WHERE role_id = 2) AS so_shop,
        (SELECT COUNT(*) FROM users WHERE role_id = 1) AS so_nguoi_mua,
        (SELECT COUNT(*) FROM users WHERE role_id = 3) AS so_tai_xe,
+       (SELECT COUNT(*) FROM build_combos) AS so_combo,
+       (SELECT COUNT(*) FROM mystery_boxes) AS so_tui_mu,
+       (SELECT COUNT(*) FROM vouchers) AS so_voucher,
        (SELECT COUNT(*) FROM campaigns) AS so_chien_dich,
        (SELECT COUNT(*) FROM pre_orders) AS so_don,
        (SELECT booked_volume_kg FROM campaigns WHERE code = 'TEST-HV-01') AS tong_kg_cd1,
