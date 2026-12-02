@@ -1198,7 +1198,6 @@ public class OrderServiceImpl implements OrderService {
 
     @Transactional
     @Override
-    @Transactional
     public OrderResponse markOrderAsPickedUp(int orderId, DeliverOrderRequest request) {
         Order order = findOrderById(orderId);
         User currentUser = getCurrentUser();
