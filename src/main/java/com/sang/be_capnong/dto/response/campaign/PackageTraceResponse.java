@@ -27,6 +27,7 @@ public class PackageTraceResponse {
     BigDecimal totalKg;
     int crateKg;
     int crateQuantity;
+    java.util.List<Integer> crateWeights;
 
     /** Nguồn hàng */
     String productName;

@@ -18,6 +18,8 @@ public class HubTripBox {
     String hubName;
     int crateKg;
     int crates;
+    /** Trọng lượng (kg) từng thùng theo thứ tự 1..crates */
+    List<Integer> crateWeights;
     /** Số thứ tự các thùng đã nhận (1..crates) */
     List<Integer> loaded;
     /** Mã tem QR của đơn, chỉ trả khi chuyến đã có tài xế */
