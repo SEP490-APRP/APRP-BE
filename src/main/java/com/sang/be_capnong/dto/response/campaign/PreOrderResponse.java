@@ -22,6 +22,7 @@ public class PreOrderResponse {
     String crateSize;
     int crateKg;
     int crateQuantity;
+    java.util.List<Integer> crateWeights;
     BigDecimal totalKg;
     BigDecimal unitPrice;
     BigDecimal totalAmount;
@@ -84,6 +85,7 @@ public class PreOrderResponse {
     String status;
     Integer shipperId;
     String shipperName;
+    String shipperPhone;
     /** Xem hàng tại hub: xe tải chưa chở đơn tới nơi */
     Boolean onTheWay;
     /** Đơn đã đóng gói đang ở đâu: AT_SITE (điểm tập kết) | ON_THE_WAY (trên xe ra hub) | AT_HUB; chỉ có khi status = READY */

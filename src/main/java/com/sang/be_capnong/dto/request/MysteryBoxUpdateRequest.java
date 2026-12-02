@@ -1,5 +1,6 @@
 package com.sang.be_capnong.dto.request;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
@@ -7,6 +8,7 @@ import lombok.*;
 import lombok.experimental.FieldDefaults;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 @Data
 @Builder
@@ -34,4 +36,7 @@ public class MysteryBoxUpdateRequest {
     Integer totalQuantity;
 
     Boolean isActive;
+
+    @Valid
+    List<ProductMysteryItemRequest> items;
 }

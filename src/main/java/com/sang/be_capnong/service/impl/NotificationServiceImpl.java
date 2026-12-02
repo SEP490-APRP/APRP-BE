@@ -28,6 +28,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -228,10 +229,11 @@ public class NotificationServiceImpl implements NotificationService {
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void sendNotificationToUser(User user, String title, String message, String evidence) {
+        String safeTitle = title != null && title.length() > 50 ? title.substring(0, 49) + "…" : title;
         Notification notification = Notification.builder()
-                .title(title)
+                .title(safeTitle)
                 .message(message)
                 .evidence(evidence)
                 .receiverType(user.getRole() != null ? user.getRole().getName() : "BUYER")
@@ -242,10 +244,11 @@ public class NotificationServiceImpl implements NotificationService {
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void sendNotificationToUser(User user, String title, String message, String type, Integer referenceId) {
+        String safeTitle = title != null && title.length() > 50 ? title.substring(0, 49) + "…" : title;
         Notification notification = Notification.builder()
-                .title(title)
+                .title(safeTitle)
                 .message(message)
                 .type(type)
                 .referenceId(referenceId)

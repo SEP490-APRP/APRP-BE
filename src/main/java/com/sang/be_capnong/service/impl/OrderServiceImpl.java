@@ -665,15 +665,23 @@ public class OrderServiceImpl implements OrderService {
                     .reduce(BigDecimal.ZERO, BigDecimal::add)
                 .setScale(0, java.math.RoundingMode.HALF_UP);
 
+            BigDecimal shopWeightKg = calculateWeightFromDetails(details);
+            BigDecimal baseDistanceFee;
+            BigDecimal weightSurcharge;
             BigDecimal shippingFee;
             try {
                 ShippingFeeRequest feeReq = new ShippingFeeRequest();
                 feeReq.setShopId(shop.getId());
                 feeReq.setBuyerAddress(shippingAddress);
+                feeReq.setTotalWeightKg(shopWeightKg);
                 ShippingFeeResponse feeRes = shippingFeeService.calculateShippingFee(feeReq);
-                shippingFee = (feeRes != null && feeRes.getShippingFee() != null) ? feeRes.getShippingFee() : BigDecimal.valueOf(15_000);
+                shippingFee = (feeRes != null && feeRes.getShippingFee() != null) ? feeRes.getShippingFee() : BigDecimal.valueOf(18_000);
+                baseDistanceFee = (feeRes != null && feeRes.getBaseDistanceFee() != null) ? feeRes.getBaseDistanceFee() : shippingFee;
+                weightSurcharge = (feeRes != null && feeRes.getWeightSurcharge() != null) ? feeRes.getWeightSurcharge() : BigDecimal.ZERO;
             } catch (Exception e) {
-                shippingFee = BigDecimal.valueOf(15_000);
+                shippingFee = BigDecimal.valueOf(18_000);
+                baseDistanceFee = shippingFee;
+                weightSurcharge = BigDecimal.ZERO;
             }
 
             totalGoodsAmount = totalGoodsAmount.add(shopGoodsAmount);
@@ -708,6 +716,9 @@ public class OrderServiceImpl implements OrderService {
                 .shopId(shop.getId())
                 .shopName(shop.getShopName() != null ? shop.getShopName() : shop.getFullName())
                 .goodsAmount(shopGoodsAmount)
+                .totalWeightKg(shopWeightKg)
+                .baseDistanceFee(baseDistanceFee)
+                .weightSurcharge(weightSurcharge)
                 .shippingFee(shippingFee)
                 .voucherDiscount(BigDecimal.ZERO)
                 .items(itemResponses)
@@ -2032,6 +2043,7 @@ public class OrderServiceImpl implements OrderService {
                 .shippingLongitude(destLng)
                 .distanceKm(distanceKm)
                 .rescuedWeight(order.getRescuedWeight())
+                .totalWeightKg(order.getRescuedWeight() != null ? order.getRescuedWeight() : calculateWeightFromDetails(details))
                 .refundAmount(order.getRefundAmount())
                 .codReservedAmount(order.getCodReservedAmount())
                 .deliveredAt(order.getDeliveredAt())
@@ -2050,27 +2062,12 @@ public class OrderServiceImpl implements OrderService {
     }
 
     /**
-     * Quy đổi đơn vị tính của nông sản sang kilôgam (kg)
+     * Quy đổi đơn vị tính của nông sản sang kilôgam (kg).
+     * Hệ thống đã chuẩn hoá toàn bộ sản phẩm theo đơn vị kg (1 đơn vị = 1 kg),
+     * tránh phát sinh số lẻ (0.4, 0.5, 1.2...) khi tính cân nặng giải cứu & phí ship.
      */
     private BigDecimal getKgPerUnit(String unit) {
-        if (unit == null || unit.isBlank()) {
-            return BigDecimal.valueOf(1.0);
-        }
-        String u = unit.trim().toLowerCase();
-        if (u.contains("kg") || u.contains("kilogram") || u.contains("ký") || u.contains("kí")) {
-            return BigDecimal.valueOf(1.0);
-        } else if (u.contains("gram") || u.equals("g")) {
-            return BigDecimal.valueOf(0.001);
-        } else if (u.contains("bó") || u.contains("bo")) {
-            return BigDecimal.valueOf(0.4);
-        } else if (u.contains("túi") || u.contains("gói") || u.contains("khay") || u.contains("tui") || u.contains("goi")) {
-            return BigDecimal.valueOf(0.5);
-        } else if (u.contains("trái") || u.contains("quả") || u.contains("qua") || u.contains("trai")) {
-            return BigDecimal.valueOf(1.2);
-        } else if (u.contains("hộp") || u.contains("phần") || u.contains("hop") || u.contains("phan")) {
-            return BigDecimal.valueOf(0.5);
-        }
-        return BigDecimal.valueOf(1.0);
+        return BigDecimal.ONE;
     }
 
     /**
@@ -2080,6 +2077,13 @@ public class OrderServiceImpl implements OrderService {
         List<OrderDetail> details = (order.getOrderDetails() != null && !order.getOrderDetails().isEmpty())
                 ? order.getOrderDetails()
                 : orderDetailRepository.findByOrder_OrderId(order.getOrderId());
+        return calculateWeightFromDetails(details);
+    }
+
+    /**
+     * Tính tổng khối lượng (kg) từ danh sách chi tiết đơn hàng (PRODUCT, MYSTERY_BOX, BUILD_COMBO)
+     */
+    private BigDecimal calculateWeightFromDetails(List<OrderDetail> details) {
 
         if (details == null || details.isEmpty()) {
             return BigDecimal.ZERO;

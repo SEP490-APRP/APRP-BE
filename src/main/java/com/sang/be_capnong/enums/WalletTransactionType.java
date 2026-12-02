@@ -93,6 +93,10 @@ public enum WalletTransactionType {
     CAMPAIGN_DAMAGE_COMPENSATION,
     /** Ví người mua: nhận tiền phần hàng hư (dương) */
     CAMPAIGN_DAMAGE_REFUND,
+    /** Ví tài xế xe tải: trừ tiền bồi thường do làm thiếu/hư hàng khi chở ra hub (âm) */
+    HUB_TRIP_DAMAGE_DEDUCT,
+    /** Ví Sàn: thu hồi tiền bồi thường hàng thiếu/hư từ tài xế chở ra hub (dương) */
+    HUB_TRIP_DAMAGE_COMPENSATION,
 
     // ── Tiếp thị liên kết (Referral / Affiliate) ──
     /** Cộng hoa hồng tiếp thị liên kết vào ví Buyer (dương = cộng ví Buyer) */

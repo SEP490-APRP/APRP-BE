@@ -208,7 +208,7 @@ public class WalletServiceImpl implements WalletService {
         credit(platform, order, WalletTransactionType.PLATFORM_FARMER_FEE, s.farmerFee,
                 ref + ": phí dịch vụ nông dân " + pct(farmerFeeRate));
         credit(platform, order, WalletTransactionType.PLATFORM_SHIPPER_FEE, s.shipperFee,
-                ref + ": phí dịch vụ shipper " + pct(shipperFeeRate));
+                ref + ": phí dịch vụ giao hàng " + pct(shipperFeeRate));
         credit(platform, order, WalletTransactionType.PLATFORM_FREESHIP_SUBSIDY, s.platformFreeship.negate(),
                 ref + ": sàn bù voucher freeship");
         credit(platform, order, WalletTransactionType.PLATFORM_VOUCHER_SUBSIDY, s.platformVoucherSubsidy.negate(),
@@ -328,7 +328,7 @@ public class WalletServiceImpl implements WalletService {
             // PayOS / Ví: hoàn tiền hàng (giữ lại phí ship chiều đi để trả Shipper + phí sàn 3%)
             if (hasShipper && shipperFee.signum() > 0) {
                 credit(getPlatformWalletEntity(), order, WalletTransactionType.PLATFORM_SHIPPER_FEE, shipperFee,
-                        ref + ": phí dịch vụ shipper (đơn hoàn hàng) " + pct(shipperFeeRate));
+                        ref + ": phí dịch vụ giao hàng (đơn hoàn hàng) " + pct(shipperFeeRate));
             }
             BigDecimal totalRefund = nz(order.getTotalAmount()).subtract(shippingFee).max(BigDecimal.ZERO);
             BigDecimal walletRefundPart = walletPaid.min(totalRefund);
@@ -387,7 +387,17 @@ public class WalletServiceImpl implements WalletService {
 
         // 1. Hoàn tiền vào ví người mua (cộng totalBalance)
         Wallet buyerWallet = getOrCreateWallet(buyer, TYPE_BUYER);
-        String buyerDesc = "Hoàn tiền yêu cầu #" + returnRequest.getReturnId() + " (Đơn #" + order.getOrderId() + "): +" + vnd(refundAmt);
+        int refundPct = 100;
+        if (returnRequest.getOrderDetail() != null && returnRequest.getOrderDetail().getUnitPrice() != null) {
+            OrderDetail detail = returnRequest.getOrderDetail();
+            BigDecimal unitPrice = detail.getUnitPrice();
+            int qty = (detail.getQuantity() != null && detail.getQuantity() > 0) ? detail.getQuantity() : 1;
+            BigDecimal itemTotal = unitPrice.multiply(BigDecimal.valueOf(qty));
+            if (itemTotal.compareTo(BigDecimal.ZERO) > 0) {
+                refundPct = Math.min(100, Math.max(1, refundAmt.divide(itemTotal, 2, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100)).intValue()));
+            }
+        }
+        String buyerDesc = "Hoàn tiền yêu cầu #" + returnRequest.getReturnId() + " (Đơn #" + order.getOrderId() + " - hoàn " + refundPct + "%): +" + vnd(refundAmt);
         credit(buyerWallet, order, WalletTransactionType.BUYER_REFUND, refundAmt, buyerDesc);
 
         // 2. Tính phần khấu trừ của Shop và Sàn từ số tiền hoàn này
@@ -399,24 +409,24 @@ public class WalletServiceImpl implements WalletService {
             if (order.getShop() != null && shopDeduct.signum() > 0) {
                 Wallet shopWallet = getOrCreateWallet(order.getShop(), TYPE_SHOP);
                 deductHoldForRefund(shopWallet, order, WalletTransactionType.SHOP_REFUND_DEDUCT, shopDeduct,
-                        "Đơn #" + order.getOrderId() + ": Trừ tiền tạm giữ do hoàn trả yêu cầu #" + returnRequest.getReturnId() + " (" + vnd(shopDeduct) + ")");
+                        "Đơn #" + order.getOrderId() + ": Trừ tiền tạm giữ do hoàn trả #" + returnRequest.getReturnId() + " (khách hoàn " + refundPct + "% - shop hoàn tiền hàng: " + vnd(shopDeduct) + ")");
             }
             if (platformDeduct.signum() > 0) {
                 Wallet platform = getPlatformWalletEntity();
                 deductHoldForRefund(platform, order, WalletTransactionType.PLATFORM_REFUND_DEDUCT, platformDeduct,
-                        "Đơn #" + order.getOrderId() + ": Trừ tiền tạm giữ sàn do hoàn trả yêu cầu #" + returnRequest.getReturnId() + " (" + vnd(platformDeduct) + ")");
+                        "Đơn #" + order.getOrderId() + ": Trừ tiền tạm giữ sàn do hoàn trả #" + returnRequest.getReturnId() + " (khách hoàn " + refundPct + "% - sàn giảm " + pct(farmerFeeRate) + " phí: " + vnd(platformDeduct) + ")");
             }
         } else {
             // Trường hợp hy hữu đơn đã quyết toán: trừ trực tiếp vào số dư totalBalance của Shop và Sàn
             if (order.getShop() != null && shopDeduct.signum() > 0) {
                 Wallet shopWallet = getOrCreateWallet(order.getShop(), TYPE_SHOP);
                 credit(shopWallet, order, WalletTransactionType.SHOP_REFUND_DEDUCT, shopDeduct.negate(),
-                        "Đơn #" + order.getOrderId() + ": Thu hồi tiền hàng do hoàn trả yêu cầu #" + returnRequest.getReturnId() + " (" + vnd(shopDeduct) + ")");
+                        "Đơn #" + order.getOrderId() + ": Thu hồi tiền hàng do hoàn trả #" + returnRequest.getReturnId() + " (khách hoàn " + refundPct + "% - shop hoàn tiền hàng: " + vnd(shopDeduct) + ")");
             }
             if (platformDeduct.signum() > 0) {
                 Wallet platform = getPlatformWalletEntity();
                 credit(platform, order, WalletTransactionType.PLATFORM_REFUND_DEDUCT, platformDeduct.negate(),
-                        "Đơn #" + order.getOrderId() + ": Giảm doanh thu sàn do hoàn trả yêu cầu #" + returnRequest.getReturnId() + " (" + vnd(platformDeduct) + ")");
+                        "Đơn #" + order.getOrderId() + ": Giảm doanh thu sàn do hoàn trả #" + returnRequest.getReturnId() + " (khách hoàn " + refundPct + "% - sàn giảm " + pct(farmerFeeRate) + " phí: " + vnd(platformDeduct) + ")");
             }
         }
 
@@ -435,14 +445,14 @@ public class WalletServiceImpl implements WalletService {
                 credit(shipperWallet, order, WalletTransactionType.SHIPPER_INCOME, shipperIncome,
                         "Cước giao hàng hoàn trả yêu cầu #" + returnRequest.getReturnId() + " (Đơn #" + order.getOrderId() + "): +" + vnd(shipperIncome));
                 credit(platform, order, WalletTransactionType.PLATFORM_SHIPPER_FEE, shipperFeeDeduct,
-                        "Phí dịch vụ shipper giao hàng hoàn #" + returnRequest.getReturnId() + " (" + pct(shipperFeeRate) + "): +" + vnd(shipperFeeDeduct));
+                        "Phí dịch vụ giao hàng hoàn #" + returnRequest.getReturnId() + " (" + pct(shipperFeeRate) + "): +" + vnd(shipperFeeDeduct));
             } else {
                 // Shop thanh toán COD -> Shop đã trả tiền mặt trực tiếp cho Shipper khi shipper giao hàng hoàn tới shop.
-                // Shipper đã nhận tiền mặt từ Shop, sàn chỉ thu phí dịch vụ shipper
+                // Shipper đã nhận tiền mặt từ Shop, sàn chỉ thu phí dịch vụ giao hàng
                 credit(shipperWallet, order, WalletTransactionType.PLATFORM_SHIPPER_FEE, shipperFeeDeduct.negate(),
                         "Phí dịch vụ cước hoàn COD nhận tiền mặt yêu cầu #" + returnRequest.getReturnId() + " (" + pct(shipperFeeRate) + "): -" + vnd(shipperFeeDeduct));
                 credit(platform, order, WalletTransactionType.PLATFORM_SHIPPER_FEE, shipperFeeDeduct,
-                        "Phí dịch vụ shipper giao hàng hoàn COD #" + returnRequest.getReturnId() + " (" + pct(shipperFeeRate) + "): +" + vnd(shipperFeeDeduct));
+                        "Phí dịch vụ giao hàng hoàn COD #" + returnRequest.getReturnId() + " (" + pct(shipperFeeRate) + "): +" + vnd(shipperFeeDeduct));
             }
         }
 

@@ -55,8 +55,8 @@ public class AiDescriptionServiceImpl implements AiDescriptionService {
     @Value("${google.gemini.api-key:}")
     String defaultApiKey;
 
-    @Value("${google.gemini.model:gemini-2.5-flash}")
-    String model = "gemini-2.5-flash";
+    @Value("${google.gemini.model:gemini-flash-lite-latest}")
+    String model = "gemini-flash-lite-latest";
 
     @Value("${google.gemini.timeout-seconds:8}")
     int timeoutSeconds = 8;
@@ -92,32 +92,15 @@ public class AiDescriptionServiceImpl implements AiDescriptionService {
         // 1. Quét key từ cấu hình google.gemini.api-key (hỗ trợ phân tách bằng dấu phẩy)
         if (defaultApiKey != null && !defaultApiKey.isBlank()) {
             for (String key : defaultApiKey.split(",")) {
-                String trimmed = key.trim();
-                if (!trimmed.isEmpty() && !trimmed.startsWith("AQ.") && trimmed.length() >= 30) {
-                    keySet.add(trimmed);
-                }
+                addIfValidKey(keySet, key);
             }
         }
 
-        // 2. Quét biến môi trường GEMINI_API_KEY
+        // 2. Quét biến môi trường GEMINI_API_KEY và danh sách xoay vòng GEMINI_KEY_1 -> GEMINI_KEY_50
         if (environment != null) {
-            String envKey = environment.getProperty("GEMINI_API_KEY");
-            if (envKey != null && !envKey.isBlank()) {
-                String trimmed = envKey.trim();
-                if (!trimmed.startsWith("AQ.") && trimmed.length() >= 30) {
-                    keySet.add(trimmed);
-                }
-            }
-
-            // 3. Quét danh sách GEMINI_KEY_1 -> GEMINI_KEY_50 (cho phép xoay vòng key)
+            addIfValidKey(keySet, environment.getProperty("GEMINI_API_KEY"));
             for (int i = 1; i <= 50; i++) {
-                String rotatedKey = environment.getProperty("GEMINI_KEY_" + i);
-                if (rotatedKey != null && !rotatedKey.isBlank()) {
-                    String trimmed = rotatedKey.trim();
-                    if (!trimmed.startsWith("AQ.") && trimmed.length() >= 30) {
-                        keySet.add(trimmed);
-                    }
-                }
+                addIfValidKey(keySet, environment.getProperty("GEMINI_KEY_" + i));
             }
         }
 
@@ -125,6 +108,17 @@ public class AiDescriptionServiceImpl implements AiDescriptionService {
         activeApiKeys.addAll(keySet);
         if (!activeApiKeys.isEmpty()) {
             log.info("Initialized Gemini AI Gateway with {} active API keys for auto-rotation", activeApiKeys.size());
+        }
+    }
+
+    private void addIfValidKey(Set<String> keySet, String rawKey) {
+        if (rawKey == null || rawKey.isBlank()) {
+            return;
+        }
+        String trimmed = rawKey.trim();
+        // Chấp nhận cả Google AI Studio key (AIza...) và Vertex AI Express key (AQ.)
+        if (trimmed.length() >= 25) {
+            keySet.add(trimmed);
         }
     }
 
@@ -237,42 +231,85 @@ public class AiDescriptionServiceImpl implements AiDescriptionService {
     }
 
     private AiDescriptionSuggestionResponse callGeminiApi(AiDescriptionSuggestionRequest request, String apiKey, String productType) throws Exception {
-        String endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + apiKey.trim();
-
+        String trimmedKey = apiKey.trim();
         String prompt = buildPrompt(request, productType);
 
         Map<String, Object> textPart = Map.of("text", prompt);
-        Map<String, Object> contentObj = Map.of("parts", List.of(textPart));
-        Map<String, Object> requestBody = Map.of(
-                "contents", List.of(contentObj),
-                "generationConfig", Map.of(
-                        "temperature", 0.7,
-                        "maxOutputTokens", 600
-                )
-        );
+        Map<String, Object> contentObj = Map.of("role", "user", "parts", List.of(textPart));
 
-        String jsonPayload = objectMapper.writeValueAsString(requestBody);
+        // Ưu tiên model cấu hình trước; nếu project mới bị 404/503 model cũ -> tự fallback sang model mới hơn
+        Set<String> candidateModels = new LinkedHashSet<>();
+        candidateModels.add(model);
+        candidateModels.add("gemini-flash-lite-latest");
+        candidateModels.add("gemini-flash-latest");
 
-        HttpRequest httpRequest = HttpRequest.newBuilder()
-                .uri(URI.create(endpoint))
-                .header("Content-Type", "application/json")
-                .timeout(Duration.ofSeconds(timeoutSeconds))
-                .POST(HttpRequest.BodyPublishers.ofString(jsonPayload))
-                .build();
+        HttpResponse<String> response = null;
+        for (String targetModel : candidateModels) {
+            Map<String, Object> generationConfig = new LinkedHashMap<>();
+            generationConfig.put("temperature", 0.7);
+            generationConfig.put("maxOutputTokens", 1024);
+            // Chỉ gửi thinkingBudget=0 cho họ gemini-2.5 (tránh thinking tokens ăn hết output); các model khác không hỗ trợ tham số này
+            if (targetModel != null && targetModel.startsWith("gemini-2.5")) {
+                generationConfig.put("thinkingConfig", Map.of("thinkingBudget", 0));
+            }
+            Map<String, Object> requestBody = Map.of(
+                    "contents", List.of(contentObj),
+                    "generationConfig", generationConfig
+            );
+            String jsonPayload = objectMapper.writeValueAsString(requestBody);
 
-        HttpResponse<String> response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
+            String endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + targetModel + ":generateContent";
+            HttpRequest httpRequest = HttpRequest.newBuilder()
+                    .uri(URI.create(endpoint))
+                    .header("Content-Type", "application/json")
+                    .header("x-goog-api-key", trimmedKey)
+                    .timeout(Duration.ofSeconds(timeoutSeconds))
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonPayload))
+                    .build();
 
-        if (response.statusCode() != 200) {
-            throw new RuntimeException("Gemini API returned status code " + response.statusCode() + ": " + response.body());
+            response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
+            int status = response.statusCode();
+            if (status == 200) {
+                break;
+            }
+            // Chỉ thử đổi model khi gặp 404 (model ngừng hỗ trợ project mới) hoặc 503 (model cao tải)
+            if (status != 404 && status != 503) {
+                break;
+            }
+            log.debug("Model {} returned HTTP {}, trying next fallback model...", targetModel, status);
+        }
+
+        if (response == null || response.statusCode() != 200) {
+            throw new RuntimeException("Gemini API returned status code " + (response != null ? response.statusCode() : -1)
+                    + ": " + (response != null ? response.body() : "null"));
         }
 
         JsonNode root = objectMapper.readTree(response.body());
         JsonNode candidates = root.path("candidates");
         if (candidates.isArray() && !candidates.isEmpty()) {
-            JsonNode textNode = candidates.get(0).path("content").path("parts").get(0).path("text");
-            if (!textNode.isMissingNode()) {
-                String generatedText = textNode.asText().trim();
-                return parseGeneratedText(generatedText, productType, request.getMealType());
+            JsonNode parts = candidates.get(0).path("content").path("parts");
+            if (parts.isArray() && !parts.isEmpty()) {
+                StringBuilder textBuilder = new StringBuilder();
+                for (JsonNode part : parts) {
+                    if (part.path("thought").asBoolean(false)) {
+                        continue;
+                    }
+                    String chunk = part.path("text").asText("");
+                    if (!chunk.isBlank()) {
+                        if (textBuilder.length() > 0) {
+                            textBuilder.append("\n");
+                        }
+                        textBuilder.append(chunk.trim());
+                    }
+                }
+                String generatedText = textBuilder.toString().trim();
+                if (!generatedText.isEmpty()) {
+                    AiDescriptionSuggestionResponse parsed = parseGeneratedText(generatedText, productType, request.getMealType());
+                    if (parsed.getSuggestedDescription() != null && parsed.getSuggestedDescription().length() >= 30) {
+                        return parsed;
+                    }
+                    throw new RuntimeException("Gemini API returned truncated/invalid description: " + generatedText);
+                }
             }
         }
 
@@ -347,6 +384,7 @@ public class AiDescriptionServiceImpl implements AiDescriptionService {
             sb.append("3. TUYỆT ĐỐI KHÔNG tự bịa đặt chứng chỉ hữu cơ quốc tế hoặc cam kết y tế/chữa bệnh nếu không có thông tin.\n");
             sb.append("4. Độ dài khoảng 100 - 150 từ.\n");
             sb.append("5. Cuối bài hãy liệt kê 3 điểm nổi bật chính bắt đầu bằng ký tự '- '.\n");
+            sb.append("6. Chỉ trả về văn bản thuần tiếng Việt, không dùng ký tự Markdown (** hoặc ###) và không viết lời mở đầu.\n");
         }
 
         return sb.toString();
@@ -367,19 +405,24 @@ public class AiDescriptionServiceImpl implements AiDescriptionService {
             if (lower.startsWith("**điểm nổi bật") || lower.startsWith("*điểm nổi bật")
                     || lower.startsWith("### điểm nổi bật") || lower.startsWith("## điểm nổi bật")
                     || lower.startsWith("**mô tả") || lower.startsWith("### mô tả")
-                    || lower.startsWith("## mô tả") || lower.startsWith("**giới thiệu")) {
+                    || lower.startsWith("## mô tả") || lower.startsWith("**giới thiệu")
+                    || lower.startsWith("dưới đây là")) {
                 continue;
             }
 
             if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
-                highlights.add(trimmed.substring(2).trim());
+                highlights.add(trimmed.substring(2).replace("**", "").trim());
             } else if (trimmed.matches("^\\d+[\\.\\)]\\s+.*")) {
-                highlights.add(trimmed.replaceFirst("^\\d+[\\.\\)]\\s+", "").trim());
+                highlights.add(trimmed.replaceFirst("^\\d+[\\.\\)]\\s+", "").replace("**", "").trim());
             } else {
+                String cleanedLine = trimmed.replace("**", "").replaceFirst("^#{1,6}\\s+", "").trim();
+                if (cleanedLine.isEmpty()) {
+                    continue;
+                }
                 if (descBuilder.length() > 0) {
                     descBuilder.append("\n");
                 }
-                descBuilder.append(trimmed);
+                descBuilder.append(cleanedLine);
             }
         }
 

@@ -170,6 +170,20 @@ public class CampaignEscrowService {
                 "Đơn đặt trước " + p.getCode() + ": " + reason + ", gỡ ký quỹ " + plain(amount) + "đ");
     }
 
+    /** Giảm bớt số tiền ký quỹ COD của shipper khi đơn hàng bị giảm số thùng tại Hub */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void adjustShipperCodReserve(PreOrder p, BigDecimal newRemaining) {
+        if (p.getShipper() == null || p.getCodReservedAmount() == null) return;
+        BigDecimal oldReserve = p.getCodReservedAmount();
+        BigDecimal diff = oldReserve.subtract(newRemaining);
+        if (diff.signum() <= 0) return;
+        Wallet w = walletRepository.findByIdForUpdate(userWallet(p.getShipper(), TYPE_SHIPPER).getWalletId())
+                .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_FOUND));
+        reserve(w, diff.negate(), WalletTransactionType.COD_RESERVE_RELEASED,
+                "Đơn đặt trước " + p.getCode() + ": điều chỉnh giảm ký quỹ do hub trừ thùng hư, giảm " + plain(diff) + "đ");
+        p.setCodReservedAmount(newRemaining);
+    }
+
     /** Shipper đã cầm tiền mặt của người mua: trừ ví shipper đúng số đó (sàn đã ghi nhận ở recordRemainingCollected) */
     @Transactional(propagation = Propagation.MANDATORY)
     public void shipperCashCollected(PreOrder p) {
@@ -206,6 +220,92 @@ public class CampaignEscrowService {
         adjust(userWallet(driver, TYPE_SHIPPER), BigDecimal.ZERO, net, WalletTransactionType.SHIPPER_INCOME,
                 "Cước xe chở hàng ra hub " + what + ": " + plain(gross) + "đ" + (fee.signum() > 0 ? " - phí dịch vụ " + plain(fee) + "đ" : ""));
         return net;
+    }
+
+    /**
+     * Tài xế xe tải bắt đầu chở hàng ra hub: giữ chỗ (ký quỹ) trong ví đúng giá trị hàng hoá trên chuyến.
+     * Ví đang âm hoặc số dư khả dụng không đủ thì không cho rời điểm tập kết.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public BigDecimal reserveDriverTripDeposit(HubTrip trip, User driver, BigDecimal required) {
+        if (required == null || required.signum() <= 0 || driver == null) return BigDecimal.ZERO;
+        Wallet w = walletRepository.findByIdForUpdate(userWallet(driver, TYPE_SHIPPER).getWalletId())
+                .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_FOUND));
+        if (nz(w.getTotalBalance()).signum() < 0) {
+            throw new AppException(ErrorCode.WALLET_HAS_DEBT, null, java.util.Map.of("balance", nz(w.getTotalBalance())));
+        }
+        BigDecimal req = required.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal available = nz(w.getTotalBalance()).subtract(nz(w.getCodReserved())).max(BigDecimal.ZERO);
+        if (available.compareTo(req) < 0) {
+            throw new AppException(ErrorCode.SHIPPER_COD_BALANCE_INSUFFICIENT,
+                    "Số dư khả dụng trong ví (" + plain(available) + "đ) không đủ để ký quỹ chuyến hàng (" + plain(req) + "đ). Vui lòng nạp thêm " + plain(req.subtract(available)) + "đ vào ví trước khi chở hàng.",
+                    java.util.Map.of("required", req, "available", available, "missing", req.subtract(available)));
+        }
+        reserve(w, req, WalletTransactionType.COD_RESERVED,
+                "Xe " + trip.getTripNo() + " chiến dịch " + trip.getCampaign().getCode() + ": ký quỹ " + plain(req) + "đ khi bắt đầu chở hàng ra hub");
+        return req;
+    }
+
+    /**
+     * Hub kiểm hàng phát hiện thiếu/hư: trừ tiền bồi thường từ ví tài xế (gỡ phần ký quỹ tương ứng trước) và chuyển về ví Sàn.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public BigDecimal deductDriverTripDamage(HubTrip trip, PreOrder p, BigDecimal damageAmount) {
+        if (damageAmount == null || damageAmount.signum() <= 0 || trip == null || trip.getDriver() == null) {
+            return BigDecimal.ZERO;
+        }
+        User driver = trip.getDriver();
+        Wallet driverWallet = walletRepository.findByIdForUpdate(userWallet(driver, TYPE_SHIPPER).getWalletId())
+                .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_FOUND));
+        BigDecimal remainingDeposit = nz(trip.getDepositAmount())
+                .subtract(nz(trip.getPenaltyAmount()))
+                .subtract(nz(trip.getDepositReleasedAmount()))
+                .max(BigDecimal.ZERO);
+        BigDecimal releaseFromReserve = damageAmount.min(remainingDeposit);
+        if (releaseFromReserve.signum() > 0) {
+            reserve(driverWallet, releaseFromReserve.negate(), WalletTransactionType.COD_RESERVE_RELEASED,
+                    "Xe " + trip.getTripNo() + " đơn " + p.getCode() + ": gỡ " + plain(releaseFromReserve) + "đ ký quỹ để khấu trừ hàng thiếu/hư");
+        }
+        adjust(driverWallet, BigDecimal.ZERO, damageAmount.negate(), WalletTransactionType.HUB_TRIP_DAMAGE_DEDUCT,
+                "Xe " + trip.getTripNo() + " đơn " + p.getCode() + ": trừ " + plain(damageAmount) + "đ do thiếu/hư hàng khi giao tới hub");
+        adjust(platformWallet(), BigDecimal.ZERO, damageAmount, WalletTransactionType.HUB_TRIP_DAMAGE_COMPENSATION,
+                "Thu bồi thường " + plain(damageAmount) + "đ từ tài xế #" + driver.getId() + " cho đơn " + p.getCode() + " bị thiếu/hư khi chở ra hub");
+        return damageAmount;
+    }
+
+    /** Hoàn/gỡ một phần tiền ký quỹ cho tài xế ngay khi 1 hub đã kiểm nhận đủ hàng */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public BigDecimal releaseDriverTripDepositPart(HubTrip trip, BigDecimal amount, String reason) {
+        if (trip == null || trip.getDriver() == null || trip.getDepositReleasedAt() != null || amount == null || amount.signum() <= 0) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal remaining = nz(trip.getDepositAmount())
+                .subtract(nz(trip.getPenaltyAmount()))
+                .subtract(nz(trip.getDepositReleasedAmount()))
+                .max(BigDecimal.ZERO);
+        BigDecimal toRelease = amount.min(remaining).setScale(0, RoundingMode.HALF_UP);
+        if (toRelease.signum() <= 0) return BigDecimal.ZERO;
+        Wallet driverWallet = walletRepository.findByIdForUpdate(userWallet(trip.getDriver(), TYPE_SHIPPER).getWalletId())
+                .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_FOUND));
+        reserve(driverWallet, toRelease.negate(), WalletTransactionType.COD_RESERVE_RELEASED,
+                "Xe " + trip.getTripNo() + " chiến dịch " + trip.getCampaign().getCode() + ": " + reason + ", hoàn gỡ ký quỹ " + plain(toRelease) + "đ");
+        return toRelease;
+    }
+
+    /** Hoàn/gỡ toàn bộ phần tiền ký quỹ còn lại của tài xế sau khi tất cả các hub đã kiểm nhận xong */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public BigDecimal releaseDriverTripDeposit(HubTrip trip, String reason) {
+        if (trip == null || trip.getDriver() == null || trip.getDepositReleasedAt() != null) return BigDecimal.ZERO;
+        BigDecimal remaining = nz(trip.getDepositAmount())
+                .subtract(nz(trip.getPenaltyAmount()))
+                .subtract(nz(trip.getDepositReleasedAmount()))
+                .max(BigDecimal.ZERO);
+        if (remaining.signum() <= 0) return BigDecimal.ZERO;
+        Wallet driverWallet = walletRepository.findByIdForUpdate(userWallet(trip.getDriver(), TYPE_SHIPPER).getWalletId())
+                .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_FOUND));
+        reserve(driverWallet, remaining.negate(), WalletTransactionType.COD_RESERVE_RELEASED,
+                "Xe " + trip.getTripNo() + " chiến dịch " + trip.getCampaign().getCode() + ": " + reason + ", hoàn gỡ ký quỹ " + plain(remaining) + "đ");
+        return remaining;
     }
 
     /** Báo hàng hư được duyệt: sàn lấy tiền từ ví sàn trả vào ví người mua */
