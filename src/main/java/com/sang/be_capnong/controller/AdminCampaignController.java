@@ -262,6 +262,22 @@ public class AdminCampaignController {
         return ApiResponse.<List<com.sang.be_capnong.dto.response.hub.HubTripResponse>>builder().result(hubTripService.sync(id, request)).build();
     }
 
+    @Operation(summary = "Admin xác nhận điểm tập kết đã bù đủ hàng cho chuyến bị báo thiếu")
+    @PostMapping("/hub-trips/{tripId}/shortage/restocked")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<com.sang.be_capnong.dto.response.hub.HubTripResponse> resolveShortageRestocked(@PathVariable int tripId) {
+        return ApiResponse.<com.sang.be_capnong.dto.response.hub.HubTripResponse>builder()
+                .result(hubTripService.resolveShortageRestocked(tripId)).build();
+    }
+
+    @Operation(summary = "Admin chốt cho xe chạy sớm theo số thùng thực nhận và hoàn tiền phần thiếu cho người mua")
+    @PostMapping("/hub-trips/{tripId}/shortage/depart-partial")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<com.sang.be_capnong.dto.response.hub.HubTripResponse> resolveShortageDepartPartial(@PathVariable int tripId) {
+        return ApiResponse.<com.sang.be_capnong.dto.response.hub.HubTripResponse>builder()
+                .result(hubTripService.resolveShortageDepartPartial(tripId)).build();
+    }
+
     @Operation(summary = "Kêu gọi shipper nhận chuyến giao chiến dịch (gửi thông báo), trả số shipper đã báo")
     @PostMapping("/{id}/shipper-call")
     @PreAuthorize("hasRole('ADMIN')")

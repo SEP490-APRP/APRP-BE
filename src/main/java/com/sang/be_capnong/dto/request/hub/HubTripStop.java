@@ -23,4 +23,10 @@ public class HubTripStop {
     String arrivedAt;
     /** Ảnh tài xế chụp hàng giao tại hub này */
     String photoUrl;
+    /** Phần tiền cọc (50% giá trị đơn của hub này), số đã trừ hư/thiếu tại hub và thời điểm hoàn cọc hub này */
+    Double depositShare;
+    Double penaltyDeducted;
+    String depositReleasedAt;
+    /** true = admin tại hub đã xác nhận nhận hàng xong cho các đơn của hub này */
+    Boolean confirmed;
 }
