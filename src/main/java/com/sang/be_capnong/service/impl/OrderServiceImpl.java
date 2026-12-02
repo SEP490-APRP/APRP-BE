@@ -1198,7 +1198,7 @@ public class OrderServiceImpl implements OrderService {
 
     @Transactional
     @Override
-    public OrderResponse markOrderAsPickedUp(int orderId) {
+    public OrderResponse markOrderAsPickedUp(int orderId, DeliverOrderRequest request) {
         Order order = findOrderById(orderId);
         User currentUser = getCurrentUser();
         if (order.getShipper() != null && !Objects.equals(order.getShipper().getId(), currentUser.getId())) {
@@ -1209,6 +1209,27 @@ public class OrderServiceImpl implements OrderService {
             log.error("Invalid state transition to PICKED_UP for order id {}. Current status: {}", orderId, order.getStatus());
             throw new AppException(ErrorCode.INVALID_ORDER_STATE);
         }
+        List<String> proofs = cleanUrls(request != null ? request.getProofImageUrls() : null);
+        if (proofs.isEmpty()) {
+            throw new AppException(ErrorCode.DELIVERY_PROOF_REQUIRED);
+        }
+
+        // Kiểm tra bán kính Geofence <= 500m quanh Farmer trước khi cho lấy hàng
+        String shopAddr = order.getShop() != null ? order.getShop().getAddress() : null;
+        validateShipperGeofence(
+                orderId,
+                currentUser.getId(),
+                request != null ? request.getLatitude() : null,
+                request != null ? request.getLongitude() : null,
+                order.getShopLatitude(),
+                order.getShopLongitude(),
+                shopAddr,
+                (lat, lng) -> {
+                    order.setShopLatitude(lat);
+                    order.setShopLongitude(lng);
+                });
+
+        order.setPickupProofUrls(String.join("\n", proofs));
         order.setStatus(OrderStatus.PICKED_UP);
         order.setPickedUpAt(LocalDateTime.now());
         Order saved = orderRepository.save(order);
@@ -1236,53 +1257,18 @@ public class OrderServiceImpl implements OrderService {
         }
 
         // === KIỂM TRA BÁN KÍNH GEOFENCE GPS (Scenario DS-04b) ===
-        // 1. Toạ độ điểm giao hàng (đích)
-        Double destLat = order.getShippingLatitude();
-        Double destLng = order.getShippingLongitude();
-        if ((destLat == null || destLng == null) && order.getShippingAddress() != null && !order.getShippingAddress().isBlank()) {
-            try {
-                double[] coords = googleMapService.geocodeAddress(order.getShippingAddress());
-                if (coords != null && coords.length == 2) {
-                    destLat = coords[0];
-                    destLng = coords[1];
-                    order.setShippingLatitude(destLat);
-                    order.setShippingLongitude(destLng);
-                }
-            } catch (Exception e) {
-                log.warn("[Geofence] Cannot geocode shipping address '{}': {}", order.getShippingAddress(), e.getMessage());
-            }
-        }
-
-        // 2. Toạ độ thực tế của Shipper (ưu tiên toạ độ gửi kèm request, fallback toạ độ GPS gần nhất từ heartbeat/tracker)
-        Double shipperLat = request != null ? request.getLatitude() : null;
-        Double shipperLng = request != null ? request.getLongitude() : null;
-        if (shipperLat == null || shipperLng == null) {
-            double[] lastPos = shipperService.getLastPosition(currentUser.getId());
-            if (lastPos != null && lastPos.length == 2) {
-                shipperLat = lastPos[0];
-                shipperLng = lastPos[1];
-            }
-        }
-
-        // 3. Nếu cấu hình geofenceRadiusMeters > 0 và có toạ độ đích
-        if (destLat != null && destLng != null && geofenceRadiusMeters > 0) {
-            if (shipperLat == null || shipperLng == null) {
-                log.warn("[Geofence] Delivery blocked for order #{}: Shipper #{} location unknown", orderId, currentUser.getId());
-                throw new AppException(ErrorCode.DELIVERY_LOCATION_REQUIRED);
-            }
-            double distanceMeters = com.sang.be_capnong.util.GeoUtils.haversineMeters(shipperLat, shipperLng, destLat, destLng);
-            if (distanceMeters > geofenceRadiusMeters) {
-                log.warn("[Geofence] Delivery blocked for order #{}: Shipper #{} is {}m away from destination (allowed: {}m)",
-                        orderId, currentUser.getId(), Math.round(distanceMeters), Math.round(geofenceRadiusMeters));
-                throw new AppException(ErrorCode.DELIVERY_GEOFENCE_EXCEEDED,
-                        ErrorCode.DELIVERY_GEOFENCE_EXCEEDED.getMessage(),
-                        Map.of(
-                                "currentDistanceMeters", Math.round(distanceMeters),
-                                "allowedRadiusMeters", Math.round(geofenceRadiusMeters),
-                                "destinationAddress", order.getShippingAddress() != null ? order.getShippingAddress() : ""
-                        ));
-            }
-        }
+        validateShipperGeofence(
+                orderId,
+                currentUser.getId(),
+                request != null ? request.getLatitude() : null,
+                request != null ? request.getLongitude() : null,
+                order.getShippingLatitude(),
+                order.getShippingLongitude(),
+                order.getShippingAddress(),
+                (lat, lng) -> {
+                    order.setShippingLatitude(lat);
+                    order.setShippingLongitude(lng);
+                });
 
         order.setDeliveryProofUrls(String.join("\n", proofs));
         order.setStatus(OrderStatus.DELIVERED);
@@ -1493,6 +1479,36 @@ public class OrderServiceImpl implements OrderService {
             throw new AppException(ErrorCode.DELIVERY_PROOF_REQUIRED);
         }
         boolean wasPickedUp = order.getStatus() == OrderStatus.PICKED_UP;
+
+        // Kiểm tra bán kính Geofence <= 500m quanh điểm mục tiêu (Farmer nếu chưa lấy hàng, Buyer nếu đã lấy hàng)
+        if (wasPickedUp) {
+            validateShipperGeofence(
+                    orderId,
+                    currentUser.getId(),
+                    request.getLatitude(),
+                    request.getLongitude(),
+                    order.getShippingLatitude(),
+                    order.getShippingLongitude(),
+                    order.getShippingAddress(),
+                    (lat, lng) -> {
+                        order.setShippingLatitude(lat);
+                        order.setShippingLongitude(lng);
+                    });
+        } else {
+            String shopAddr = order.getShop() != null ? order.getShop().getAddress() : null;
+            validateShipperGeofence(
+                    orderId,
+                    currentUser.getId(),
+                    request.getLatitude(),
+                    request.getLongitude(),
+                    order.getShopLatitude(),
+                    order.getShopLongitude(),
+                    shopAddr,
+                    (lat, lng) -> {
+                        order.setShopLatitude(lat);
+                        order.setShopLongitude(lng);
+                    });
+        }
         order.setFailReason(request.getReason());
         order.setFailNote(note.isEmpty() ? null : note.substring(0, Math.min(note.length(), 500)));
         order.setFailCallAttempts(calls);
@@ -1560,45 +1576,19 @@ public class OrderServiceImpl implements OrderService {
             throw new AppException(ErrorCode.DELIVERY_PROOF_REQUIRED);
         }
 
-        Double shopLat = order.getShopLatitude();
-        Double shopLng = order.getShopLongitude();
-        if ((shopLat == null || shopLng == null) && order.getShop() != null && order.getShop().getAddress() != null) {
-            try {
-                double[] coords = googleMapService.geocodeAddress(order.getShop().getAddress());
-                if (coords != null && coords.length == 2) {
-                    shopLat = coords[0];
-                    shopLng = coords[1];
-                    order.setShopLatitude(shopLat);
-                    order.setShopLongitude(shopLng);
-                }
-            } catch (Exception ignored) {}
-        }
-
-        Double shipperLat = request != null ? request.getLatitude() : null;
-        Double shipperLng = request != null ? request.getLongitude() : null;
-        if (shipperLat == null || shipperLng == null) {
-            double[] lastPos = shipperService.getLastPosition(currentUser.getId());
-            if (lastPos != null && lastPos.length == 2) {
-                shipperLat = lastPos[0];
-                shipperLng = lastPos[1];
-            }
-        }
-
-        if (shopLat != null && shopLng != null && geofenceRadiusMeters > 0) {
-            if (shipperLat == null || shipperLng == null) {
-                throw new AppException(ErrorCode.DELIVERY_LOCATION_REQUIRED);
-            }
-            double dist = com.sang.be_capnong.util.GeoUtils.haversineMeters(shipperLat, shipperLng, shopLat, shopLng);
-            if (dist > geofenceRadiusMeters) {
-                throw new AppException(ErrorCode.DELIVERY_GEOFENCE_EXCEEDED,
-                        ErrorCode.DELIVERY_GEOFENCE_EXCEEDED.getMessage(),
-                        Map.of(
-                                "currentDistanceMeters", Math.round(dist),
-                                "allowedRadiusMeters", Math.round(geofenceRadiusMeters),
-                                "destinationAddress", order.getShop() != null && order.getShop().getAddress() != null ? order.getShop().getAddress() : ""
-                        ));
-            }
-        }
+        String shopAddr = order.getShop() != null ? order.getShop().getAddress() : null;
+        validateShipperGeofence(
+                orderId,
+                currentUser.getId(),
+                request != null ? request.getLatitude() : null,
+                request != null ? request.getLongitude() : null,
+                order.getShopLatitude(),
+                order.getShopLongitude(),
+                shopAddr,
+                (lat, lng) -> {
+                    order.setShopLatitude(lat);
+                    order.setShopLongitude(lng);
+                });
 
         order.setReturnToShopProofUrls(String.join("\n", proofs));
         order.setReturnedToShopAt(LocalDateTime.now());
@@ -2047,6 +2037,7 @@ public class OrderServiceImpl implements OrderService {
                 .refundAmount(order.getRefundAmount())
                 .codReservedAmount(order.getCodReservedAmount())
                 .deliveredAt(order.getDeliveredAt())
+                .pickupProofUrls(splitUrls(order.getPickupProofUrls()))
                 .deliveryProofUrls(splitUrls(order.getDeliveryProofUrls()))
                 .failReason(order.getFailReason() != null ? order.getFailReason().name() : null)
                 .failNote(order.getFailNote())
@@ -2059,6 +2050,65 @@ public class OrderServiceImpl implements OrderService {
                 .shipperPaidAt(order.getShipperPaidAt())
                 .items(itemResponses)
                 .build();
+    }
+
+    /**
+     * Kiểm tra Shipper đứng trong bán kính Geofence cho phép (mặc định 500m) quanh điểm mục tiêu.
+     */
+    private void validateShipperGeofence(
+            int orderId,
+            int shipperId,
+            Double reqLat,
+            Double reqLng,
+            Double targetLat,
+            Double targetLng,
+            String targetAddress,
+            java.util.function.BiConsumer<Double, Double> onGeocoded) {
+        Double destLat = targetLat;
+        Double destLng = targetLng;
+        if ((destLat == null || destLng == null) && targetAddress != null && !targetAddress.isBlank()) {
+            try {
+                double[] coords = googleMapService.geocodeAddress(targetAddress);
+                if (coords != null && coords.length == 2) {
+                    destLat = coords[0];
+                    destLng = coords[1];
+                    if (onGeocoded != null) {
+                        onGeocoded.accept(destLat, destLng);
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("[Geofence] Cannot geocode address '{}' for order #{}: {}", targetAddress, orderId, e.getMessage());
+            }
+        }
+
+        Double shipperLat = reqLat;
+        Double shipperLng = reqLng;
+        if (shipperLat == null || shipperLng == null) {
+            double[] lastPos = shipperService.getLastPosition(shipperId);
+            if (lastPos != null && lastPos.length == 2) {
+                shipperLat = lastPos[0];
+                shipperLng = lastPos[1];
+            }
+        }
+
+        if (destLat != null && destLng != null && geofenceRadiusMeters > 0) {
+            if (shipperLat == null || shipperLng == null) {
+                log.warn("[Geofence] Action blocked for order #{}: Shipper #{} location unknown", orderId, shipperId);
+                throw new AppException(ErrorCode.DELIVERY_LOCATION_REQUIRED);
+            }
+            double distanceMeters = com.sang.be_capnong.util.GeoUtils.haversineMeters(shipperLat, shipperLng, destLat, destLng);
+            if (distanceMeters > geofenceRadiusMeters) {
+                log.warn("[Geofence] Action blocked for order #{}: Shipper #{} is {}m away from '{}' (allowed: {}m)",
+                        orderId, shipperId, Math.round(distanceMeters), targetAddress, Math.round(geofenceRadiusMeters));
+                throw new AppException(ErrorCode.DELIVERY_GEOFENCE_EXCEEDED,
+                        ErrorCode.DELIVERY_GEOFENCE_EXCEEDED.getMessage(),
+                        Map.of(
+                                "currentDistanceMeters", Math.round(distanceMeters),
+                                "allowedRadiusMeters", Math.round(geofenceRadiusMeters),
+                                "destinationAddress", targetAddress != null ? targetAddress : ""
+                        ));
+            }
+        }
     }
 
     /**

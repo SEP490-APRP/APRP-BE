@@ -486,7 +486,7 @@ INSERT INTO campaigns
   banner_badge, banner_cta_text, banner_headline, banner_subline, banner_theme, banner_on_home,
   pickup_enabled, status, created_by, created_at, updated_at, published_at, call_posted_at)
 VALUES
-('TEST-HV-02', 'Giải cứu Cam sành Thủ Đức - Vụ Thu Đông', 'Cam sành',
+('TEST-HV-03', 'Giải cứu Cam sành Thủ Đức - Vụ Thu Đông', 'Cam sành',
  '<p>Cam sành mọng nước từ các nhà vườn cụm Thủ Đức đang vào vụ rộ. Chỉ cần đặt cọc 30% bằng ví CapNong hoặc PayOS.</p>',
  3, 'Vụ Thu Đông 2026', 'https://images.unsplash.com/photo-1611080626919-7cf5a9dbab5b?auto=format&fit=crop&w=800&q=80',
  2500, 800, 0, 14000, 0.3000,
@@ -496,13 +496,13 @@ VALUES
  'Đang mở bán cho Buyer đặt trước theo thùng 5 / 10 / 15 / 20 kg.', 'EMERALD', 1,
  1, 'ACTIVE', @admin, @now - INTERVAL 3 DAY, @now, @now - INTERVAL 2 DAY, @now - INTERVAL 2 DAY);
 
-SET @camp2 := LAST_INSERT_ID();
+SET @camp3 := LAST_INSERT_ID();
 
 INSERT INTO campaign_farm_registrations
  (campaign_id, shop_id, surplus_volume_kg, harvest_date, note, status, review_note, reviewed_at, product_name, product_image_urls,
   proposed_price_per_kg, agreed_price_per_kg, price_committed, shelf_life_tier, allocated_volume_kg,
   created_at, updated_at)
-SELECT @camp2, s.id, v.kg, @today + INTERVAL 5 DAY, NULL, 'APPROVED', NULL, @now - INTERVAL 2 DAY, 'Cam sành', '',
+SELECT @camp3, s.id, v.kg, @today + INTERVAL 5 DAY, NULL, 'APPROVED', NULL, @now - INTERVAL 2 DAY, 'Cam sành', '',
        14000, 14000, 1, 'DAYS_5_6', v.kg, @now - INTERVAL 2 DAY, @now
 FROM users s
 JOIN (
@@ -562,11 +562,11 @@ INSERT INTO build_combos (shop_id, combo_name, price, description, type, meal_ty
 (@shop10, 'Combo Chanh Không Hạt & Thảo Mộc Chiều', 46000, 'Thức uống thanh lọc cơ thể buổi chiều từ chanh không hạt và rau thơm sạch.', 'Detox / Snack', 'SNACK', 'MIEN_NAM', 25, 1, 'https://images.unsplash.com/photo-1619566636858-adf3ef46400b?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Pha trà chanh sả mật ong giải nhiệt buổi chiều.'),
 (@shop2,  'Combo Khoai Tím & Bí Đỏ Ăn Vặt Healthy', 54000, 'Khoai lang tím hấp dẻo và bí đỏ nướng mật ong cho bữa phụ ít béo.', 'Healthy Snack', 'SNACK', 'MIEN_NAM', 25, 2, 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nướng nồi chiên không dầu hoặc hấp chín ăn xế.');
 
--- Liên kết nguyên liệu vào product_combo để tính tồn kho động (BR-08)
+-- Liên kết nguyên liệu vào product_combo để tính tồn kho động (BR-08), bỏ qua sản phẩm tồn kho thấp (< 50kg)
 INSERT INTO product_combo (combo_id, product_id, product_quantity)
 SELECT c.combo_id, p.product_id, 2
 FROM build_combos c
-JOIN products p ON p.shop_id = c.shop_id;
+JOIN products p ON p.shop_id = c.shop_id AND p.stock_quantity >= 50;
 
 -- 8 Túi mù (Mystery Boxes) đang ACTIVE
 INSERT INTO mystery_boxes (shop_id, box_type, image_url, price, description, note, is_active, total_quantity, sold_quantity) VALUES
@@ -579,11 +579,11 @@ INSERT INTO mystery_boxes (shop_id, box_type, image_url, price, description, not
 (@shop7, 'Túi Mù Rau Sạch Linh Trung 3kg', 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80', 52000, 'Ngẫu nhiên rau dền, cà rốt và rau lá xanh chuẩn hữu cơ tại Thủ Đức.', 'Thu hoạch sáng sớm, giao ngay', 1, 25, 2),
 (@shop8, 'Túi Mù Củ Quả Hiệp Phú 4kg', 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80', 69000, 'Túi mù gồm khoai tây, khổ qua và củ quả giàu dinh dưỡng.', 'Đảm bảo tươi mới 100%', 1, 25, 3);
 
--- Liên kết sản phẩm vào product_mystery
+-- Liên kết sản phẩm vào product_mystery (bỏ qua sản phẩm tồn kho thấp < 50kg)
 INSERT INTO product_mystery (mystery_id, product_id, product_quantity)
 SELECT m.mystery_id, p.product_id, 2
 FROM mystery_boxes m
-JOIN products p ON p.shop_id = m.shop_id;
+JOIN products p ON p.shop_id = m.shop_id AND p.stock_quantity >= 50;
 
 -- 4 Voucher mẫu để test lúc Checkout
 INSERT INTO vouchers (shop_id, voucher_code, discount_value, max_discount, min_order_value, usage_limit, used_count, per_user_limit, claim_limit, claimed_count, expiry_date, voucher_type, voucher_scope, voucher_target, active, create_at) VALUES
@@ -607,6 +607,154 @@ SELECT u.id, v.voucher_id, 5, 0, @now
 FROM users u
 CROSS JOIN vouchers v
 WHERE u.role_id = 1 AND v.active = 1;
+
+-- ------------------------------------------------------------------------------
+-- 9. ĐƠN HÀNG BÁN LẺ, ĐÁNH GIÁ, DINH DƯỠNG AI, BLOGS & THÔNG BÁO (MERGE TỪ sep.sql)
+-- ------------------------------------------------------------------------------
+SET @buyer1 := (SELECT id FROM users WHERE email = 'buyer1@gmail.com' LIMIT 1);
+SET @buyer2 := (SELECT id FROM users WHERE email = 'buyer2@gmail.com' LIMIT 1);
+SET @giaohang1 := (SELECT id FROM users WHERE email = 'giaohang1@gmail.com' LIMIT 1);
+
+SET @b1_name := (SELECT full_name FROM users WHERE id = @buyer1 LIMIT 1);
+SET @b1_phone := (SELECT phone_number FROM users WHERE id = @buyer1 LIMIT 1);
+SET @b1_addr := (SELECT address FROM saved_addresses WHERE user_id = @buyer1 LIMIT 1);
+SET @b1_lat := (SELECT latitude FROM saved_addresses WHERE user_id = @buyer1 LIMIT 1);
+SET @b1_lng := (SELECT longitude FROM saved_addresses WHERE user_id = @buyer1 LIMIT 1);
+
+SET @b2_name := (SELECT full_name FROM users WHERE id = @buyer2 LIMIT 1);
+SET @b2_phone := (SELECT phone_number FROM users WHERE id = @buyer2 LIMIT 1);
+SET @b2_addr := (SELECT address FROM saved_addresses WHERE user_id = @buyer2 LIMIT 1);
+SET @b2_lat := (SELECT latitude FROM saved_addresses WHERE user_id = @buyer2 LIMIT 1);
+SET @b2_lng := (SELECT longitude FROM saved_addresses WHERE user_id = @buyer2 LIMIT 1);
+
+SET @s1_lat := (SELECT lat FROM tmp_hv_shop WHERE n = 1 LIMIT 1);
+SET @s1_lng := (SELECT lon FROM tmp_hv_shop WHERE n = 1 LIMIT 1);
+SET @s7_lat := (SELECT lat FROM tmp_hv_shop WHERE n = 7 LIMIT 1);
+SET @s7_lng := (SELECT lon FROM tmp_hv_shop WHERE n = 7 LIMIT 1);
+SET @s9_lat := (SELECT lat FROM tmp_hv_shop WHERE n = 9 LIMIT 1);
+SET @s9_lng := (SELECT lon FROM tmp_hv_shop WHERE n = 9 LIMIT 1);
+
+SET @p_s1_1 := (SELECT product_id FROM products WHERE shop_id = @shop1 AND stock_quantity >= 50 ORDER BY product_id LIMIT 1);
+SET @p_s1_2 := (SELECT product_id FROM products WHERE shop_id = @shop1 AND stock_quantity >= 50 ORDER BY product_id LIMIT 1, 1);
+SET @p_s7_1 := (SELECT product_id FROM products WHERE shop_id = @shop7 ORDER BY product_id LIMIT 1);
+SET @p_s9_1 := (SELECT product_id FROM products WHERE shop_id = @shop9 ORDER BY product_id LIMIT 1);
+SET @combo_s1 := (SELECT combo_id FROM build_combos WHERE shop_id = @shop1 ORDER BY combo_id LIMIT 1);
+SET @box_s1 := (SELECT mystery_id FROM mystery_boxes WHERE shop_id = @shop1 ORDER BY mystery_id LIMIT 1);
+
+-- 9.1 Đơn hàng bán lẻ mẫu (đủ luồng Farmer -> Shipper giaohang1@gmail.com -> Buyer)
+-- Đơn 1: PENDING (COD) - Shop 1 -> Test Farmer xác nhận đơn
+INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, created_at)
+VALUES (@buyer1, @shop1, NULL, 18000, @b1_name, @b1_phone, @b1_addr, 'Giao rau củ tươi buổi sáng', 'PENDING', 80000, 'COD', 0, 0, @b1_lat, @b1_lng, @s1_lat, @s1_lng, DATE_SUB(@now, INTERVAL 1 HOUR));
+SET @ord_pending := LAST_INSERT_ID();
+INSERT INTO order_details (order_id, product_id, quantity, unit_price, item_type) VALUES
+(@ord_pending, @p_s1_1, 2, 22000, 'PRODUCT'),
+(@ord_pending, @p_s1_2, 1, 18000, 'PRODUCT');
+
+-- Đơn 2: CONFIRMED (PAYOS) - Shop 1 -> Test Farmer bấm Sẵn sàng giao (READY)
+INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, created_at)
+VALUES (@buyer1, @shop1, NULL, 18000, @b1_name, @b1_phone, @b1_addr, 'Đơn PayOS chờ đóng gói', 'CONFIRMED', 77000, 'PAYOS', 0, 0, @b1_lat, @b1_lng, @s1_lat, @s1_lng, DATE_SUB(@now, INTERVAL 45 MINUTE));
+SET @ord_confirmed := LAST_INSERT_ID();
+INSERT INTO order_details (order_id, mystery_id, quantity, unit_price, item_type) VALUES
+(@ord_confirmed, @box_s1, 1, 59000, 'MYSTERY_BOX');
+
+-- Đơn 3: READY (COD) - Shop 7 -> Có sẵn ở tab Đơn mới cho Shipper nhận đơn & ký quỹ COD
+INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, ready_at, created_at)
+VALUES (@buyer2, @shop7, NULL, 25000, @b2_name, @b2_phone, @b2_addr, 'Đơn COD sẵn sàng chờ tài xế nhận', 'READY', 88000, 'COD', 0, 0, @b2_lat, @b2_lng, @s7_lat, @s7_lng, DATE_SUB(@now, INTERVAL 10 MINUTE), DATE_SUB(@now, INTERVAL 30 MINUTE));
+SET @ord_ready_cod := LAST_INSERT_ID();
+INSERT INTO order_details (order_id, product_id, quantity, unit_price, item_type) VALUES
+(@ord_ready_cod, @p_s7_1, 3, 21000, 'PRODUCT');
+
+-- Đơn 4: SHIPPING (PAYOS) - Đã gán giaohang1@gmail.com -> Có sẵn ở tab Đang giao để mở Map, Fake GPS, lấy hàng & giao hàng
+INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, created_at)
+VALUES (@buyer1, @shop1, @giaohang1, 18000, @b1_name, @b1_phone, @b1_addr, 'Gọi trước khi đến 10 phút', 'SHIPPING', 95000, 'PAYOS', 0, 0, @b1_lat, @b1_lng, @s1_lat, @s1_lng, DATE_SUB(@now, INTERVAL 25 MINUTE));
+SET @ord_shipping := LAST_INSERT_ID();
+INSERT INTO order_details (order_id, product_id, mystery_id, combo_id, quantity, unit_price, item_type) VALUES
+(@ord_shipping, @p_s1_1, NULL, NULL, 1, 22000, 'PRODUCT'),
+(@ord_shipping, NULL, NULL, @combo_s1, 1, 55000, 'BUILD_COMBO');
+
+UPDATE shipper_locations SET order_id = @ord_shipping, delivery_phase = 'TO_SHOP', online = 1, last_seen_at = @now WHERE shipper_id = @giaohang1;
+
+-- Đơn 5: DELIVERED (COD) - giaohang1@gmail.com đã giao -> Hiện trong Thu nhập, Lịch sử & cho Buyer test Đánh giá / Hoàn trả
+INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, cod_amount, cod_reserved_amount, cod_settled, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, delivered_at, shipper_paid_at, rescued_weight, created_at)
+VALUES (@buyer1, @shop9, @giaohang1, 25000, @b1_name, @b1_phone, @b1_addr, 'Giao hàng thành công', 'DELIVERED', 130000, 130000, 0, 1, 'COD', 0, 0, @b1_lat, @b1_lng, @s9_lat, @s9_lng, DATE_SUB(@now, INTERVAL 1 DAY), DATE_SUB(@now, INTERVAL 1 DAY), 3.00, DATE_SUB(@now, INTERVAL 1 DAY));
+SET @ord_deliv_1 := LAST_INSERT_ID();
+INSERT INTO order_details (order_id, product_id, quantity, unit_price, item_type) VALUES
+(@ord_deliv_1, @p_s9_1, 3, 35000, 'PRODUCT');
+SET @od_deliv_1 := LAST_INSERT_ID();
+
+-- Đơn 6: COMPLETED (PAYOS) - giaohang1@gmail.com đã hoàn tất -> Có dữ liệu Thu nhập & Ví tiền
+INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, delivered_at, completed_at, settled_at, shipper_paid_at, rescued_weight, created_at)
+VALUES (@buyer2, @shop1, @giaohang1, 18000, @b2_name, @b2_phone, @b2_addr, 'Để ở bàn lễ tân', 'COMPLETED', 84000, 'PAYOS', 0, 0, @b2_lat, @b2_lng, @s1_lat, @s1_lng, DATE_SUB(@now, INTERVAL 2 DAY), DATE_SUB(@now, INTERVAL 2 DAY), DATE_SUB(@now, INTERVAL 2 DAY), DATE_SUB(@now, INTERVAL 2 DAY), 3.00, DATE_SUB(@now, INTERVAL 2 DAY));
+SET @ord_comp_1 := LAST_INSERT_ID();
+INSERT INTO order_details (order_id, product_id, quantity, unit_price, item_type) VALUES
+(@ord_comp_1, @p_s1_1, 3, 22000, 'PRODUCT');
+SET @od_comp_1 := LAST_INSERT_ID();
+
+-- Biến động ví mẫu cho Shipper giaohang1@gmail.com (cước đơn đã giao)
+SET @w_gh1 := (SELECT wallet_id FROM wallets WHERE user_id = @giaohang1 LIMIT 1);
+INSERT INTO wallet_transactions (wallet_id, order_id, type, amount, balance_after, frozen_after, description, created_at) VALUES
+(@w_gh1, @ord_deliv_1, 'SHIPPER_INCOME', 24250.00, 50024250.00, 0.00, CONCAT('Cước giao đơn #', @ord_deliv_1, ' (đã trừ 3% phí sàn)'), DATE_SUB(@now, INTERVAL 1 DAY)),
+(@w_gh1, @ord_comp_1,  'SHIPPER_INCOME', 17460.00, 50041710.00, 0.00, CONCAT('Cước giao đơn #', @ord_comp_1,  ' (đã trừ 3% phí sàn)'), DATE_SUB(@now, INTERVAL 2 DAY));
+UPDATE wallets SET total_balance = 50041710.00, total_revenue_all_time = 41710.00 WHERE wallet_id = @w_gh1;
+
+-- 9.2 Đánh giá mẫu (Reviews)
+INSERT INTO reviews (buyer_id, shop_id, order_detail_id, product_id, rating_star, comment, create_at, reply_from_shop) VALUES
+(@buyer1, @shop9, @od_deliv_1, @p_s9_1, 5, 'Xoài cát chín cây ngọt thơm, đóng gói cẩn thận và giao rất nhanh!', DATE_SUB(@now, INTERVAL 12 HOUR), 'Cảm ơn bạn đã ủng hộ Vườn Trái Cây Bình Thọ ạ!'),
+(@buyer2, @shop1, @od_comp_1, @p_s1_1, 5, 'Khoai lang mật dẻo ngọt tự nhiên, sẽ tiếp tục đặt giải cứu cùng CapNong.', DATE_SUB(@now, INTERVAL 1 DAY), NULL);
+
+-- 9.3 Dinh dưỡng, Dị ứng & Bệnh lý (phục vụ AI Meal Plan & cảnh báo)
+INSERT INTO nutrition_info (product_id, calories, protein_g, carbs_g, fat_g)
+SELECT p.product_id,
+       CASE
+           WHEN p.category_id = 1 THEN 22.0
+           WHEN p.category_id = 2 THEN 78.0
+           ELSE 52.0
+       END,
+       CASE
+           WHEN p.category_id = 1 THEN 2.2
+           WHEN p.category_id = 2 THEN 1.8
+           ELSE 0.9
+       END,
+       CASE
+           WHEN p.category_id = 1 THEN 3.8
+           WHEN p.category_id = 2 THEN 17.5
+           ELSE 12.8
+       END,
+       0.3
+FROM products p;
+
+INSERT INTO allergens (name) VALUES
+('Đậu nành'), ('Hạt sen'), ('Nấm các loại'), ('Trái cây có múi (Cam/Bưởi)'), ('Cà chua / Họ cà');
+
+INSERT INTO health_conditions (name) VALUES
+('Tiểu đường'), ('Cao huyết áp'), ('Dạ dày / Trào ngược'), ('Giảm cân / Eat Clean');
+
+SET @al_citrus := (SELECT id FROM allergens WHERE name LIKE 'Trái cây có múi%' LIMIT 1);
+SET @hc_eatclean := (SELECT id FROM health_conditions WHERE name LIKE 'Giảm cân%' LIMIT 1);
+INSERT IGNORE INTO user_allergies (buyer_id, allergen_id) VALUES (@buyer1, @al_citrus);
+INSERT IGNORE INTO user_health_conditions (buyer_id, condition_id) VALUES (@buyer1, @hc_eatclean);
+
+-- 9.4 Kiến thức Chatbot & Chuyện nhà nông (Blogs)
+INSERT INTO bot_knowledge (type, title, content, keywords, active) VALUES
+('GUIDE', 'Hướng dẫn mua nông sản giải cứu', 'Chọn sản phẩm hoặc Chiến dịch giải cứu trên CapNong, thêm vào giỏ và thanh toán qua PayOS, Ví CapNong hoặc COD.', 'mua hàng, giải cứu, thanh toán, cod, payos', 1),
+('GUIDE', 'Chính sách giao hàng & đồng kiểm', 'Đơn bán lẻ giao trong ngày bằng Shipper nội thành TP.HCM; đơn chiến dịch gom hàng về 5 Hub trọng điểm để tối ưu cước.', 'giao hàng, ship, hub, chiến dịch, shipper', 1),
+('POLICY', 'Chính sách hoàn trả hàng tươi sống', 'Nếu nông sản dập nát hoặc hư hỏng khi nhận, Buyer gửi yêu cầu hoàn trả kèm ảnh/video trong vòng 24 giờ.', 'hoàn trả, đổi trả, khiếu nại, hoàn tiền', 1);
+
+INSERT INTO blogs (shop_id, title, content, picture_url, create_at, status, category, views) VALUES
+(@shop1, 'Khoai lang mật Hóc Môn và câu chuyện giữ vụ của bà con Xuân Thới', 'Những củ khoai lang mật dẻo ngọt đôi khi không đều kích thước nhưng giữ nguyên độ ngọt tự nhiên. Nhờ CapNong kết nối trực tiếp từ vườn đến bàn ăn, nông dân tiêu thụ ổn định và giảm lãng phí sau thu hoạch.', 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=900&auto=format&fit=crop', DATE_SUB(@now, INTERVAL 1 DAY), 'PUBLISHED', 'STORY', 385),
+(@shop9, 'Mùa xoài cát & ổi nữ hoàng Thủ Đức: Tươi giòn trong 24 giờ', 'Nông sản được thu hái vào sáng sớm, phân loại tại vườn và vận chuyển theo tuyến Hub giúp giữ trọn hương vị tươi ngon đến tay người tiêu dùng TP.HCM.', 'https://images.unsplash.com/photo-1619566636858-adf3ef46400b?w=900&auto=format&fit=crop', DATE_SUB(@now, INTERVAL 2 DAY), 'PUBLISHED', 'STORY', 290),
+(@shop7, 'Mẹo bảo quản rau củ hữu cơ tươi lâu suốt cả tuần', 'Không rửa rau trước khi cho vào ngăn mát, bọc giấy thấm ẩm và tách riêng trái cây sinh khí ethylene như chuối, xoài để rau giữ độ giòn lâu nhất.', 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=900&auto=format&fit=crop', DATE_SUB(@now, INTERVAL 3 DAY), 'PUBLISHED', 'CAM_NANG', 215);
+
+-- 9.5 Thông báo mẫu cho Buyer & Shipper
+INSERT INTO notifications (admin_id, title, message, evidence, create_at, receiver_type) VALUES
+(@admin, CONCAT('Đơn hàng #', @ord_deliv_1, ' đã giao thành công'), 'Đơn hàng nông sản của bạn đã được giao hoàn tất bởi tài xế. Hãy kiểm tra và gửi đánh giá nhé!', NULL, DATE_SUB(@now, INTERVAL 30 MINUTE), 'BUYER'),
+(@admin, CONCAT('Tài xế đang giao đơn #', @ord_shipping), 'Shipper đang trên đường đến nhà vườn lấy đơn hàng của bạn. Mở bản đồ để theo dõi hành trình realtime.', NULL, DATE_SUB(@now, INTERVAL 15 MINUTE), 'BUYER'),
+(@admin, CONCAT('Bạn đang nhận đơn #', @ord_shipping), 'Đơn hàng đang chờ lấy tại Nhà vườn. Mở tab Đang giao hoặc Bản đồ để dẫn đường và đối soát mã đơn.', NULL, DATE_SUB(@now, INTERVAL 15 MINUTE), 'SHIPPER');
+SET @n1 := LAST_INSERT_ID();
+INSERT INTO user_notifications (user_id, notification_id, is_read, is_deleted) VALUES
+(@buyer1, @n1, 0, 0),
+(@buyer1, @n1 + 1, 0, 0),
+(@giaohang1, @n1 + 2, 0, 0);
 
 DROP TEMPORARY TABLE IF EXISTS tmp_hv_shop;
 DROP TEMPORARY TABLE IF EXISTS tmp_hv_product;
