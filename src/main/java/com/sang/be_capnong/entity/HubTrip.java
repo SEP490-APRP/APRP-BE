@@ -87,6 +87,24 @@ public class HubTrip {
     BigDecimal payoutAmount;
     LocalDateTime paidAt;
 
+    /** Tiền tài xế đã ký quỹ (cọc) khi bắt đầu chở hàng ra hub, tiền bị trừ do thiếu/hư, tổng đã hoàn theo từng hub và thời điểm hoàn hết */
+    @Column(precision = 15, scale = 2)
+    BigDecimal depositAmount;
+    @Column(precision = 15, scale = 2)
+    BigDecimal penaltyAmount;
+    @Column(precision = 15, scale = 2)
+    BigDecimal depositReleasedAmount;
+    LocalDateTime depositReleasedAt;
+
+    /** Báo thiếu hàng tại điểm tập kết: ghi chú, ảnh chụp, thời điểm báo và hướng xử lý (RESTOCKED / PARTIAL_DEPARTED) */
+    @Column(length = 500)
+    String shortageNote;
+    @Column(length = 500)
+    String shortagePhotoUrl;
+    LocalDateTime shortageReportedAt;
+    @Column(length = 30)
+    String shortageResolution;
+
     LocalDateTime acceptedAt;
     LocalDateTime startedAt;
     /** Ảnh tài xế chụp hàng đã bốc lên xe tại điểm tập kết */

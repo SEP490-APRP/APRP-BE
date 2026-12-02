@@ -64,6 +64,14 @@ public class ShipperHubTripController {
         return ApiResponse.<HubTripResponse>builder().result(hubTripService.loadBoxes(id, request)).build();
     }
 
+    @Operation(summary = "Báo thiếu hàng tại điểm tập kết (chụp ảnh + ghi chú) để Admin xử lý")
+    @PutMapping("/{id}/report-shortage")
+    @PreAuthorize("hasRole('SHIPPER')")
+    public ApiResponse<HubTripResponse> reportShortage(@PathVariable int id,
+            @RequestBody com.sang.be_capnong.dto.request.hub.HubTripShortageRequest request) {
+        return ApiResponse.<HubTripResponse>builder().result(hubTripService.reportShortage(id, request)).build();
+    }
+
     @Operation(summary = "Đã lấy hàng tại điểm tập kết, bắt đầu chở ra hub")
     @PutMapping("/{id}/start")
     @PreAuthorize("hasRole('SHIPPER')")

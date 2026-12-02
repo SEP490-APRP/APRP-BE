@@ -51,6 +51,10 @@ public class PreOrder {
     @Column(nullable = false)
     int crateQuantity;
 
+    /** Trọng lượng (kg) từng thùng theo thứ tự 1..crateQuantity, cách nhau dấu phẩy (vd "50,20,10,5") */
+    @Column(length = 1000)
+    String crateWeights;
+
     @Column(nullable = false, precision = 12, scale = 2)
     BigDecimal totalKg;
 

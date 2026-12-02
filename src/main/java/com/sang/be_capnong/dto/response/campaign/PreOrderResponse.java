@@ -22,6 +22,7 @@ public class PreOrderResponse {
     String crateSize;
     int crateKg;
     int crateQuantity;
+    java.util.List<Integer> crateWeights;
     BigDecimal totalKg;
     BigDecimal unitPrice;
     BigDecimal totalAmount;
