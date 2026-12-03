@@ -31,5 +31,9 @@ public class HubTripSyncRequest {
         Integer driverId;
         /** Cỡ xe (kg) admin chọn khi gọi chuyến này */
         Integer vehicleKg;
+        /** Ngày cần xe riêng cho chuyến này (yyyy-MM-dd); bỏ trống = dùng pickupDate chung */
+        String pickupDate;
+        /** true = chốt riêng chuyến này sau khi cân & đóng gói đủ đơn trên xe */
+        Boolean confirmed;
     }
 }

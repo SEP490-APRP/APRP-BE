@@ -47,7 +47,17 @@ public class HubTripResponse {
     double netAmount;
     /** Tỉ lệ phí dịch vụ (0-1) */
     double serviceFeeRate;
+    /** Số tiền tài xế cần ký quỹ trước khi chở hàng, số đã ký quỹ và số bị trừ do hư/thiếu */
+    double requiredDeposit;
+    double depositAmount;
+    double penaltyAmount;
+    double depositReleasedAmount;
+    LocalDateTime depositReleasedAt;
     LocalDateTime paidAt;
+    String shortageNote;
+    String shortagePhotoUrl;
+    LocalDateTime shortageReportedAt;
+    String shortageResolution;
     LocalDateTime acceptedAt;
     LocalDateTime startedAt;
     String loadPhotoUrl;

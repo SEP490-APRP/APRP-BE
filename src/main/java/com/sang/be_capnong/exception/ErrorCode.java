@@ -317,6 +317,7 @@ public enum ErrorCode {
     HUB_TRIP_INVALID_STATUS(18057, "Trạng thái chuyến xe không cho phép thao tác này", HttpStatus.BAD_REQUEST),
     HUB_TRIP_NOT_CONFIRMED(18058, "Chuyến chưa được chốt sau khi cân hàng, chưa lấy hàng được", HttpStatus.BAD_REQUEST),
     HUB_TRIP_VEHICLE_TOO_SMALL(18059, "Xe của tài xế chưa đủ tải cho chuyến này", HttpStatus.BAD_REQUEST),
+    HUB_PREVIOUS_STOP_NOT_CONFIRMED(18061, "Admin chưa xác nhận nhận hàng xong ở hub trước đó, chưa thể giao sang hub tiếp theo", HttpStatus.BAD_REQUEST),
     VEHICLE_TYPE_INVALID(18060, "Loại xe không hợp lệ", HttpStatus.BAD_REQUEST),
     CAMPAIGN_FINISH_BEFORE_END(18054, "Ngày kết thúc chiến dịch không được trước ngày kết thúc mở điểm tập kết", HttpStatus.BAD_REQUEST),
     CAMPAIGN_NOT_STARTED(18053, "Chưa tới ngày bắt đầu chiến dịch, chỉ được gom hàng từ ngày bắt đầu", HttpStatus.BAD_REQUEST),

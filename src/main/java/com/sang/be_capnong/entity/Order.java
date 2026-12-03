@@ -122,7 +122,11 @@ public class Order {
     /** Đã báo Shop/Admin "chưa có tài xế nhận" */
     LocalDateTime dispatchAlertedAt;
 
-    // ── Bằng chứng giao hàng ──
+    // ── Bằng chứng lấy hàng & giao hàng ──
+    /** Danh sách URL ảnh lúc lấy hàng tại Farmer, ngăn cách bởi dấu xuống dòng */
+    @Column(columnDefinition = "TEXT")
+    String pickupProofUrls;
+
     /** Danh sách URL ảnh, ngăn cách bởi dấu xuống dòng */
     @Column(columnDefinition = "TEXT")
     String deliveryProofUrls;

@@ -2,6 +2,7 @@ package com.sang.be_capnong.controller;
 
 import com.sang.be_capnong.dto.request.CheckoutPreviewRequest;
 import com.sang.be_capnong.dto.request.CreateOrderRequest;
+import com.sang.be_capnong.dto.request.DeliverOrderRequest;
 import com.sang.be_capnong.dto.response.ApiResponse;
 import com.sang.be_capnong.dto.response.CheckoutPreviewResponse;
 import com.sang.be_capnong.dto.response.OrderResponse;
@@ -155,12 +156,14 @@ public class OrderController {
     }
 
     @Operation(summary = "Shipper picks up order from shop",
-            description = "[SHIPPER only] Shipper arrives at shop and picks up the goods. Transitions: SHIPPING → PICKED_UP.")
+            description = "[SHIPPER only] Shipper arrives at shop and picks up the goods (requires proof photo & <=500m geofence). Transitions: SHIPPING → PICKED_UP.")
     @PutMapping("/{id}/pickup")
     @PreAuthorize("hasRole('SHIPPER')")
-    public ApiResponse<OrderResponse> markOrderAsPickedUp(@PathVariable("id") int orderId) {
+    public ApiResponse<OrderResponse> markOrderAsPickedUp(
+            @PathVariable("id") int orderId,
+            @RequestBody(required = false) DeliverOrderRequest request) {
         return ApiResponse.<OrderResponse>builder()
-                .result(orderService.markOrderAsPickedUp(orderId))
+                .result(orderService.markOrderAsPickedUp(orderId, request))
                 .message("Order has been picked up from shop.")
                 .build();
     }

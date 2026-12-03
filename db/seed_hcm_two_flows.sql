@@ -2,20 +2,21 @@
 -- CAPNONG - DỮ LIỆU TEST TẠI TP. HỒ CHÍ MINH CHO 2 LUỒNG TẠO CHIẾN DỊCH (seed_hcm_two_flows.sql)
 -- Dựa trên sep_minimal.sql (cùng 4 vai trò, danh mục và mật khẩu), thêm hub, shop lân cận, người mua, tài xế.
 --
--- !!! CẢNH BÁO: file này XOÁ HẲN database DB_CapNong (mọi bảng, mọi dữ liệu) rồi tạo lại từ đầu.
--- Muốn giữ dữ liệu cũ thì xuất ra trước (MySQL Workbench > Server > Data Export).
+-- !!! CẢNH BÁO: file này XOÁ SẠCH dữ liệu hiện có trong mọi bảng của DB_CapNong rồi nạp lại dữ liệu test.
+-- Cấu trúc bảng do BE (Hibernate ddl-auto: update) tự tạo khi khởi động.
 --
--- Cách dùng (không cần chạy sep_minimal.sql hay file nào khác)
---   1. TẮT BE (BE đang chạy sẽ giữ kết nối làm lệnh xoá database bị treo).
---   2. Chạy cả file này trong MySQL Workbench. Ngày tháng tính theo hôm chạy, muốn làm mới thì chạy lại.
---   3. Bật BE, rồi đăng xuất và đăng nhập lại trên web / app.
+-- Cách dùng:
+--   1. Chạy BE ít nhất 1 lần để Hibernate tự tạo/cập nhật toàn bộ bảng trong DB_CapNong (nếu chạy mới).
+--   2. Chạy cả file này trong MySQL Workbench để xoá dữ liệu cũ và nạp dữ liệu test.
+--   3. Đăng xuất và đăng nhập lại trên web / app.
 --
 -- Tài khoản (mật khẩu: Admin@123)
 --   admin@gmail.com
 --   shop1..shop6@gmail.com    cụm Hóc Môn - Củ Chi - Bình Chánh (cách điểm tập kết Hóc Môn dưới 10 km)
 --   shop7..shop11@gmail.com   cụm Thủ Đức (quanh 20 Võ Văn Ngân)
 --   shop12@gmail.com          shop tạm ngưng: không được hiện trong danh sách shop lân cận
---   buyer1..buyer10@gmail.com người mua, ví CapNong có 20.000.000đ để cọc không cần PayOS
+--   buyer1..buyer10@gmail.com người mua, ví CapNong có 50.000.000đ để cọc không cần PayOS
+--   (Tất cả các role: buyer, shop, tài xế/shipper, admin/platform đều có 50.000.000đ trong ví để demo)
 --   taixe1..taixe9@gmail.com  tài xế xe ra hub, rải quanh điểm tập kết để thử bán kính:
 --       trong 3 km: taixe1 (1 tấn), taixe2 (bán tải), taixe3 (1 tấn)
 --       3 - 5 km: taixe4 (2 tấn) · 5 - 10 km: taixe5 (2 tấn), taixe6 (5 tấn)
@@ -31,267 +32,47 @@
 -- Luồng 2 - Shop tạo chiến dịch
 --   shop1 > Kênh Nhà Vườn > đề xuất chiến dịch (thu hoạch từ ít nhất 3 ngày nữa) > mời shop lân cận
 --   > shop được mời đồng ý số kg (tổng từ 200 kg) > gửi duyệt > admin duyệt và đăng chiến dịch.
--- Chiến dịch có sẵn "TEST-HV-01" Khoai lang mật: đã chốt đơn, HÔM NAY mở điểm tập kết (cũng là ngày cuối),
---   2.890 kg / 21 đơn. Làm tiếp: admin Dự toán & gọi xe > taixe nhận > Gom hàng > cân 4 lô > đóng gói
---   > Chốt ra hub > taixe nhận thùng, chụp ảnh, giao từng hub > admin xác nhận tại hub > giaohang nhận và giao.
+-- Chiến dịch có sẵn (đều ở trạng thái THRESHOLD_MET, HÔM NAY mở điểm tập kết để gom hàng):
+--   1. "TEST-HV-01" Khoai lang mật (Hóc Môn): 2.890 kg / 21 đơn (đơn PO-20 ở Long Thành xa hub > 20 km).
+--   2. "TEST-HV-02" Xoài cát (Thủ Đức): 1.200 kg / 10 đơn (tất cả đơn đều gần 5 hub, gom hàng & gọi xe ngay).
+--   Làm tiếp: admin Dự toán & gọi xe > taixe nhận > Gom hàng > cân lô > đóng gói > Chốt ra hub.
 -- ==============================================================================
 
-DROP DATABASE IF EXISTS DB_CapNong;
-CREATE DATABASE DB_CapNong CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE DATABASE IF NOT EXISTS DB_CapNong CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE DB_CapNong;
 
 SET NAMES utf8mb4;
 
 -- ------------------------------------------------------------------------------
--- A. CẤU TRÚC BẢNG (sinh từ các entity của BE, khớp code hiện tại)
+-- A. XOÁ DỮ LIỆU CŨ (nếu đã có — cấu trúc bảng do BE tự tạo khi chạy dự án)
 -- ------------------------------------------------------------------------------
-SET FOREIGN_KEY_CHECKS = 0;
+DROP PROCEDURE IF EXISTS sp_clear_all_tables;
+DELIMITER $$
+CREATE PROCEDURE sp_clear_all_tables()
+BEGIN
+    DECLARE done INT DEFAULT 0;
+    DECLARE tbl VARCHAR(255);
+    DECLARE cur CURSOR FOR
+        SELECT table_name FROM information_schema.tables
+        WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE';
+    DECLARE CONTINUE HANDLER FOR NOT FOUND SET done = 1;
 
-create table allergens (id integer not null auto_increment, name varchar(100) not null, primary key (id)) engine=InnoDB;
-create table blog_comments (blog_id integer not null, comment_id integer not null auto_increment, user_id integer not null, create_at datetime(6), content TEXT not null, primary key (comment_id)) engine=InnoDB;
-create table blog_likes (blog_id integer not null, like_id integer not null auto_increment, user_id integer not null, create_at datetime(6), primary key (like_id)) engine=InnoDB;
-create table blogs (blog_id integer not null auto_increment, product_id integer, shop_id integer not null, views integer, create_at datetime(6), updated_at datetime(6), picture_url varchar(500), content TEXT, title varchar(255) not null, category enum ('CAM_NANG','GUIDE','KHUYEN_MAI','ME_O_VAT','NEW_PRODUCT','NHA_NONG','NONG_NGHIEP','PROMOTION','STORY','SUC_KHOE','TIN_TUC_CAPNONG','XU_HUONG'), status enum ('DRAFT','HIDDEN','PUBLISHED') not null, primary key (blog_id)) engine=InnoDB;
-create table bot_knowledge (active bit, id integer not null auto_increment, created_at datetime(6), updated_at datetime(6), content TEXT, keywords TEXT, title varchar(255), type varchar(255), primary key (id)) engine=InnoDB;
-create table build_combos (combo_id integer not null auto_increment, price decimal(38,2), shop_id integer not null, sold_quantity integer, total_quantity integer, status varchar(50), cooking_suggestion varchar(500), description varchar(500), image_url varchar(500), combo_name varchar(255) not null, region varchar(255), type varchar(255), meal_type enum ('BREAKFAST','DINNER','LUNCH','SNACK'), primary key (combo_id)) engine=InnoDB;
-create table build_plans (buyer_id integer not null, number_of_days integer, number_of_people integer, plan_id integer not null auto_increment, target_budget decimal(38,2), created_at datetime(6), updated_at datetime(6), meal_type varchar(255), plan_name varchar(255), source enum ('AI','MANUAL'), status enum ('AI_DRAFT','ARCHIVED','CONFIRMED','DRAFT'), primary key (plan_id)) engine=InnoDB;
-create table campaign_deposits (amount decimal(15,2) not null, deposit_id integer not null auto_increment, pre_order_id integer not null, wallet_amount decimal(38,2), created_at datetime(6), held_at datetime(6), refunded_at datetime(6), released_at datetime(6), updated_at datetime(6), wallet_refunded_at datetime(6), payos_order_code varchar(30), status varchar(30) not null, checkout_url TEXT, qr_code_url TEXT, primary key (deposit_id)) engine=InnoDB;
-create table campaign_farm_registrations (accepted_weight_kg decimal(12,2), agreed_price_per_kg decimal(12,2), allocated_volume_kg decimal(12,2), campaign_id integer not null, harvest_date date not null, payout_amount decimal(15,2), price_committed bit, product_id integer, proposed_price_per_kg decimal(12,2), quality_passed bit, received_weight_kg decimal(12,2), registration_id integer not null auto_increment, rejected_weight_kg decimal(12,2), shop_id integer not null, supplement_kg decimal(12,2), surplus_volume_kg decimal(12,2) not null, created_at datetime(6), intake_at datetime(6), paid_out_at datetime(6), reviewed_at datetime(6), updated_at datetime(6), shelf_life_tier varchar(20), status varchar(20) not null, product_name varchar(200), intake_note varchar(500), note varchar(500), review_note varchar(500), intake_photo_urls TEXT, product_image_urls TEXT, primary key (registration_id)) engine=InnoDB;
-create table campaign_proposal_members (distance_km float(53), estimated_kg decimal(15,2), member_id integer not null auto_increment, proposal_id integer not null, shop_id integer not null, expires_at datetime(6), invited_at datetime(6), responded_at datetime(6), role varchar(20) not null, status varchar(20) not null, message varchar(300), primary key (member_id)) engine=InnoDB;
-create table campaign_proposals (campaign_id integer, category_id integer, desired_price_per_kg decimal(15,2), harvest_from date, harvest_to date, initiator_shop_id integer not null, market_price_per_kg decimal(15,2), proposal_id integer not null auto_increment, proposed_close_date date, proposed_open_date date, reviewed_by integer, site_latitude float(53), site_longitude float(53), created_at datetime(6), reviewed_at datetime(6), submitted_at datetime(6), updated_at datetime(6), shelf_life_tier varchar(20), status varchar(20) not null, code varchar(32) not null, product_name varchar(200), site_name varchar(200), admin_note varchar(500), site_address varchar(500), photo_urls TEXT, story TEXT, primary key (proposal_id)) engine=InnoDB;
-create table campaigns (banner_on_home bit, booked_volume_kg decimal(12,2) not null, campaign_id integer not null auto_increment, category_id integer, collection_site_latitude float(53), collection_site_longitude float(53), created_by integer, delivery_date date, deposit_percent decimal(5,4) not null, end_date date, finish_date date, home_slide_order integer, home_slide_seconds integer, min_threshold_kg decimal(12,2) not null, pickup_enabled bit, rescue_price_per_kg decimal(15,2) not null, shipper_call_trips integer, start_date date, target_volume_kg decimal(12,2) not null, top_up_kg decimal(12,2), auto_publish_failed_at datetime(6), banner_updated_at datetime(6), call_posted_at datetime(6), cancelled_at datetime(6), completed_at datetime(6), created_at datetime(6), cutoff_at datetime(6) not null, evaluated_at datetime(6), farm_cutoff_at datetime(6), farm_cutoff_checked_at datetime(6), publish_at datetime(6), published_at datetime(6), shipper_called_at datetime(6), top_up_call_at datetime(6), top_up_closed_at datetime(6), updated_at datetime(6), banner_mode varchar(10), banner_theme varchar(20), code varchar(30) not null, status varchar(30) not null, banner_badge varchar(60), banner_cta_text varchar(60), season varchar(100), banner_headline varchar(200), collection_site_name varchar(200), product_name varchar(200), title varchar(200) not null, banner_subline varchar(300), banner_image_url varchar(500), cancel_reason varchar(500), collection_site_address varchar(500), cover_image_url TEXT, description TEXT, primary key (campaign_id)) engine=InnoDB;
-create table cart_items (build_combo_id integer, cart_id integer not null, id integer not null auto_increment, mystery_box_id integer, product_id integer, quantity integer not null, primary key (id)) engine=InnoDB;
-create table carts (id integer not null auto_increment, user_id integer not null, primary key (id)) engine=InnoDB;
-create table categories (category_id integer not null auto_increment, name varchar(100) not null, description varchar(500), primary key (category_id)) engine=InnoDB;
-create table chat_bot (id integer not null auto_increment, user_id integer not null, created_at datetime(6), role varchar(10), content TEXT, primary key (id)) engine=InnoDB;
-create table chat_messages (conversation_id integer not null, id integer not null auto_increment, is_read bit, reference_id integer, sender_id integer not null, sent_at datetime(6), attachment_url varchar(255), content TEXT, type varchar(255), primary key (id)) engine=InnoDB;
-create table checkout_batches (batch_discount_amount decimal(38,2), buyer_id integer not null, id integer not null auto_increment, total_amount decimal(38,2), created_at datetime(6), updated_at datetime(6), checkout_url TEXT, payment_method varchar(255), payos_order_code varchar(255), qr_code_url TEXT, status enum ('CANCELLED','COMPLETED','PENDING','PROCESSING'), primary key (id)) engine=InnoDB;
-create table conversations (id integer not null auto_increment, user1_id integer not null, user2_id integer not null, created_at datetime(6), last_message_at datetime(6), room_key varchar(50) not null, primary key (id)) engine=InnoDB;
-create table delivery_hubs (active bit not null, hub_id integer not null auto_increment, latitude float(53) not null, longitude float(53) not null, created_at datetime(6), updated_at datetime(6), phone varchar(20), open_hours varchar(100), name varchar(150) not null, address varchar(500) not null, note varchar(500), primary key (hub_id)) engine=InnoDB;
-create table dispatch_offers (distance_km float(53), id integer not null auto_increment, order_id integer not null, shipper_id integer not null, wave integer, created_at datetime(6), primary key (id)) engine=InnoDB;
-create table health_conditions (id integer not null auto_increment, name varchar(100) not null, primary key (id)) engine=InnoDB;
-create table hub_trips (campaign_id integer not null, confirmed bit not null, driver_id integer, fee_amount decimal(15,2), payout_amount decimal(15,2), pickup_date date, route_km float(53), total_kg decimal(12,2) not null, trip_id integer not null auto_increment, trip_no integer not null, vehicle_kg integer, accepted_at datetime(6), created_at datetime(6), delivered_at datetime(6), paid_at datetime(6), started_at datetime(6), updated_at datetime(6), status varchar(20) not null, load_photo_url varchar(500), declined_driver_ids TEXT, loaded_boxes TEXT, stops_json TEXT, primary key (trip_id)) engine=InnoDB;
-create table images (id integer not null auto_increment, return_id integer, review_id integer, with_draw_id integer, created_at datetime(6), image_url varchar(500) not null, media_type enum ('PHOTO','VIDEO'), primary key (id)) engine=InnoDB;
-create table invalidated_token (expiry_time datetime(6), id varchar(255) not null, primary key (id)) engine=InnoDB;
-create table moderation_labels (confidence decimal(38,2), id integer not null auto_increment, moderation_result_id integer not null, label_name varchar(100), parent_label varchar(100), primary key (id)) engine=InnoDB;
-create table moderation_results (id integer not null auto_increment, is_flagged bit, overall_confidence decimal(38,2), product_id integer not null, checked_at datetime(6), flag_reason varchar(500), raw_response LONGTEXT, primary key (id)) engine=InnoDB;
-create table mystery_boxes (is_active bit, mystery_id integer not null auto_increment, price decimal(38,2), shop_id integer not null, sold_quantity integer, total_quantity integer, box_type varchar(50), description varchar(500), image_url varchar(500), note varchar(255), primary key (mystery_id)) engine=InnoDB;
-create table notifications (admin_id integer, noti_id integer not null auto_increment, reference_id integer, create_at datetime(6), type varchar(40), title varchar(50), receiver_type varchar(100), evidence varchar(500), message TEXT, primary key (noti_id)) engine=InnoDB;
-create table nutrition_info (calories decimal(38,2), carbs_g decimal(38,2), fat_g decimal(38,2), id integer not null auto_increment, product_id integer not null, protein_g decimal(38,2), primary key (id)) engine=InnoDB;
-create table order_details (combo_id integer, is_requested_return bit, mystery_id integer, order_detail_id integer not null auto_increment, order_id integer not null, product_id integer, quantity integer, unit_price decimal(38,2), item_type varchar(255), primary key (order_detail_id)) engine=InnoDB;
-create table orders (batch_discount_amount decimal(38,2), buyer_id integer not null, checkout_batch_id integer, cod_amount decimal(38,2), cod_prepaid_amount decimal(38,2), cod_reserved_amount decimal(38,2), cod_settled bit, dispatch_wave integer, fail_call_attempts integer, order_id integer not null auto_increment, refund_amount decimal(38,2), rescued_weight decimal(38,2), reward_points decimal(38,2), shipper_id integer, shipping_discount_amount decimal(38,2), shipping_fee decimal(38,2), shipping_latitude float(53), shipping_longitude float(53), shop_id integer not null, shop_latitude float(53), shop_longitude float(53), total_amount decimal(38,2), wallet_paid_amount decimal(38,2), cod_cash_confirmed_at datetime(6), cod_refunded_at datetime(6), cod_settled_at datetime(6), completed_at datetime(6), created_at datetime(6), delivered_at datetime(6), dispatch_alerted_at datetime(6), estimated_delivery_date datetime(6), failed_at datetime(6), last_dispatched_at datetime(6), picked_up_at datetime(6), ready_at datetime(6), settled_at datetime(6), shipper_paid_at datetime(6), wallet_refunded_at datetime(6), recipient_phone varchar(20), recipient_name varchar(50), fail_note varchar(500), note varchar(500), delivery_proof_urls TEXT, fail_proof_urls TEXT, payment_method varchar(255), refund_reason varchar(255), shipping_address varchar(255), cod_payment_option enum ('FULL_COD','PREPAID_PARTIAL','PREPAID_SHIPPING'), cod_payment_status enum ('CONFIRMED','PENDING','REFUNDED','SETTLED'), fail_reason enum ('KHAC','KHACH_TU_CHOI','KHONG_LIEN_LAC_DUOC','SAI_DIA_CHI'), status enum ('AWAITING_PAYMENT','CANCELLED','COMPLETED','CONFIRMED','DELIVERED','FAILED','PAID','PENDING','PICKED_UP','READY','REFUNDED','REFUND_REQUESTED','SHIPPING'), primary key (order_id)) engine=InnoDB;
-create table otp_verification (id integer not null auto_increment, otp integer not null, created_at datetime(6), expiration_time datetime(6), email varchar(255) not null, primary key (id)) engine=InnoDB;
-create table payments (amount decimal(38,2), order_id integer, payment_id integer not null auto_increment, created_at datetime(6), payment_date datetime(6), updated_at datetime(6), checkout_url TEXT, image varchar(255), payment_gateway varchar(255), payos_order_code varchar(255), qr_code_url TEXT, status enum ('CANCELLED','FAILED','PAID','PENDING','REFUNDED'), primary key (payment_id)) engine=InnoDB;
-create table plan_days (date date, day_index integer, id integer not null auto_increment, plan_id integer not null, primary key (id)) engine=InnoDB;
-create table plan_generation_requests (buyer_id integer not null, id integer not null auto_increment, plan_id integer, requested_at datetime(6), input_params LONGTEXT, raw_ai_response LONGTEXT, primary key (id)) engine=InnoDB;
-create table plan_meal_items (combo_id integer, id integer not null auto_increment, is_ai_suggested bit, plan_meal_id integer not null, position integer, quantity integer, unit_price_snapshot decimal(38,2), user_override bit, primary key (id)) engine=InnoDB;
-create table plan_meals (completed bit, id integer not null auto_increment, plan_day_id integer not null, sort_order integer, meal_type enum ('BREAKFAST','DINNER','LUNCH','SNACK'), primary key (id)) engine=InnoDB;
-create table pre_order_damage_claims (approved_kg decimal(10,2), buyer_id integer not null, claim_id integer not null auto_increment, claimed_kg decimal(10,2) not null, pre_order_id integer not null, refund_amount decimal(15,2), reviewed_by integer, created_at datetime(6), reviewed_at datetime(6), admin_note varchar(500), reason varchar(500), photo_urls varchar(2000) not null, status enum ('APPROVED','PENDING','REJECTED') not null, primary key (claim_id)) engine=InnoDB;
-create table pre_orders (buyer_id integer not null, campaign_id integer not null, cod_reserved_amount decimal(15,2), crate_quantity integer not null, deposit_amount decimal(15,2) not null, hub_delivery_pay decimal(15,2), hub_id integer, hub_issue_crates integer, original_crate_quantity integer, pickup_remind_count integer, pre_order_id integer not null auto_increment, remaining_amount decimal(15,2) not null, retry_count integer, shipper_id integer, shipper_income_amount decimal(15,2), shipping_base_fee decimal(38,2), shipping_discount_amount decimal(38,2), shipping_distance_km float(53), shipping_fee decimal(38,2), shipping_latitude float(53), shipping_longitude float(53), shortfall_refund_amount decimal(15,2), source_registration_id integer, total_amount decimal(15,2) not null, total_kg decimal(12,2) not null, unit_price decimal(15,2) not null, cancelled_at datetime(6), created_at datetime(6), delivered_at datetime(6), deposit_paid_at datetime(6), hub_received_at datetime(6), packed_at datetime(6), picked_up_at datetime(6), pickup_reminded_at datetime(6), ready_at datetime(6), updated_at datetime(6), crate_size varchar(10) not null, fulfillment_method varchar(16), recipient_phone varchar(20), status varchar(20) not null, code varchar(30) not null, delivery_zone varchar(100), qr_code varchar(100), recipient_name varchar(100), delivery_ward varchar(150), cancel_reason varchar(500), fail_reason varchar(500), hub_issue_note varchar(500), note varchar(500), shipping_address varchar(500), packed_crates varchar(1000), hub_received_by varchar(255), pod_image_url TEXT, primary key (pre_order_id)) engine=InnoDB;
-create table product_allergens (allergen_id integer not null, id integer not null auto_increment, product_id integer not null, primary key (id)) engine=InnoDB;
-create table product_combo (combo_id integer not null, product_combo_id integer not null auto_increment, product_id integer not null, product_quantity integer, primary key (product_combo_id)) engine=InnoDB;
-create table product_images (display_order integer, is_approved bit default true not null, is_flagged bit default false not null, is_primary bit, product_id integer not null, created_at datetime(6), id bigint not null auto_increment, flag_reason varchar(500), image_url varchar(500) not null, primary key (id)) engine=InnoDB;
-create table product_mystery (mystery_id integer not null, product_id integer not null, product_mystery_id integer not null auto_increment, product_quantity integer, primary key (product_mystery_id)) engine=InnoDB;
-create table products (category_id integer, discount_percent integer, expiry_date date, product_id integer not null auto_increment, selling_price decimal(38,2), shop_id integer not null, stock_quantity integer, discount_end_date datetime(6), discount_start_date datetime(6), updated_at datetime(6), origin varchar(100), description TEXT, product_name varchar(255) not null, reject_reason TEXT, status varchar(255), unit varchar(255), primary key (product_id)) engine=InnoDB;
-create table profile_update_requests (buyer_id integer not null, id integer not null auto_increment, confirmed_at datetime(6), created_at datetime(6), extracted_diff LONGTEXT, raw_input_text TEXT, primary key (id)) engine=InnoDB;
-create table referral_attributions (buyer_id integer not null, converted_order_count integer not null, max_conversions integer not null, referrer_id integer not null, target_id integer not null, attributed_at datetime(6) not null, expires_at datetime(6) not null, id bigint not null auto_increment, referral_link_id bigint not null, status enum ('ACTIVE','EXHAUSTED','EXPIRED') not null, target_type enum ('BUILD_COMBO','MYSTERY_BOX','PRODUCT','SHOP') not null, primary key (id)) engine=InnoDB;
-create table referral_clicks (buyer_id integer, created_at datetime(6) not null, id bigint not null auto_increment, referral_link_id bigint not null, ip_address varchar(45), user_agent varchar(500), primary key (id)) engine=InnoDB;
-create table referral_commissions (base_amount decimal(15,2) not null, buyer_id integer not null, commission_amount decimal(15,2) not null, commission_rate decimal(5,2) not null, order_detail_id integer not null, order_id integer not null, referrer_id integer not null, created_at datetime(6) not null, id bigint not null auto_increment, referral_attribution_id bigint, referral_link_id bigint not null, settled_at datetime(6), updated_at datetime(6), status enum ('CANCELLED','COMPLETED','PENDING') not null, primary key (id)) engine=InnoDB;
-create table referral_links (clicks_count integer not null, commission_rate decimal(5,2), is_active bit not null, referrer_id integer not null, target_id integer not null, created_at datetime(6) not null, id bigint not null auto_increment, updated_at datetime(6), referral_code varchar(32) not null, target_type enum ('BUILD_COMBO','MYSTERY_BOX','PRODUCT','SHOP') not null, primary key (id)) engine=InnoDB;
-create table return_requests (buyer_id integer not null, is_return_goods bit, is_shipping_fee_paid bit, order_detail_id integer not null, refund_amount decimal(38,2), return_id integer not null auto_increment, return_shipping_fee decimal(38,2), shipper_id integer, shop_id integer not null, created_at datetime(6), picked_up_at datetime(6), returned_at datetime(6), updated_at datetime(6), shipping_payment_method varchar(32), admin_remark varchar(1000), shop_response varchar(1000), reason varchar(255), status enum ('ADMIN_APPROVED','APPROVED','CANCELLED','COMPLETED','DISPUTED','PENDING','REJECTED','RETURN_DELIVERED','RETURN_FAILED','RETURN_PICKED_UP','RETURN_SHIPPING','SHOP_APPROVED'), primary key (return_id)) engine=InnoDB;
-create table review_reactions (buyer_id integer not null, id integer not null auto_increment, review_id integer not null, created_at datetime(6), updated_at datetime(6), reaction_type enum ('DISLIKE','LIKE'), primary key (id)) engine=InnoDB;
-create table reviews (buyer_id integer not null, combo_id integer, mystery_id integer, order_detail_id integer, product_id integer, rating_star decimal(38,2), review_id integer not null auto_increment, shop_id integer, create_at datetime(6), evidence varchar(500), comment TEXT, reply_from_shop TEXT, primary key (review_id)) engine=InnoDB;
-create table roles (id integer not null auto_increment, name varchar(100), description varchar(500), primary key (id)) engine=InnoDB;
-create table saved_addresses (is_active bit not null, is_default bit not null, latitude float(53), longitude float(53), user_id integer not null, created_at datetime(6), id bigint not null auto_increment, updated_at datetime(6), phone varchar(20) not null, label varchar(50), recipient_name varchar(100) not null, address TEXT not null, primary key (id)) engine=InnoDB;
-create table shipper_locations (id integer not null auto_increment, latitude float(53), longitude float(53), online bit, order_id integer, shipper_id integer not null, last_seen_at datetime(6), updated_at datetime(6), delivery_phase varchar(255), primary key (id)) engine=InnoDB;
-create table transactions (amount decimal(38,2), balance_after decimal(38,2), payment_id integer not null, transaction_id integer not null auto_increment, content varchar(500), payment_gateway varchar(255), reference_id varchar(255), status enum ('FAILED','PENDING','SUCCESS'), transaction_type enum ('COMMISSION','DEPOSIT','PAYMENT','REFUND','WITHDRAW'), primary key (transaction_id)) engine=InnoDB;
-create table user_allergies (allergen_id integer not null, buyer_id integer not null, id integer not null auto_increment, primary key (id)) engine=InnoDB;
-create table user_device_tokens (is_active bit not null, user_id integer not null, created_at datetime(6), id bigint not null auto_increment, last_used_at datetime(6), updated_at datetime(6), platform varchar(20), token_type varchar(30), device_name varchar(100), device_token varchar(500) not null, primary key (id)) engine=InnoDB;
-create table user_health_conditions (buyer_id integer not null, condition_id integer not null, id integer not null auto_increment, primary key (id)) engine=InnoDB;
-create table user_notifications (id integer not null auto_increment, is_deleted bit, is_read bit, notification_id integer not null, user_id integer not null, primary key (id)) engine=InnoDB;
-create table users (id integer not null auto_increment, loyalty_points decimal(38,2), rating_average float(53), role_id integer, shop_active bit, shop_latitude float(53), shop_longitude float(53), total_rescued_weight decimal(38,2), create_at datetime(6), locked_at datetime(6), update_at datetime(6), license_class varchar(10), cccd varchar(20), vehicle_type varchar(20), phone_number varchar(50), description varchar(500), achievement varchar(255), address varchar(255), bank_account varchar(255), bank_account_holder varchar(255), bank_name varchar(255), email varchar(255), full_name TEXT, google_id varchar(255), license varchar(255), license_image_url varchar(255), logo_url varchar(255), password varchar(255), shop_name varchar(255), vehicle_doc_image_url varchar(255), vehicle_number varchar(255), diet_preference enum ('NON_VEGETARIAN','VEGAN','VEGETARIAN'), status enum ('ACTIVE','INACTIVE','LOCKED','PENDING'), primary key (id)) engine=InnoDB;
-create table voucher_usages (discount_amount decimal(38,2), id integer not null auto_increment, order_id integer not null, user_id integer not null, voucher_id integer not null, used_at datetime(6), primary key (id)) engine=InnoDB;
-create table voucher_users (id integer not null auto_increment, quantity integer, quantity_used integer, user_id integer not null, voucher_id integer not null, claim_at datetime(6), primary key (id)) engine=InnoDB;
-create table vouchers (active bit, auto_created_from_order_id integer, claim_limit integer, claimed_count integer, discount_value decimal(38,2), max_discount decimal(38,2), min_order_value decimal(38,2), per_user_limit integer, shop_id integer not null, usage_limit integer, used_count integer, voucher_id integer not null auto_increment, create_at datetime(6), expiry_date datetime(6), voucher_code varchar(20) not null, auto_created_reason varchar(100), voucher_scope enum ('PLATFORM','SHOP','SYSTEM','WELCOME'), voucher_target enum ('ITEM','ORDER','SHIPPING','SHOP'), voucher_type enum ('FIXED_AMOUNT','FREE_SHIPPING','PERCENTAGE'), primary key (voucher_id)) engine=InnoDB;
-create table wallet_topups (amount decimal(38,2), id integer not null auto_increment, wallet_id integer not null, created_at datetime(6), paid_at datetime(6), payos_order_code varchar(32), checkout_url varchar(500), status enum ('CANCELLED','PAID','PENDING'), primary key (id)) engine=InnoDB;
-create table wallet_transactions (amount decimal(15,2) not null, balance_after decimal(15,2) not null, frozen_after decimal(15,2), order_id integer, wallet_id integer not null, created_at datetime(6) not null, id bigint not null auto_increment, referral_commission_id bigint, type varchar(40) not null, description varchar(500), primary key (id)) engine=InnoDB;
-create table wallets (cod_reserved decimal(38,2), commission_wallet decimal(38,2), frozen_balance decimal(38,2), total_balance decimal(38,2), total_revenue_all_time decimal(38,2), total_withdrawn decimal(38,2), user_id integer not null, wallet_id integer not null auto_increment, create_at datetime(6), update_at datetime(6), type varchar(255), status enum ('ACTIVE','FROZEN','INACTIVE'), primary key (wallet_id)) engine=InnoDB;
-create table withdraw_requests (admin_id integer, amount decimal(38,2), fee decimal(38,2), receive_amount decimal(38,2), request_id integer not null auto_increment, wallet_id integer not null, created_at datetime(6), payout_at datetime(6), processed_at datetime(6), admin_note varchar(255), bank_account_holder varchar(255), bank_account_number varchar(255), bank_name varchar(255), payout_checkout_url TEXT, payout_message varchar(255), payout_order_code varchar(255), payout_provider varchar(255), payout_qr_url TEXT, payout_transaction_id varchar(255), reason varchar(255), payout_status enum ('FAILED','PENDING','PROCESSING','SUCCESS'), status enum ('APPROVED','COMPLETED','FAILED','PENDING','REJECTED'), primary key (request_id)) engine=InnoDB;
-alter table blog_likes add constraint UK2r7s5nedkxr29ray23enf1e2 unique (blog_id, user_id);
-alter table campaign_deposits add constraint UKm69qh59hxlbk4fy3lw7k8ceci unique (pre_order_id);
-alter table campaign_deposits add constraint UKp7rh6knjdvem7iwdtlgmas55e unique (payos_order_code);
-create index idx_cfr_campaign_shop on campaign_farm_registrations (campaign_id, shop_id);
-create index idx_cpm_shop_status on campaign_proposal_members (shop_id, status);
-create index idx_cpm_status_expires on campaign_proposal_members (status, expires_at);
-alter table campaign_proposal_members add constraint uk_proposal_shop unique (proposal_id, shop_id);
-create index idx_cp_status on campaign_proposals (status, submitted_at);
-create index idx_cp_initiator on campaign_proposals (initiator_shop_id, status);
-alter table campaign_proposals add constraint UKt5yqwbfjdb758ri3t9exysw82 unique (code);
-create index idx_campaign_status_cutoff on campaigns (status, cutoff_at);
-alter table campaigns add constraint UKsf34omfajh3s0y1phbhqby50x unique (code);
-alter table carts add constraint UK64t7ox312pqal3p7fg9o503c2 unique (user_id);
-create index idx_chat_msg_conv_sent on chat_messages (conversation_id, sent_at);
-create index idx_chat_msg_conv_sender_read on chat_messages (conversation_id, sender_id, is_read);
-create index idx_conv_user1 on conversations (user1_id);
-create index idx_conv_user2 on conversations (user2_id);
-create index idx_conv_last_msg on conversations (last_message_at);
-alter table conversations add constraint UKo3fur2eifewlkt2kaei46ckb7 unique (room_key);
-alter table dispatch_offers add constraint uk_dispatch_offer_order_shipper unique (order_id, shipper_id);
-create index idx_hub_trip_campaign_status on hub_trips (campaign_id, status);
-create index idx_hub_trip_driver on hub_trips (driver_id);
-alter table moderation_results add constraint UKl51kly0q0reqvjsvd0yjmhobx unique (product_id);
-alter table nutrition_info add constraint UKrjdlave7uqrxfvmp885dho25l unique (product_id);
-create index idx_damage_claim_pre_order on pre_order_damage_claims (pre_order_id);
-create index idx_damage_claim_status on pre_order_damage_claims (status);
-create index idx_pre_order_campaign_status on pre_orders (campaign_id, status);
-create index idx_pre_order_buyer on pre_orders (buyer_id);
-alter table pre_orders add constraint UK3yngvw5ww8ntwcub88ikkcn11 unique (code);
-create index idx_attr_buyer_target on referral_attributions (buyer_id, target_type, target_id, status);
-create index idx_attr_expires on referral_attributions (expires_at);
-create index idx_click_link_created on referral_clicks (referral_link_id, created_at);
-create index idx_ref_comm_order on referral_commissions (order_id);
-create index idx_ref_comm_referrer on referral_commissions (referrer_id);
-create index idx_ref_comm_status on referral_commissions (status);
-alter table referral_commissions add constraint uk_ref_comm_order_detail unique (order_detail_id);
-create index idx_ref_code on referral_links (referral_code);
-create index idx_ref_referrer on referral_links (referrer_id);
-alter table referral_links add constraint uk_ref_code unique (referral_code);
-alter table referral_links add constraint uk_referrer_target unique (referrer_id, target_type, target_id);
-create index idx_device_token on user_device_tokens (device_token);
-create index idx_user_active on user_device_tokens (user_id, is_active);
-alter table users add constraint UK6dotkott2kjsp8vw4d0m25fb7 unique (email);
-alter table users add constraint UKovh8xmu9ac27t18m56gri58i1 unique (google_id);
-alter table voucher_users add constraint uk_voucher_user unique (user_id, voucher_id);
-alter table wallet_topups add constraint UKj7r0cfd233lvugh75igx8uau8 unique (payos_order_code);
-create index idx_wallet_tx_wallet_created on wallet_transactions (wallet_id, created_at);
-create index idx_wallet_tx_order on wallet_transactions (order_id);
-create index idx_wallet_tx_ref_comm on wallet_transactions (referral_commission_id);
-alter table wallet_transactions add constraint UK9c0ygp3t94hsn1hogj0p6tvi3 unique (referral_commission_id);
-alter table blog_comments add constraint FKnadbu7mnnulxvib0jc5dqn7to foreign key (blog_id) references blogs (blog_id);
-alter table blog_comments add constraint FKbovv268mg0vg57pkp0nb1bkq4 foreign key (user_id) references users (id);
-alter table blog_likes add constraint FKojo8uaqhkmbtqa8duxtbq56w3 foreign key (blog_id) references blogs (blog_id);
-alter table blog_likes add constraint FKfqaey79qg6v969ymdp40ft3b foreign key (user_id) references users (id);
-alter table blogs add constraint FKg4bdjhd8b47fhqtu5xycfyw9d foreign key (product_id) references products (product_id);
-alter table blogs add constraint FKa4kiavf76t09bvoncqurbb4ib foreign key (shop_id) references users (id);
-alter table build_combos add constraint FK4h6g63n0o3x3u0c0h985unudm foreign key (shop_id) references users (id);
-alter table build_plans add constraint FKoy5h8ot9wjbc6ekp14ab9rm9w foreign key (buyer_id) references users (id);
-alter table campaign_deposits add constraint FK4yrddoblcddtdq6egmbw3fqh6 foreign key (pre_order_id) references pre_orders (pre_order_id);
-alter table campaign_farm_registrations add constraint FKsgw0rckva66svj0cj65xh7v7o foreign key (campaign_id) references campaigns (campaign_id);
-alter table campaign_farm_registrations add constraint FK1obltfqxvh8akx3khokhb9ara foreign key (product_id) references products (product_id);
-alter table campaign_farm_registrations add constraint FKnwa4j6wir0oly1772kibw8qi9 foreign key (shop_id) references users (id);
-alter table campaign_proposal_members add constraint FK1vuqlpeadeddcxod5ll6th866 foreign key (proposal_id) references campaign_proposals (proposal_id);
-alter table campaign_proposal_members add constraint FKa397lhmf09d6bin50p9gxp1e4 foreign key (shop_id) references users (id);
-alter table campaign_proposals add constraint FKshl9l0mfuybgo5ca1frvgql1 foreign key (campaign_id) references campaigns (campaign_id);
-alter table campaign_proposals add constraint FKnpmtke8ymstj9lpau28j75g3v foreign key (category_id) references categories (category_id);
-alter table campaign_proposals add constraint FKif8e5okisd9kormus2n7d9uvv foreign key (initiator_shop_id) references users (id);
-alter table campaign_proposals add constraint FKi6skufvc0kgokogf3f1hcq26h foreign key (reviewed_by) references users (id);
-alter table campaigns add constraint FKaqf3w59x5i7ckbfwpf8i8hosu foreign key (category_id) references categories (category_id);
-alter table campaigns add constraint FKyfby4s4hyhrlmj6j3c63xt6 foreign key (created_by) references users (id);
-alter table cart_items add constraint FKgr0gydhnii2pkl82u9pu4e4u5 foreign key (build_combo_id) references build_combos (combo_id);
-alter table cart_items add constraint FKpcttvuq4mxppo8sxggjtn5i2c foreign key (cart_id) references carts (id);
-alter table cart_items add constraint FKq9xjsnpoti9ig6job0l6s2qil foreign key (mystery_box_id) references mystery_boxes (mystery_id);
-alter table cart_items add constraint FK1re40cjegsfvw58xrkdp6bac6 foreign key (product_id) references products (product_id);
-alter table carts add constraint FKb5o626f86h46m4s7ms6ginnop foreign key (user_id) references users (id);
-alter table chat_bot add constraint FK8fgiuyajesop5rhj1utcp2c5q foreign key (user_id) references users (id);
-alter table chat_messages add constraint FKc8ljv426x8fj9tcywei40stu9 foreign key (conversation_id) references conversations (id);
-alter table chat_messages add constraint FKgiqeap8ays4lf684x7m0r2729 foreign key (sender_id) references users (id);
-alter table checkout_batches add constraint FK5kn4nxiwkc6ko8smj7n6690bt foreign key (buyer_id) references users (id);
-alter table conversations add constraint FK8wv0rmd8jb3cqcbyng15ubrmk foreign key (user1_id) references users (id);
-alter table conversations add constraint FKe7w0k1xem21pp85wxh5moodnk foreign key (user2_id) references users (id);
-alter table dispatch_offers add constraint FKqxf4lfjenq74i4uo6gftrerus foreign key (order_id) references orders (order_id);
-alter table dispatch_offers add constraint FKo48bpdm3vt7kksfjsmbccob00 foreign key (shipper_id) references users (id);
-alter table hub_trips add constraint FK6gg0p7b4omig0bkp484ji3la2 foreign key (campaign_id) references campaigns (campaign_id);
-alter table hub_trips add constraint FK6aeagskdtqtgre97399dfhag7 foreign key (driver_id) references users (id);
-alter table images add constraint FKgxm12j9th736iupo782lucaii foreign key (return_id) references return_requests (return_id);
-alter table images add constraint FKldf2s8wlcsqgmmrokc6syxw5q foreign key (review_id) references reviews (review_id);
-alter table images add constraint FK8oua7wx59on68pion1dcsdmsk foreign key (with_draw_id) references withdraw_requests (request_id);
-alter table moderation_labels add constraint FK1hei7o3wgnpr916cp7gkt31py foreign key (moderation_result_id) references moderation_results (id);
-alter table moderation_results add constraint FKjmf1w1eyap1u9g2d7bb39d218 foreign key (product_id) references products (product_id);
-alter table mystery_boxes add constraint FKrioanlids15inu2u166wfrp4i foreign key (shop_id) references users (id);
-alter table notifications add constraint FK3n39hhdax4bsti9y94vvqq573 foreign key (admin_id) references users (id);
-alter table nutrition_info add constraint FKfw0jfroy28gsi5us0gp7xo3p3 foreign key (product_id) references products (product_id);
-alter table order_details add constraint FKgs5ahlb018w90hm54v6hcmcsn foreign key (combo_id) references build_combos (combo_id);
-alter table order_details add constraint FKcdrhs2rhqdfreuescrbaul6ui foreign key (mystery_id) references mystery_boxes (mystery_id);
-alter table order_details add constraint FKjyu2qbqt8gnvno9oe9j2s2ldk foreign key (order_id) references orders (order_id);
-alter table order_details add constraint FK4q98utpd73imf4yhttm3w0eax foreign key (product_id) references products (product_id);
-alter table orders add constraint FKhtx3insd5ge6w486omk4fnk54 foreign key (buyer_id) references users (id);
-alter table orders add constraint FKdvmywedcw8l93sbfsj1nyuuya foreign key (checkout_batch_id) references checkout_batches (id);
-alter table orders add constraint FKmjnf91amspoh2m4qg8ct5y8uj foreign key (shipper_id) references users (id);
-alter table orders add constraint FK52l2y22apljc0a0v1grlq8obv foreign key (shop_id) references users (id);
-alter table payments add constraint FK81gagumt0r8y3rmudcgpbk42l foreign key (order_id) references orders (order_id);
-alter table plan_days add constraint FKb9buwrnqfed1ilagerwga58f9 foreign key (plan_id) references build_plans (plan_id);
-alter table plan_generation_requests add constraint FK4y61bfo6gnrnkeqey431yu9u3 foreign key (plan_id) references build_plans (plan_id);
-alter table plan_generation_requests add constraint FKqowbxrlwqgk29i6m4w281t560 foreign key (buyer_id) references users (id);
-alter table plan_meal_items add constraint FKhb7cm5s4qlniiygmxsi4b9r9 foreign key (combo_id) references build_combos (combo_id);
-alter table plan_meal_items add constraint FKaqu3pyhsmt49mp2mw13s679tq foreign key (plan_meal_id) references plan_meals (id);
-alter table plan_meals add constraint FK314xbj22woc6w48gyhtmmkmj8 foreign key (plan_day_id) references plan_days (id);
-alter table pre_order_damage_claims add constraint FKa0mf1hecgrugrtvaf8m9kjwwa foreign key (buyer_id) references users (id);
-alter table pre_order_damage_claims add constraint FK7a95wd3levdj6rntnkp98nsjo foreign key (pre_order_id) references pre_orders (pre_order_id);
-alter table pre_order_damage_claims add constraint FKnlhqidmoamdfo5m0wq39k231r foreign key (reviewed_by) references users (id);
-alter table pre_orders add constraint FKsocydu98fsw0ffj13g28ttla2 foreign key (buyer_id) references users (id);
-alter table pre_orders add constraint FKe79m5pl9he7kmoqevopblhty7 foreign key (campaign_id) references campaigns (campaign_id);
-alter table pre_orders add constraint FKt14tc4mascmofio4falc3mqdo foreign key (hub_id) references delivery_hubs (hub_id);
-alter table pre_orders add constraint FK6j9brrs1dxl41mdnl8cml5g3d foreign key (shipper_id) references users (id);
-alter table pre_orders add constraint FKfy9c0m7i49ushpkix1soo3swh foreign key (source_registration_id) references campaign_farm_registrations (registration_id);
-alter table product_allergens add constraint FK95v23b3wm2nnbjks4up3gwvkg foreign key (allergen_id) references allergens (id);
-alter table product_allergens add constraint FKps3ek2a1xvrk0h8dqaqn29hb1 foreign key (product_id) references products (product_id);
-alter table product_combo add constraint FK5xvho7n3rh7crh9opmqa1m4iw foreign key (combo_id) references build_combos (combo_id);
-alter table product_combo add constraint FK1c0ym4ftbabj94de77ye3kpu7 foreign key (product_id) references products (product_id);
-alter table product_images add constraint FKqnq71xsohugpqwf3c9gxmsuy foreign key (product_id) references products (product_id);
-alter table product_mystery add constraint FKm869lltgm0ox1hbbrx3n4l65h foreign key (mystery_id) references mystery_boxes (mystery_id);
-alter table product_mystery add constraint FKg65228ygkkn88ox7326xcm51g foreign key (product_id) references products (product_id);
-alter table products add constraint FKog2rp4qthbtt2lfyhfo32lsw9 foreign key (category_id) references categories (category_id);
-alter table products add constraint FK2nwen8vfrq31slojk8bxj97pq foreign key (shop_id) references users (id);
-alter table profile_update_requests add constraint FK5ts6ytas2jnufj04sf1y16npv foreign key (buyer_id) references users (id);
-alter table referral_attributions add constraint FK2meilp9ejve7qh6l9pqrdll3t foreign key (buyer_id) references users (id);
-alter table referral_attributions add constraint FKpwdt9563o7nod2ugacvw82rdf foreign key (referral_link_id) references referral_links (id);
-alter table referral_attributions add constraint FKbs4po317i1efe0csok77mshlo foreign key (referrer_id) references users (id);
-alter table referral_clicks add constraint FKp046qahled9hhrbq9kq49pnda foreign key (buyer_id) references users (id);
-alter table referral_clicks add constraint FKh3vjtj0hclxc3rrek5ah8x9f3 foreign key (referral_link_id) references referral_links (id);
-alter table referral_commissions add constraint FKqqrvpt8dne25j7jsuee00e7vg foreign key (buyer_id) references users (id);
-alter table referral_commissions add constraint FKlcgac674wj1kylhogfn1aaukb foreign key (order_id) references orders (order_id);
-alter table referral_commissions add constraint FK4fqhqr61dtx6230bvey3tqn12 foreign key (order_detail_id) references order_details (order_detail_id);
-alter table referral_commissions add constraint FKpy2fgr3828p1eirnx4ey2w5w0 foreign key (referral_attribution_id) references referral_attributions (id);
-alter table referral_commissions add constraint FKj6mru4xsgp4eyq65pta64l2dt foreign key (referral_link_id) references referral_links (id);
-alter table referral_commissions add constraint FKmkiciqltp1k1hyj0om2i9ac3d foreign key (referrer_id) references users (id);
-alter table referral_links add constraint FKs79dvti0g7s48byk9jas1li8 foreign key (referrer_id) references users (id);
-alter table return_requests add constraint FK2x5c7kwyx72wwpm68d19xkoey foreign key (buyer_id) references users (id);
-alter table return_requests add constraint FKchd0thli7nmuccsg3kjj6ec4x foreign key (order_detail_id) references order_details (order_detail_id);
-alter table return_requests add constraint FKdi5uba913al35ejdrbdj016rk foreign key (shipper_id) references users (id);
-alter table return_requests add constraint FKfjrhk8sai6kg0kbk2o13jwxt2 foreign key (shop_id) references users (id);
-alter table review_reactions add constraint FKagr32pdbkumqgp815prhhfo9d foreign key (buyer_id) references users (id);
-alter table review_reactions add constraint FKji3edp610yvsra9yyt29rgm9u foreign key (review_id) references reviews (review_id);
-alter table reviews add constraint FKd56v67w657bxxni0jae1y0fiu foreign key (combo_id) references build_combos (combo_id);
-alter table reviews add constraint FK2noibxu5e960l1c3wk929342s foreign key (buyer_id) references users (id);
-alter table reviews add constraint FKst85t8aalirodrny444ny6jsa foreign key (mystery_id) references mystery_boxes (mystery_id);
-alter table reviews add constraint FKa6fy7npl2qi9nu2fo9igepm9k foreign key (order_detail_id) references order_details (order_detail_id);
-alter table reviews add constraint FKpl51cejpw4gy5swfar8br9ngi foreign key (product_id) references products (product_id);
-alter table reviews add constraint FKf7htnh5cn6mc1iap59afgwjl5 foreign key (shop_id) references users (id);
-alter table saved_addresses add constraint FKu4i2opv686b8g0c943yqvm46 foreign key (user_id) references users (id);
-alter table shipper_locations add constraint FKl493mn7xvjnpfo8lrtgiqsjan foreign key (order_id) references orders (order_id);
-alter table shipper_locations add constraint FKai8s7ee3y9lcoblsvoi42d3ku foreign key (shipper_id) references users (id);
-alter table transactions add constraint FKmt44qv8av8abvaqb5nbhjnmi2 foreign key (payment_id) references payments (payment_id);
-alter table user_allergies add constraint FK1enk7uwa8v1og9dil92khav7i foreign key (allergen_id) references allergens (id);
-alter table user_allergies add constraint FKee9oa7hwfervje4ggta9uok0g foreign key (buyer_id) references users (id);
-alter table user_device_tokens add constraint FKevk16cemgy1bwx5s0d6oa8x41 foreign key (user_id) references users (id);
-alter table user_health_conditions add constraint FKiqy57cw9p2fnpcrqn1qy99ti5 foreign key (buyer_id) references users (id);
-alter table user_health_conditions add constraint FKap2884qlcl1cgtf5cbwoiawfv foreign key (condition_id) references health_conditions (id);
-alter table user_notifications add constraint FKovvx0ab3h8s9lrm6fppuadn7d foreign key (notification_id) references notifications (noti_id);
-alter table user_notifications add constraint FK9f86wonnl11hos1cuf5fibutl foreign key (user_id) references users (id);
-alter table users add constraint FKp56c1712k691lhsyewcssf40f foreign key (role_id) references roles (id);
-alter table voucher_usages add constraint FKc6ctsyf63q19vkjb6k3lrecev foreign key (order_id) references orders (order_id);
-alter table voucher_usages add constraint FKayocv8v53p94c3jr2ookjd4jq foreign key (user_id) references users (id);
-alter table voucher_usages add constraint FKguvf95urdn2namu0hgiasgttx foreign key (voucher_id) references vouchers (voucher_id);
-alter table voucher_users add constraint FKgcq0hnw08m7r3kkg82ggxi40i foreign key (user_id) references users (id);
-alter table voucher_users add constraint FKhch97p4o3m93b69juyxcm58j6 foreign key (voucher_id) references vouchers (voucher_id);
-alter table vouchers add constraint FK5i8v6m9wrwtu0ig59551qdl3i foreign key (shop_id) references users (id);
-alter table wallet_topups add constraint FKgcabh1c5wnt2ot4j1jgfuvgh9 foreign key (wallet_id) references wallets (wallet_id);
-alter table wallet_transactions add constraint FKetfi6nehbld4k4ma3oshxpp8j foreign key (order_id) references orders (order_id);
-alter table wallet_transactions add constraint FK8seu7b87ifqi09ghhssusmb0x foreign key (wallet_id) references wallets (wallet_id);
-alter table wallets add constraint FKc1foyisidw7wqqrkamafuwn4e foreign key (user_id) references users (id);
-alter table withdraw_requests add constraint FKofvg6jjm70i73jfffj4ivhaf foreign key (admin_id) references users (id);
-alter table withdraw_requests add constraint FK5vx22tfga0q5qi2k0fmh3tt4o foreign key (wallet_id) references wallets (wallet_id);
-
-SET FOREIGN_KEY_CHECKS = 1;
+    SET FOREIGN_KEY_CHECKS = 0;
+    OPEN cur;
+    read_loop: LOOP
+        FETCH cur INTO tbl;
+        IF done THEN LEAVE read_loop; END IF;
+        SET @q = CONCAT('TRUNCATE TABLE `', tbl, '`');
+        PREPARE stmt FROM @q;
+        EXECUTE stmt;
+        DEALLOCATE PREPARE stmt;
+    END LOOP;
+    CLOSE cur;
+    SET FOREIGN_KEY_CHECKS = 1;
+END$$
+DELIMITER ;
+CALL sp_clear_all_tables();
+DROP PROCEDURE IF EXISTS sp_clear_all_tables;
 
 -- ------------------------------------------------------------------------------
 -- B. DỮ LIỆU TEST
@@ -355,6 +136,10 @@ SELECT CONCAT('shop', t.n, '@gmail.com'), @pwd, 2, 'ACTIVE', t.owner, CONCAT('09
        'Nhà vườn TP. Hồ Chí Minh dùng để test chiến dịch giải cứu.', @logo, t.lat, t.lon, @now
 FROM tmp_hv_shop t ORDER BY t.n;
 
+INSERT INTO wallets (user_id, status, type, total_balance, frozen_balance, total_revenue_all_time, total_withdrawn, commission_wallet, cod_reserved, create_at, update_at)
+SELECT u.id, 'ACTIVE', 'SHOP', 50000000, 0, 0, 0, 0, 0, @now, @now
+FROM users u WHERE u.role_id = 2;
+
 -- Mỗi shop bán vài mặt hàng ở các danh mục khác nhau (để lọc "cùng danh mục" khi mời shop)
 DROP TEMPORARY TABLE IF EXISTS tmp_hv_product;
 CREATE TEMPORARY TABLE tmp_hv_product (
@@ -381,37 +166,22 @@ FROM tmp_hv_product t
 JOIN users u ON u.email = CONCAT('shop', t.shop, '@gmail.com') COLLATE utf8mb4_unicode_ci;
 
 -- ------------------------------------------------------------------------------
--- 3. HUB KHẮP TP. HỒ CHÍ MINH
+-- 3. HUB TẠI TP. HỒ CHÍ MINH (9 hub trọng điểm để test chia & gộp xe nhiều tuyến)
 -- ------------------------------------------------------------------------------
 DROP TEMPORARY TABLE IF EXISTS tmp_hv_hub;
 CREATE TEMPORARY TABLE tmp_hv_hub (
     n INT, name VARCHAR(150), address VARCHAR(500), lat DOUBLE, lon DOUBLE
 ) DEFAULT CHARSET = utf8mb4;
 INSERT INTO tmp_hv_hub VALUES
-( 1,'Hub Quận 1',      '65 Nguyễn Huệ, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh',              10.7745, 106.7035),
-( 2,'Hub Quận 3',      '86 Võ Văn Tần, Phường Võ Thị Sáu, Quận 3, TP. Hồ Chí Minh',             10.7770, 106.6890),
-( 3,'Hub Quận 4',      '130 Hoàng Diệu, Phường 12, Quận 4, TP. Hồ Chí Minh',                    10.7630, 106.7025),
-( 4,'Hub Quận 5',      '500 Trần Hưng Đạo, Phường 7, Quận 5, TP. Hồ Chí Minh',                  10.7540, 106.6700),
-( 5,'Hub Quận 6',      '230 Hậu Giang, Phường 9, Quận 6, TP. Hồ Chí Minh',                      10.7500, 106.6350),
-( 6,'Hub Quận 7',      '15 Nguyễn Thị Thập, Phường Tân Phong, Quận 7, TP. Hồ Chí Minh',         10.7380, 106.7150),
-( 7,'Hub Quận 8',      '800 Phạm Thế Hiển, Phường 4, Quận 8, TP. Hồ Chí Minh',                  10.7400, 106.6620),
-( 8,'Hub Quận 10',     '50 Thành Thái, Phường 12, Quận 10, TP. Hồ Chí Minh',                    10.7730, 106.6650),
-( 9,'Hub Quận 11',     '300 Lạc Long Quân, Phường 5, Quận 11, TP. Hồ Chí Minh',                 10.7650, 106.6410),
-(10,'Hub Quận 12',     '1 Nguyễn Văn Quá, Phường Đông Hưng Thuận, Quận 12, TP. Hồ Chí Minh',    10.8420, 106.6270),
-(11,'Hub Bình Thạnh',  '220 Xô Viết Nghệ Tĩnh, Phường 21, Quận Bình Thạnh, TP. Hồ Chí Minh',    10.8030, 106.7100),
-(12,'Hub Gò Vấp',      '200 Quang Trung, Phường 10, Quận Gò Vấp, TP. Hồ Chí Minh',              10.8350, 106.6700),
-(13,'Hub Phú Nhuận',   '150 Phan Xích Long, Phường 2, Quận Phú Nhuận, TP. Hồ Chí Minh',         10.7990, 106.6830),
-(14,'Hub Tân Bình',    '364 Cộng Hòa, Phường 13, Quận Tân Bình, TP. Hồ Chí Minh',               10.8010, 106.6440),
-(15,'Hub Tân Phú',     '150 Tân Kỳ Tân Quý, Phường Sơn Kỳ, Quận Tân Phú, TP. Hồ Chí Minh',      10.8000, 106.6190),
-(16,'Hub Bình Tân',    '100 Kinh Dương Vương, Phường An Lạc, Quận Bình Tân, TP. Hồ Chí Minh',   10.7440, 106.6180),
-(17,'Hub Thủ Đức',     '20 Võ Văn Ngân, Phường Linh Chiểu, TP. Thủ Đức, TP. Hồ Chí Minh',       10.8506, 106.7719),
-(18,'Hub An Phú',      '100 Mai Chí Thọ, Phường An Phú, TP. Thủ Đức, TP. Hồ Chí Minh',          10.7925, 106.7480),
-(19,'Hub Phước Long',  '50 Đỗ Xuân Hợp, Phường Phước Long B, TP. Thủ Đức, TP. Hồ Chí Minh',     10.8200, 106.7730),
-(20,'Hub Hóc Môn',     '2 Lý Thường Kiệt, Thị trấn Hóc Môn, Huyện Hóc Môn, TP. Hồ Chí Minh',    10.8865, 106.5945),
-(21,'Hub Củ Chi',      '150 Tỉnh lộ 8, Thị trấn Củ Chi, Huyện Củ Chi, TP. Hồ Chí Minh',         10.9730, 106.4930),
-(22,'Hub Bình Chánh',  'Đường Nguyễn Hữu Trí, Thị trấn Tân Túc, Huyện Bình Chánh, TP. Hồ Chí Minh', 10.6880, 106.5740),
-(23,'Hub Nhà Bè',      '1300 Huỳnh Tấn Phát, Thị trấn Nhà Bè, Huyện Nhà Bè, TP. Hồ Chí Minh',   10.6950, 106.7390),
-(24,'Hub Cần Giờ',     'Đường Duyên Hải, Thị trấn Cần Thạnh, Huyện Cần Giờ, TP. Hồ Chí Minh',   10.4110, 106.9540);
+( 1,'Hub Quận 12',          '1 Nguyễn Văn Quá, Phường Đông Hưng Thuận, Quận 12, TP. Hồ Chí Minh',    10.8420, 106.6270),
+( 2,'Hub Gò Vấp',           '200 Quang Trung, Phường 10, Quận Gò Vấp, TP. Hồ Chí Minh',              10.8350, 106.6700),
+( 3,'Hub Tân Bình',         '364 Cộng Hòa, Phường 13, Quận Tân Bình, TP. Hồ Chí Minh',               10.8010, 106.6440),
+( 4,'Hub Thủ Đức',          '20 Võ Văn Ngân, Phường Linh Chiểu, TP. Thủ Đức, TP. Hồ Chí Minh',       10.8506, 106.7719),
+( 5,'Hub Quận 7',           '15 Nguyễn Thị Thập, Phường Tân Phong, Quận 7, TP. Hồ Chí Minh',         10.7380, 106.7150),
+( 6,'Hub Bình Thạnh',       '152 Xô Viết Nghệ Tĩnh, Phường 21, Quận Bình Thạnh, TP. Hồ Chí Minh',    10.8025, 106.7105),
+( 7,'Hub Bình Tân',         '50 Tên Lửa, Phường An Lạc A, Quận Bình Tân, TP. Hồ Chí Minh',           10.7485, 106.6135),
+( 8,'Hub Quận 10',          '280 Cách Mạng Tháng Tám, Phường 12, Quận 10, TP. Hồ Chí Minh',          10.7795, 106.6745),
+( 9,'Hub Quận 9 (Long Trường)','100 Nguyễn Duy Trinh, Phường Long Trường, TP. Thủ Đức, TP. Hồ Chí Minh', 10.8090, 106.8150);
 
 INSERT INTO delivery_hubs (name, address, latitude, longitude, phone, open_hours, note, active, created_at, updated_at)
 SELECT t.name, t.address, t.lat, t.lon, CONCAT('0933100', LPAD(t.n, 3, '0')), '6:00 – 20:00', NULL, 1, @now, @now
@@ -447,7 +217,7 @@ FROM tmp_hv_buyer t
 JOIN users u ON u.email = CONCAT('buyer', t.n, '@gmail.com') COLLATE utf8mb4_unicode_ci;
 
 INSERT INTO wallets (user_id, status, type, total_balance, frozen_balance, total_revenue_all_time, total_withdrawn, commission_wallet, cod_reserved, create_at, update_at)
-SELECT u.id, 'ACTIVE', 'BUYER', 2000000, 0, 0, 0, 0, 0, @now, @now
+SELECT u.id, 'ACTIVE', 'BUYER', 50000000, 0, 0, 0, 0, 0, @now, @now
 FROM users u WHERE u.role_id = 1;
 
 -- ------------------------------------------------------------------------------
@@ -481,7 +251,7 @@ SELECT t.email, @pwd, 3, 'ACTIVE', t.full_name, t.phone, 'TP. Hồ Chí Minh', 0
 FROM tmp_hv_ship t;
 
 INSERT INTO wallets (user_id, status, type, total_balance, frozen_balance, total_revenue_all_time, total_withdrawn, commission_wallet, cod_reserved, create_at, update_at)
-SELECT u.id, 'ACTIVE', 'SHIPPER', 2000000, 0, 0, 0, 0, 0, @now, @now
+SELECT u.id, 'ACTIVE', 'SHIPPER', 50000000, 0, 0, 0, 0, 0, @now, @now
 FROM users u JOIN tmp_hv_ship t ON u.email = t.email COLLATE utf8mb4_unicode_ci;
 
 INSERT INTO shipper_locations (order_id, shipper_id, latitude, longitude, updated_at, delivery_phase, online, last_seen_at)
@@ -527,7 +297,7 @@ JOIN (
     UNION ALL SELECT 'shop3@gmail.com', 490
 ) v ON s.email = v.email COLLATE utf8mb4_unicode_ci;
 
--- 21 đơn đã cọc = 2.890 kg (20 đơn giao tận nơi, trong đó 1 đơn xa mọi hub; 1 đơn tự đến lấy). Cỡ thùng: 15, 10 hoặc 5 kg
+-- 21 đơn đã cọc = 2.890 kg (20 đơn giao tận nơi, trong đó 1 đơn xa mọi hub; 1 đơn tự đến lấy). Cỡ thùng: 20, 15, 10 hoặc 5 kg
 DROP TEMPORARY TABLE IF EXISTS tmp_hv_po;
 CREATE TEMPORARY TABLE tmp_hv_po (
     n INT, buyer INT, method VARCHAR(10), address VARCHAR(300), ward VARCHAR(150), lat DOUBLE, lon DOUBLE, kg INT
@@ -557,13 +327,19 @@ INSERT INTO tmp_hv_po VALUES
 (21, 5,'PICKUP',  NULL, NULL, NULL, NULL, 30);
 
 INSERT INTO pre_orders
- (code, campaign_id, buyer_id, crate_size, crate_quantity, total_kg, unit_price, total_amount, deposit_amount, remaining_amount,
+ (code, campaign_id, buyer_id, crate_size, crate_quantity, crate_weights, total_kg, unit_price, total_amount, deposit_amount, remaining_amount,
   recipient_name, recipient_phone, shipping_address, shipping_latitude, shipping_longitude, fulfillment_method,
   delivery_ward, shipping_distance_km, shipping_base_fee, shipping_fee, shipping_discount_amount, retry_count,
   status, deposit_paid_at, created_at, updated_at)
 SELECT CONCAT('TEST-HV-PO-', LPAD(t.n, 2, '0')), @camp, b.id,
-       CASE WHEN t.kg % 15 = 0 THEN 'KG_15' WHEN t.kg % 10 = 0 THEN 'KG_10' ELSE 'KG_5' END,
-       t.kg DIV (CASE WHEN t.kg % 15 = 0 THEN 15 WHEN t.kg % 10 = 0 THEN 10 ELSE 5 END),
+       CASE WHEN t.kg >= 50 THEN 'KG_50' WHEN t.kg >= 20 THEN 'KG_20' WHEN t.kg >= 10 THEN 'KG_10' ELSE 'KG_5' END,
+       (t.kg DIV 50) + ((t.kg % 50) DIV 20) + (((t.kg % 50) % 20) DIV 10) + ((((t.kg % 50) % 20) % 10) DIV 5),
+       CONCAT_WS(',',
+         NULLIF(TRIM(TRAILING ',' FROM REPEAT('50,', t.kg DIV 50)), ''),
+         NULLIF(TRIM(TRAILING ',' FROM REPEAT('20,', (t.kg % 50) DIV 20)), ''),
+         NULLIF(TRIM(TRAILING ',' FROM REPEAT('10,', ((t.kg % 50) % 20) DIV 10)), ''),
+         NULLIF(TRIM(TRAILING ',' FROM REPEAT('5,', (((t.kg % 50) % 20) % 10) DIV 5)), '')
+       ),
        t.kg, 15000, 15000 * t.kg, 0, 0,
        b.full_name, b.phone_number,
        IF(t.method = 'PICKUP', CONCAT('Nhận tại ', @site_name, ': ', @site_addr), t.address),
@@ -596,9 +372,393 @@ UPDATE campaigns c
    SET c.booked_volume_kg = (SELECT COALESCE(SUM(p.total_kg), 0) FROM pre_orders p WHERE p.campaign_id = c.campaign_id)
  WHERE c.campaign_id = @camp;
 
+-- ------------------------------------------------------------------------------
+-- 7. CHIẾN DỊCH THỨ 2 ĐÃ TỚI NGÀY MỞ ĐIỂM TẬP KẾT (Thủ Đức, hôm nay gom hàng)
+-- ------------------------------------------------------------------------------
+SET @site2_name := 'Điểm tập kết Thủ Đức - Chợ Đầu Mối Nông Sản Thủ Đức';
+SET @site2_addr := '20 Võ Văn Ngân, Phường Linh Chiểu, TP. Thủ Đức, TP. Hồ Chí Minh';
+SET @site2_lat  := 10.8506;
+SET @site2_lon  := 106.7719;
+
+INSERT INTO campaigns
+ (code, title, product_name, description, category_id, season, target_volume_kg, min_threshold_kg, rescue_price_per_kg, deposit_percent,
+  publish_at, farm_cutoff_at, cutoff_at, start_date, end_date, finish_date, delivery_date,
+  collection_site_name, collection_site_address, collection_site_latitude, collection_site_longitude,
+  pickup_enabled, status, booked_volume_kg, created_by, created_at, updated_at)
+VALUES
+('TEST-HV-02', 'Giải cứu xoài cát Thủ Đức', 'Xoài cát',
+ '<p>Xoài cát chín rộ tại cụm nhà vườn Thủ Đức, đã đạt ngưỡng giải cứu. Mở điểm tập kết 2 ngày (hôm nay nhận lô gấp 2–3 ngày, ngày mai chốt phần còn lại).</p>',
+ 3, 'Vụ Đông 2026', 2000, 1000, 22000, 0.3000,
+ @now - INTERVAL 7 DAY, @now - INTERVAL 3 DAY, @now - INTERVAL 1 DAY, @today, @today + INTERVAL 1 DAY, @today + INTERVAL 4 DAY, @today + INTERVAL 1 DAY,
+ @site2_name, @site2_addr, @site2_lat, @site2_lon, 1, 'THRESHOLD_MET', 0, @admin, @now - INTERVAL 8 DAY, @now);
+
+SET @camp2 := LAST_INSERT_ID();
+UPDATE campaigns SET evaluated_at = cutoff_at, call_posted_at = publish_at, published_at = publish_at WHERE campaign_id = @camp2;
+
+-- 4 nhà vườn cụm Thủ Đức đã được chia đủ 1.200 kg với đủ 3 mức bảo quản (Gấp 2–3 ngày, Ưu tiên 3–4 ngày, Thường 5–6 ngày), chưa cân
+INSERT INTO campaign_farm_registrations
+ (campaign_id, shop_id, surplus_volume_kg, harvest_date, note, status, review_note, reviewed_at, product_name, product_image_urls,
+  proposed_price_per_kg, agreed_price_per_kg, price_committed, shelf_life_tier, allocated_volume_kg,
+  received_weight_kg, rejected_weight_kg, accepted_weight_kg, quality_passed, intake_note, intake_at,
+  payout_amount, paid_out_at, created_at, updated_at)
+SELECT @camp2, s.id, v.kg, @today - INTERVAL 1 DAY, NULL, 'APPROVED', NULL, @now - INTERVAL 3 DAY, 'Xoài cát', '',
+       22000, 22000, 1, v.tier, v.kg, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, @now - INTERVAL 5 DAY, @now
+FROM users s
+JOIN (
+    SELECT 'shop7@gmail.com' AS email, 450 AS kg, 'DAYS_2_3' AS tier
+    UNION ALL SELECT 'shop8@gmail.com', 380, 'DAYS_3_4'
+    UNION ALL SELECT 'shop9@gmail.com', 230, 'DAYS_5_6'
+    UNION ALL SELECT 'shop10@gmail.com', 140, 'DAYS_5_6'
+) v ON s.email = v.email COLLATE utf8mb4_unicode_ci;
+
+-- 10 đơn đã cọc = 1.200 kg (9 đơn giao tận nơi đều gần 5 hub + 1 đơn tự đến lấy), gắn đúng lô bảo quản
+DROP TEMPORARY TABLE IF EXISTS tmp_hv_po2;
+CREATE TEMPORARY TABLE tmp_hv_po2 (
+    n INT, buyer INT, method VARCHAR(10), address VARCHAR(300), ward VARCHAR(150), lat DOUBLE, lon DOUBLE, kg INT, shop_email VARCHAR(100)
+) DEFAULT CHARSET = utf8mb4;
+INSERT INTO tmp_hv_po2 VALUES
+( 1, 4,'DELIVERY','12 Đường số 7, Phường Linh Trung, TP. Thủ Đức, TP. Hồ Chí Minh', 'Phường Linh Trung', 10.8620,106.7760,180,'shop7@gmail.com'),
+( 2, 7,'DELIVERY','88 Phạm Văn Đồng, Phường Linh Đông, TP. Thủ Đức, TP. Hồ Chí Minh', 'Phường Linh Đông', 10.8440,106.7600,150,'shop7@gmail.com'),
+( 3, 5,'DELIVERY','1 Võ Văn Ngân, Phường Bình Thọ, TP. Thủ Đức, TP. Hồ Chí Minh', 'Phường Bình Thọ', 10.8510,106.7680,120,'shop7@gmail.com'),
+( 4, 2,'DELIVERY','208 Xô Viết Nghệ Tĩnh, Phường 21, Quận Bình Thạnh, TP. Hồ Chí Minh', 'Phường 21', 10.8040,106.7110,140,'shop8@gmail.com'),
+( 5, 1,'DELIVERY','55 Quang Trung, Phường 10, Quận Gò Vấp, TP. Hồ Chí Minh', 'Phường 10', 10.8330,106.6660,120,'shop9@gmail.com'),
+( 6, 3,'DELIVERY','101 Nguyễn Thị Thập, Phường Tân Phú, Quận 7, TP. Hồ Chí Minh', 'Phường Tân Phú', 10.7390,106.7100,150,'shop8@gmail.com'),
+( 7, 6,'DELIVERY','9 Hoàng Hoa Thám, Phường 13, Quận Tân Bình, TP. Hồ Chí Minh', 'Phường 13', 10.8030,106.6480,110,'shop9@gmail.com'),
+( 8, 8,'DELIVERY','20 Tô Ký, Phường Trung Mỹ Tây, Quận 12, TP. Hồ Chí Minh', 'Phường Trung Mỹ Tây', 10.8520,106.6200,100,'shop10@gmail.com'),
+( 9,10,'DELIVERY','100 Điện Biên Phủ, Phường 25, Quận Bình Thạnh, TP. Hồ Chí Minh', 'Phường 25', 10.8000,106.7150, 90,'shop8@gmail.com'),
+(10, 9,'PICKUP',  NULL, NULL, NULL, NULL, 40,'shop10@gmail.com');
+
+INSERT INTO pre_orders
+ (code, campaign_id, buyer_id, source_registration_id, crate_size, crate_quantity, crate_weights, total_kg, unit_price, total_amount, deposit_amount, remaining_amount,
+  recipient_name, recipient_phone, shipping_address, shipping_latitude, shipping_longitude, fulfillment_method,
+  delivery_ward, shipping_distance_km, shipping_base_fee, shipping_fee, shipping_discount_amount, retry_count,
+  status, deposit_paid_at, created_at, updated_at)
+SELECT CONCAT('TEST-HV2-PO-', LPAD(t.n, 2, '0')), @camp2, b.id, reg.registration_id,
+       CASE WHEN t.kg >= 50 THEN 'KG_50' WHEN t.kg >= 20 THEN 'KG_20' WHEN t.kg >= 10 THEN 'KG_10' ELSE 'KG_5' END,
+       (t.kg DIV 50) + ((t.kg % 50) DIV 20) + (((t.kg % 50) % 20) DIV 10) + ((((t.kg % 50) % 20) % 10) DIV 5),
+       CONCAT_WS(',',
+         NULLIF(TRIM(TRAILING ',' FROM REPEAT('50,', t.kg DIV 50)), ''),
+         NULLIF(TRIM(TRAILING ',' FROM REPEAT('20,', (t.kg % 50) DIV 20)), ''),
+         NULLIF(TRIM(TRAILING ',' FROM REPEAT('10,', ((t.kg % 50) % 20) DIV 10)), ''),
+         NULLIF(TRIM(TRAILING ',' FROM REPEAT('5,', (((t.kg % 50) % 20) % 10) DIV 5)), '')
+       ),
+       t.kg, 22000, 22000 * t.kg, 0, 0,
+       b.full_name, b.phone_number,
+       IF(t.method = 'PICKUP', CONCAT('Nhận tại ', @site2_name, ': ', @site2_addr), t.address),
+       IF(t.method = 'PICKUP', @site2_lat, t.lat), IF(t.method = 'PICKUP', @site2_lon, t.lon), t.method,
+       t.ward,
+       IF(t.method = 'PICKUP', NULL, ROUND(ST_Distance_Sphere(POINT(@site2_lon, @site2_lat), POINT(t.lon, t.lat)) / 1000 * 1.25, 1)),
+       0, 0, 0, 0,
+       'DEPOSIT_PAID', @now - INTERVAL (30 - t.n) HOUR, @now - INTERVAL (31 - t.n) HOUR, @now
+FROM tmp_hv_po2 t
+JOIN users b ON b.email = CONCAT('buyer', t.buyer, '@gmail.com') COLLATE utf8mb4_unicode_ci
+JOIN users s ON s.email = t.shop_email COLLATE utf8mb4_unicode_ci
+JOIN campaign_farm_registrations reg ON reg.campaign_id = @camp2 AND reg.shop_id = s.id;
+
+UPDATE pre_orders p
+   SET p.shipping_base_fee = CASE WHEN p.shipping_distance_km IS NULL THEN 0
+                                  WHEN p.shipping_distance_km < 5 THEN 15000 WHEN p.shipping_distance_km <= 10 THEN 20000
+                                  WHEN p.shipping_distance_km <= 20 THEN 30000 ELSE 30000 + ROUND((p.shipping_distance_km - 20) * 3000) END,
+       p.shipping_fee = IF(p.fulfillment_method = 'PICKUP' OR p.total_kg >= 50, 0, IF(p.total_kg >= 30, 50000, 70000))
+ WHERE p.campaign_id = @camp2;
+UPDATE pre_orders p
+   SET p.deposit_amount = ROUND((p.total_amount + p.shipping_fee) * 0.3),
+       p.remaining_amount = p.total_amount + p.shipping_fee - ROUND((p.total_amount + p.shipping_fee) * 0.3)
+ WHERE p.campaign_id = @camp2;
+
+INSERT INTO campaign_deposits (pre_order_id, amount, status, held_at, created_at, updated_at)
+SELECT p.pre_order_id, p.deposit_amount, 'HELD_IN_ESCROW', p.deposit_paid_at, p.created_at, p.updated_at
+FROM pre_orders p
+WHERE p.campaign_id = @camp2;
+
+UPDATE campaigns c
+   SET c.booked_volume_kg = (SELECT COALESCE(SUM(p.total_kg), 0) FROM pre_orders p WHERE p.campaign_id = c.campaign_id)
+ WHERE c.campaign_id = @camp2;
+
 -- Ví sàn đang tạm giữ đúng số tiền cọc của các đơn trên
 INSERT INTO wallets (user_id, status, type, total_balance, frozen_balance, total_revenue_all_time, total_withdrawn, commission_wallet, cod_reserved, create_at, update_at)
 SELECT @admin, 'ACTIVE', 'PLATFORM', 50000000, (SELECT COALESCE(SUM(amount), 0) FROM campaign_deposits), 0, 0, 0, 0, @now, @now;
+
+-- ------------------------------------------------------------------------------
+-- 7. CHIẾN DỊCH ĐANG MỞ BÁN (ACTIVE) ĐỂ BUYER DEMO ĐẶT TRƯỚC & CỌC NGAY
+-- ------------------------------------------------------------------------------
+INSERT INTO campaigns
+ (code, title, product_name, description, category_id, season, cover_image_url,
+  target_volume_kg, min_threshold_kg, booked_volume_kg, rescue_price_per_kg, deposit_percent,
+  publish_at, farm_cutoff_at, cutoff_at, start_date, end_date, finish_date, delivery_date,
+  collection_site_name, collection_site_address, collection_site_latitude, collection_site_longitude,
+  banner_badge, banner_cta_text, banner_headline, banner_subline, banner_theme, banner_on_home,
+  pickup_enabled, status, created_by, created_at, updated_at, published_at, call_posted_at)
+VALUES
+('TEST-HV-03', 'Giải cứu Cam sành Thủ Đức - Vụ Thu Đông', 'Cam sành',
+ '<p>Cam sành mọng nước từ các nhà vườn cụm Thủ Đức đang vào vụ rộ. Chỉ cần đặt cọc 30% bằng ví CapNong hoặc PayOS.</p>',
+ 3, 'Vụ Thu Đông 2026', 'https://images.unsplash.com/photo-1611080626919-7cf5a9dbab5b?auto=format&fit=crop&w=800&q=80',
+ 2500, 800, 0, 14000, 0.3000,
+ @now - INTERVAL 2 DAY, @now + INTERVAL 3 DAY, @now + INTERVAL 5 DAY, @today + INTERVAL 6 DAY, @today + INTERVAL 7 DAY, @today + INTERVAL 9 DAY, @today + INTERVAL 7 DAY,
+ 'Điểm tập kết Thủ Đức - 20 Võ Văn Ngân', '20 Võ Văn Ngân, Phường Linh Chiểu, TP. Thủ Đức, TP. Hồ Chí Minh', 10.8506, 106.7719,
+ 'CHỈ CỌC 30%', 'ĐẶT TRƯỚC NGAY', 'Giải cứu Cam sành Thủ Đức - Ngọt thanh chuẩn VietGAP',
+ 'Đang mở bán cho Buyer đặt trước theo thùng 5 / 10 / 15 / 20 kg.', 'EMERALD', 1,
+ 1, 'ACTIVE', @admin, @now - INTERVAL 3 DAY, @now, @now - INTERVAL 2 DAY, @now - INTERVAL 2 DAY);
+
+SET @camp3 := LAST_INSERT_ID();
+
+INSERT INTO campaign_farm_registrations
+ (campaign_id, shop_id, surplus_volume_kg, harvest_date, note, status, review_note, reviewed_at, product_name, product_image_urls,
+  proposed_price_per_kg, agreed_price_per_kg, price_committed, shelf_life_tier, allocated_volume_kg,
+  created_at, updated_at)
+SELECT @camp3, s.id, v.kg, @today + INTERVAL 5 DAY, NULL, 'APPROVED', NULL, @now - INTERVAL 2 DAY, 'Cam sành', '',
+       14000, 14000, 1, 'DAYS_5_6', v.kg, @now - INTERVAL 2 DAY, @now
+FROM users s
+JOIN (
+    SELECT 'shop7@gmail.com' AS email, 1000 AS kg
+    UNION ALL SELECT 'shop8@gmail.com', 800
+    UNION ALL SELECT 'shop9@gmail.com', 700
+) v ON s.email = v.email COLLATE utf8mb4_unicode_ci;
+
+-- ------------------------------------------------------------------------------
+-- 8. ẢNH SẢN PHẨM, COMBO, TÚI MÙ (MYSTERY BOX) VÀ VOUCHER ĐỂ DEMO ĐẦY ĐỦ LUỒNG MUA HÀNG
+-- ------------------------------------------------------------------------------
+SET @shop1 := (SELECT id FROM users WHERE email = 'shop1@gmail.com' LIMIT 1);
+
+-- Sản phẩm tồn kho thấp (2 kg) để demo Exception Case: 2 người cùng mua, A thanh toán trước -> B báo hết hàng
+INSERT INTO products (shop_id, category_id, product_name, unit, origin, selling_price, stock_quantity, description, status, updated_at, discount_percent)
+VALUES (@shop1, 3, 'Dâu tây Đà Lạt Organic (Cuối ngày)', 'kg', 'Đà Lạt', 45000, 2,
+        'Dâu tây organic giải cứu cuối ngày, số lượng giới hạn chỉ còn 2 kg để demo tranh chấp tồn kho.', 'ACTIVE', @now, 20);
+
+INSERT INTO product_images (product_id, image_url, is_primary, display_order, is_approved, is_flagged, created_at)
+SELECT p.product_id,
+       CASE
+           WHEN p.product_name LIKE '%Dâu tây%' THEN 'https://images.unsplash.com/photo-1464965911861-746a04b4bca6?auto=format&fit=crop&w=800&q=80'
+           WHEN p.category_id = 1 THEN 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80'
+           WHEN p.category_id = 2 THEN 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80'
+           ELSE 'https://images.unsplash.com/photo-1619566636858-adf3ef46400b?auto=format&fit=crop&w=800&q=80'
+       END,
+       1, 1, 1, 0, @now
+FROM products p;
+
+-- 16 Combo theo các bữa (BREAKFAST, LUNCH, DINNER, SNACK) phục vụ cả mua trực tiếp & AI Meal Plan
+SET @shop2 := (SELECT id FROM users WHERE email = 'shop2@gmail.com' LIMIT 1);
+SET @shop3 := (SELECT id FROM users WHERE email = 'shop3@gmail.com' LIMIT 1);
+SET @shop4 := (SELECT id FROM users WHERE email = 'shop4@gmail.com' LIMIT 1);
+SET @shop5 := (SELECT id FROM users WHERE email = 'shop5@gmail.com' LIMIT 1);
+SET @shop6 := (SELECT id FROM users WHERE email = 'shop6@gmail.com' LIMIT 1);
+SET @shop7 := (SELECT id FROM users WHERE email = 'shop7@gmail.com' LIMIT 1);
+SET @shop8 := (SELECT id FROM users WHERE email = 'shop8@gmail.com' LIMIT 1);
+SET @shop9 := (SELECT id FROM users WHERE email = 'shop9@gmail.com' LIMIT 1);
+SET @shop10 := (SELECT id FROM users WHERE email = 'shop10@gmail.com' LIMIT 1);
+SET @shop11 := (SELECT id FROM users WHERE email = 'shop11@gmail.com' LIMIT 1);
+
+INSERT INTO build_combos (shop_id, combo_name, price, description, type, meal_type, region, total_quantity, sold_quantity, image_url, status, cooking_suggestion) VALUES
+(@shop1,  'Combo Khoai Lang & Cải Ngọt Bữa Sáng', 55000, 'Khoai lang mật ngọt bùi kết hợp cải ngọt xanh mướt, phù hợp bữa sáng eat clean.', 'Eat Clean', 'BREAKFAST', 'MIEN_NAM', 30, 2, 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Luộc khoai lang mật ăn kèm cải ngọt luộc chấm muối mè.'),
+(@shop2,  'Combo Bí Đỏ & Khoai Tím Cơm Nhà Trưa', 68000, 'Bí đỏ hồ lô béo ngậy cùng khoai lang tím dẻo thơm cho mâm cơm trưa gia đình.', 'Cơm gia đình', 'LUNCH', 'MIEN_NAM', 25, 3, 'https://images.unsplash.com/photo-1547592166-23ac45744acd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nấu canh bí đỏ hầm xương hoặc hấp khoai lang tím.'),
+(@shop4,  'Combo Rau Muống & Cải Thìa Thanh Đạm', 45000, 'Rau xanh thu hoạch sáng sớm tại Hóc Môn, tươi giòn không thuốc bảo vệ thực vật.', 'Món Xào & Luộc', 'LUNCH', 'MIEN_NAM', 40, 5, 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Rau muống xào tỏi và cải thìa sốt dầu hào nấm đông cô.'),
+(@shop6,  'Combo Salad Xà Lách & Cà Chua Tối Nhẹ Nhàng', 62000, 'Xà lách giòn ngọt kết hợp cà chua chín mọng giúp bữa tối nhẹ bụng, giàu vitamin.', 'Salad Eat Clean', 'DINNER', 'MIEN_NAM', 25, 1, 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Trộn salad dầu giấm cùng ức gà hoặc trứng luộc.'),
+(@shop9,  'Combo Trái Cây Nhiệt Đới Giải Nhiệt', 89000, 'Xoài cát thơm ngọt kết hợp ổi nữ hoàng giòn tan, giàu vitamin C.', 'Tráng Miệng', 'SNACK', 'MIEN_NAM', 30, 4, 'https://images.unsplash.com/photo-1619566636858-adf3ef46400b?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Ăn tươi trực tiếp hoặc làm sinh tố xoài giải nhiệt.'),
+(@shop1,  'Thùng Lớn Nông Sản Gia Đình 10kg (Bulk)', 165000, 'Thùng nông sản tổng hợp 10kg gồm khoai lang mật và cải ngọt tiết kiệm 25%.', 'BULK', 'DINNER', 'MIEN_NAM', 15, 2, 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Phù hợp dự trữ cho gia đình 4 người ăn trong tuần.'),
+(@shop3,  'Combo Củ Cải & Dưa Leo Thanh Mát Sáng', 42000, 'Củ cải trắng ngọt thanh cùng dưa leo giòn mát cho bữa sáng nhẹ bụng.', 'Món Canh & Salad', 'BREAKFAST', 'MIEN_NAM', 35, 1, 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Làm salad dưa leo hoặc nấu súp củ cải trắng.'),
+(@shop7,  'Combo Cà Rốt & Rau Dền Dinh Dưỡng Sáng', 48000, 'Cà rốt giàu vitamin A kết hợp rau dền đỏ bổ máu cho cả gia đình.', 'Bồi Bổ', 'BREAKFAST', 'MIEN_NAM', 30, 2, 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nấu cháo cà rốt rau dền hoặc ép nước cà rốt buổi sáng.'),
+(@shop10, 'Combo Chanh Tươi & Rau Thơm Detox Sáng', 49000, 'Chanh không hạt mọng nước kết hợp rau thơm vườn cho thức uống detox buổi sáng.', 'Detox', 'BREAKFAST', 'MIEN_NAM', 25, 0, 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Pha nước chanh mật ong ấm hoặc ăn kèm bún phở sáng.'),
+(@shop5,  'Combo Khoai Mì & Bí Đao Cơm Quê Trưa', 39000, 'Bí đao thanh nhiệt và khoai mì bở thơm cho bữa trưa tiết kiệm.', 'Cơm gia đình', 'LUNCH', 'MIEN_NAM', 40, 3, 'https://images.unsplash.com/photo-1547592166-23ac45744acd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nấu canh bí đao tôm khô và hấp khoai mì nước cốt dừa.'),
+(@shop8,  'Combo Khoai Tây & Khổ Qua Bữa Trưa', 58000, 'Khoai tây bùi ngậy kết hợp khổ qua thanh mát giải nhiệt ngày nắng.', 'Cơm gia đình', 'LUNCH', 'MIEN_NAM', 30, 2, 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Làm khổ qua dồn thịt và khoai tây chiên áp chảo ít dầu.'),
+(@shop11, 'Combo Khoai Mật & Cải Bẹ Xanh Bữa Tối', 52000, 'Khoai lang mật ngọt dịu cùng cải bẹ xanh cay nồng nhẹ ấm bụng buổi tối.', 'Món Canh / Hấp', 'DINNER', 'MIEN_NAM', 35, 1, 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nấu canh cải bẹ xanh gừng tươi và nướng khoai lang mật.'),
+(@shop3,  'Combo Dưa Leo & Củ Cải Chua Ngọt Tối', 44000, 'Bữa tối ít calo với dưa leo tươi và củ cải trắng giòn ngọt.', 'Eat Clean', 'DINNER', 'MIEN_NAM', 30, 2, 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Trộn gỏi dưa leo củ cải hoặc luộc chấm kho quẹt.'),
+(@shop7,  'Combo Cà Rốt Ép & Rau Dền Bữa Phụ', 38000, 'Bữa xế nhẹ nhàng giàu chất xơ và beta-carotene từ vườn Thủ Đức.', 'Nước Ép / Snack', 'SNACK', 'MIEN_NAM', 30, 1, 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Ép nước cà rốt tươi uống giải khát buổi chiều.'),
+(@shop10, 'Combo Chanh Không Hạt & Thảo Mộc Chiều', 46000, 'Thức uống thanh lọc cơ thể buổi chiều từ chanh không hạt và rau thơm sạch.', 'Detox / Snack', 'SNACK', 'MIEN_NAM', 25, 1, 'https://images.unsplash.com/photo-1619566636858-adf3ef46400b?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Pha trà chanh sả mật ong giải nhiệt buổi chiều.'),
+(@shop2,  'Combo Khoai Tím & Bí Đỏ Ăn Vặt Healthy', 54000, 'Khoai lang tím hấp dẻo và bí đỏ nướng mật ong cho bữa phụ ít béo.', 'Healthy Snack', 'SNACK', 'MIEN_NAM', 25, 2, 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nướng nồi chiên không dầu hoặc hấp chín ăn xế.');
+
+-- Liên kết nguyên liệu vào product_combo để tính tồn kho động (BR-08), bỏ qua sản phẩm tồn kho thấp (< 50kg)
+INSERT INTO product_combo (combo_id, product_id, product_quantity)
+SELECT c.combo_id, p.product_id, 2
+FROM build_combos c
+JOIN products p ON p.shop_id = c.shop_id AND p.stock_quantity >= 50;
+
+-- 8 Túi mù (Mystery Boxes) đang ACTIVE
+INSERT INTO mystery_boxes (shop_id, box_type, image_url, price, description, note, is_active, total_quantity, sold_quantity) VALUES
+(@shop1, 'Túi Mù Rau Củ Hóc Môn 3kg', 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=800&q=80', 59000, 'Túi mù nông sản giải cứu gồm 2-3 loại rau củ tươi thu hoạch trong ngày tại Xuân Thới Sơn.', 'Giá trị thực tế cao hơn 30% giá bán', 1, 30, 5),
+(@shop2, 'Túi Mù Củ Quả Bồi Bổ 4kg', 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80', 75000, 'Ngẫu nhiên bí đỏ hồ lô, khoai lang tím và củ quả theo mùa từ nông trại Tân Xuân.', 'Giao trong ngày, đảm bảo tươi ngon', 1, 25, 3),
+(@shop6, 'Túi Mù Salad & Rau Tươi Vĩnh Lộc', 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80', 65000, 'Gồm xà lách, cà chua và rau ăn sống sạch chuẩn VietGAP cho gia đình.', 'Thu hoạch buổi sáng, đóng gói cẩn thận', 1, 20, 2),
+(@shop9, 'Túi Mù Trái Cây Thủ Đức 3.5kg', 'https://images.unsplash.com/photo-1553279768-865429fa0078?auto=format&fit=crop&w=800&q=80', 95000, 'Trải nghiệm túi mù trái cây vườn gồm xoài cát, ổi nữ hoàng chín cây tự nhiên.', 'Cam kết đủ cân, không dập nát', 1, 25, 6),
+(@shop3, 'Túi Mù Củ Quả Bà Điểm 3kg', 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=800&q=80', 49000, 'Túi mù gồm củ cải trắng, dưa leo và rau củ tươi cắt buổi sáng tại Hóc Môn.', 'Tiết kiệm 30% so với mua lẻ', 1, 30, 4),
+(@shop5, 'Túi Mù Nông Sản Củ Chi 5kg', 'https://images.unsplash.com/photo-1547592166-23ac45744acd?auto=format&fit=crop&w=800&q=80', 55000, 'Túi mù trọng lượng lớn gồm khoai mì, bí đao đồng quê từ vườn Củ Chi.', 'Phù hợp gia đình nấu cơm tuần', 1, 35, 5),
+(@shop7, 'Túi Mù Rau Sạch Linh Trung 3kg', 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80', 52000, 'Ngẫu nhiên rau dền, cà rốt và rau lá xanh chuẩn hữu cơ tại Thủ Đức.', 'Thu hoạch sáng sớm, giao ngay', 1, 25, 2),
+(@shop8, 'Túi Mù Củ Quả Hiệp Phú 4kg', 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80', 69000, 'Túi mù gồm khoai tây, khổ qua và củ quả giàu dinh dưỡng.', 'Đảm bảo tươi mới 100%', 1, 25, 3);
+
+-- Liên kết sản phẩm vào product_mystery (bỏ qua sản phẩm tồn kho thấp < 50kg)
+INSERT INTO product_mystery (mystery_id, product_id, product_quantity)
+SELECT m.mystery_id, p.product_id, 2
+FROM mystery_boxes m
+JOIN products p ON p.shop_id = m.shop_id AND p.stock_quantity >= 50;
+
+-- 4 Voucher mẫu để test lúc Checkout
+INSERT INTO vouchers (shop_id, voucher_code, discount_value, max_discount, min_order_value, usage_limit, used_count, per_user_limit, claim_limit, claimed_count, expiry_date, voucher_type, voucher_scope, voucher_target, active, create_at) VALUES
+(@admin, 'CAPNONG20K',  20000, 20000, 100000, 200, 0, 5, 200, 0, @now + INTERVAL 30 DAY, 'FIXED_AMOUNT',  'PLATFORM', 'ORDER',    1, @now),
+(@admin, 'FREESHIP15K', 15000, 15000,  50000, 200, 0, 5, 200, 0, @now + INTERVAL 30 DAY, 'FREE_SHIPPING', 'PLATFORM', 'SHIPPING', 1, @now),
+(@shop1, 'SHOP1GIAM10',    10, 30000,  80000, 100, 0, 3, 100, 0, @now + INTERVAL 30 DAY, 'PERCENTAGE',    'SHOP',     'ORDER',    1, @now),
+(@shop9, 'TRAICAY15K',  15000, 15000,  70000, 100, 0, 3, 100, 0, @now + INTERVAL 30 DAY, 'FIXED_AMOUNT',  'SHOP',     'ORDER',    1, @now),
+(@admin, 'GIAM10K',     10000, 10000,      0, 500, 0, 5, 500, 0, @now + INTERVAL 30 DAY, 'FIXED_AMOUNT',  'PLATFORM', 'ORDER',    1, @now),
+(@admin, 'FREESHIP20K', 20000, 20000,      0, 500, 0, 5, 500, 0, @now + INTERVAL 30 DAY, 'FREE_SHIPPING', 'PLATFORM', 'SHIPPING', 1, @now),
+(@shop2, 'SHOP2GIAM10K',10000, 10000,  30000, 200, 0, 5, 200, 0, @now + INTERVAL 30 DAY, 'FIXED_AMOUNT',  'SHOP',     'ORDER',    1, @now),
+(@admin, 'SAN5K',        5000,  null,  50000, 500, 0, 5, 500, 0, @now + INTERVAL 30 DAY, 'FIXED_AMOUNT',  'PLATFORM', 'ORDER',    1, @now),
+(@admin, 'SAN10K',      10000,  null, 100000, 500, 0, 5, 500, 0, @now + INTERVAL 30 DAY, 'FIXED_AMOUNT',  'PLATFORM', 'ORDER',    1, @now),
+(@admin, 'SANSHIP10K',  10000,  null, 100000, 500, 0, 5, 500, 0, @now + INTERVAL 30 DAY, 'FREE_SHIPPING', 'PLATFORM', 'SHIPPING', 1, @now),
+(@admin, 'WELCOME15K',  15000,  null,      0, 500, 0, 5, 500, 0, @now + INTERVAL 30 DAY, 'FIXED_AMOUNT',  'WELCOME',  'ORDER',    1, @now),
+(@admin, 'SHIPCO10K',   10000,  null, 100000, 500, 0, 5, 500, 0, @now + INTERVAL 30 DAY, 'FIXED_AMOUNT',  'PLATFORM', 'SHIPPING', 1, @now),
+(@admin, 'SHIP50PT',       50, 10000, 100000, 500, 0, 5, 500, 0, @now + INTERVAL 30 DAY, 'PERCENTAGE',    'PLATFORM', 'SHIPPING', 1, @now);
+
+-- Cấp sẵn toàn bộ voucher vào ví voucher của tất cả Buyer (role_id = 1) để áp dụng ngay khi thanh toán
+INSERT INTO voucher_users (user_id, voucher_id, quantity, quantity_used, claim_at)
+SELECT u.id, v.voucher_id, 5, 0, @now
+FROM users u
+CROSS JOIN vouchers v
+WHERE u.role_id = 1 AND v.active = 1;
+
+-- ------------------------------------------------------------------------------
+-- 9. ĐƠN HÀNG BÁN LẺ, ĐÁNH GIÁ, DINH DƯỠNG AI, BLOGS & THÔNG BÁO (MERGE TỪ sep.sql)
+-- ------------------------------------------------------------------------------
+SET @buyer1 := (SELECT id FROM users WHERE email = 'buyer1@gmail.com' LIMIT 1);
+SET @buyer2 := (SELECT id FROM users WHERE email = 'buyer2@gmail.com' LIMIT 1);
+SET @giaohang1 := (SELECT id FROM users WHERE email = 'giaohang1@gmail.com' LIMIT 1);
+
+SET @b1_name := (SELECT full_name FROM users WHERE id = @buyer1 LIMIT 1);
+SET @b1_phone := (SELECT phone_number FROM users WHERE id = @buyer1 LIMIT 1);
+SET @b1_addr := (SELECT address FROM saved_addresses WHERE user_id = @buyer1 LIMIT 1);
+SET @b1_lat := (SELECT latitude FROM saved_addresses WHERE user_id = @buyer1 LIMIT 1);
+SET @b1_lng := (SELECT longitude FROM saved_addresses WHERE user_id = @buyer1 LIMIT 1);
+
+SET @b2_name := (SELECT full_name FROM users WHERE id = @buyer2 LIMIT 1);
+SET @b2_phone := (SELECT phone_number FROM users WHERE id = @buyer2 LIMIT 1);
+SET @b2_addr := (SELECT address FROM saved_addresses WHERE user_id = @buyer2 LIMIT 1);
+SET @b2_lat := (SELECT latitude FROM saved_addresses WHERE user_id = @buyer2 LIMIT 1);
+SET @b2_lng := (SELECT longitude FROM saved_addresses WHERE user_id = @buyer2 LIMIT 1);
+
+SET @s1_lat := (SELECT lat FROM tmp_hv_shop WHERE n = 1 LIMIT 1);
+SET @s1_lng := (SELECT lon FROM tmp_hv_shop WHERE n = 1 LIMIT 1);
+SET @s7_lat := (SELECT lat FROM tmp_hv_shop WHERE n = 7 LIMIT 1);
+SET @s7_lng := (SELECT lon FROM tmp_hv_shop WHERE n = 7 LIMIT 1);
+SET @s9_lat := (SELECT lat FROM tmp_hv_shop WHERE n = 9 LIMIT 1);
+SET @s9_lng := (SELECT lon FROM tmp_hv_shop WHERE n = 9 LIMIT 1);
+
+SET @p_s1_1 := (SELECT product_id FROM products WHERE shop_id = @shop1 AND stock_quantity >= 50 ORDER BY product_id LIMIT 1);
+SET @p_s1_2 := (SELECT product_id FROM products WHERE shop_id = @shop1 AND stock_quantity >= 50 ORDER BY product_id LIMIT 1, 1);
+SET @p_s7_1 := (SELECT product_id FROM products WHERE shop_id = @shop7 ORDER BY product_id LIMIT 1);
+SET @p_s9_1 := (SELECT product_id FROM products WHERE shop_id = @shop9 ORDER BY product_id LIMIT 1);
+SET @combo_s1 := (SELECT combo_id FROM build_combos WHERE shop_id = @shop1 ORDER BY combo_id LIMIT 1);
+SET @box_s1 := (SELECT mystery_id FROM mystery_boxes WHERE shop_id = @shop1 ORDER BY mystery_id LIMIT 1);
+
+-- 9.1 Đơn hàng bán lẻ mẫu (đủ luồng Farmer -> Shipper giaohang1@gmail.com -> Buyer)
+-- Đơn 1: PENDING (COD) - Shop 1 -> Test Farmer xác nhận đơn
+INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, created_at)
+VALUES (@buyer1, @shop1, NULL, 18000, @b1_name, @b1_phone, @b1_addr, 'Giao rau củ tươi buổi sáng', 'PENDING', 80000, 'COD', 0, 0, @b1_lat, @b1_lng, @s1_lat, @s1_lng, DATE_SUB(@now, INTERVAL 1 HOUR));
+SET @ord_pending := LAST_INSERT_ID();
+INSERT INTO order_details (order_id, product_id, quantity, unit_price, item_type) VALUES
+(@ord_pending, @p_s1_1, 2, 22000, 'PRODUCT'),
+(@ord_pending, @p_s1_2, 1, 18000, 'PRODUCT');
+
+-- Đơn 2: CONFIRMED (PAYOS) - Shop 1 -> Test Farmer bấm Sẵn sàng giao (READY)
+INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, created_at)
+VALUES (@buyer1, @shop1, NULL, 18000, @b1_name, @b1_phone, @b1_addr, 'Đơn PayOS chờ đóng gói', 'CONFIRMED', 77000, 'PAYOS', 0, 0, @b1_lat, @b1_lng, @s1_lat, @s1_lng, DATE_SUB(@now, INTERVAL 45 MINUTE));
+SET @ord_confirmed := LAST_INSERT_ID();
+INSERT INTO order_details (order_id, mystery_id, quantity, unit_price, item_type) VALUES
+(@ord_confirmed, @box_s1, 1, 59000, 'MYSTERY_BOX');
+
+-- Đơn 3: READY (COD) - Shop 7 -> Có sẵn ở tab Đơn mới cho Shipper nhận đơn & ký quỹ COD
+INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, ready_at, created_at)
+VALUES (@buyer2, @shop7, NULL, 25000, @b2_name, @b2_phone, @b2_addr, 'Đơn COD sẵn sàng chờ tài xế nhận', 'READY', 88000, 'COD', 0, 0, @b2_lat, @b2_lng, @s7_lat, @s7_lng, DATE_SUB(@now, INTERVAL 10 MINUTE), DATE_SUB(@now, INTERVAL 30 MINUTE));
+SET @ord_ready_cod := LAST_INSERT_ID();
+INSERT INTO order_details (order_id, product_id, quantity, unit_price, item_type) VALUES
+(@ord_ready_cod, @p_s7_1, 3, 21000, 'PRODUCT');
+
+-- Đơn 4: SHIPPING (PAYOS) - Đã gán giaohang1@gmail.com -> Có sẵn ở tab Đang giao để mở Map, Fake GPS, lấy hàng & giao hàng
+INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, created_at)
+VALUES (@buyer1, @shop1, @giaohang1, 18000, @b1_name, @b1_phone, @b1_addr, 'Gọi trước khi đến 10 phút', 'SHIPPING', 95000, 'PAYOS', 0, 0, @b1_lat, @b1_lng, @s1_lat, @s1_lng, DATE_SUB(@now, INTERVAL 25 MINUTE));
+SET @ord_shipping := LAST_INSERT_ID();
+INSERT INTO order_details (order_id, product_id, mystery_id, combo_id, quantity, unit_price, item_type) VALUES
+(@ord_shipping, @p_s1_1, NULL, NULL, 1, 22000, 'PRODUCT'),
+(@ord_shipping, NULL, NULL, @combo_s1, 1, 55000, 'BUILD_COMBO');
+
+UPDATE shipper_locations SET order_id = @ord_shipping, delivery_phase = 'TO_SHOP', online = 1, last_seen_at = @now WHERE shipper_id = @giaohang1;
+
+-- Đơn 5: DELIVERED (COD) - giaohang1@gmail.com đã giao -> Hiện trong Thu nhập, Lịch sử & cho Buyer test Đánh giá / Hoàn trả
+INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, cod_amount, cod_reserved_amount, cod_settled, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, delivered_at, shipper_paid_at, rescued_weight, created_at)
+VALUES (@buyer1, @shop9, @giaohang1, 25000, @b1_name, @b1_phone, @b1_addr, 'Giao hàng thành công', 'DELIVERED', 130000, 130000, 0, 1, 'COD', 0, 0, @b1_lat, @b1_lng, @s9_lat, @s9_lng, DATE_SUB(@now, INTERVAL 1 DAY), DATE_SUB(@now, INTERVAL 1 DAY), 3.00, DATE_SUB(@now, INTERVAL 1 DAY));
+SET @ord_deliv_1 := LAST_INSERT_ID();
+INSERT INTO order_details (order_id, product_id, quantity, unit_price, item_type) VALUES
+(@ord_deliv_1, @p_s9_1, 3, 35000, 'PRODUCT');
+SET @od_deliv_1 := LAST_INSERT_ID();
+
+-- Đơn 6: COMPLETED (PAYOS) - giaohang1@gmail.com đã hoàn tất -> Có dữ liệu Thu nhập & Ví tiền
+INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, delivered_at, completed_at, settled_at, shipper_paid_at, rescued_weight, created_at)
+VALUES (@buyer2, @shop1, @giaohang1, 18000, @b2_name, @b2_phone, @b2_addr, 'Để ở bàn lễ tân', 'COMPLETED', 84000, 'PAYOS', 0, 0, @b2_lat, @b2_lng, @s1_lat, @s1_lng, DATE_SUB(@now, INTERVAL 2 DAY), DATE_SUB(@now, INTERVAL 2 DAY), DATE_SUB(@now, INTERVAL 2 DAY), DATE_SUB(@now, INTERVAL 2 DAY), 3.00, DATE_SUB(@now, INTERVAL 2 DAY));
+SET @ord_comp_1 := LAST_INSERT_ID();
+INSERT INTO order_details (order_id, product_id, quantity, unit_price, item_type) VALUES
+(@ord_comp_1, @p_s1_1, 3, 22000, 'PRODUCT');
+SET @od_comp_1 := LAST_INSERT_ID();
+
+-- Biến động ví mẫu cho Shipper giaohang1@gmail.com (cước đơn đã giao)
+SET @w_gh1 := (SELECT wallet_id FROM wallets WHERE user_id = @giaohang1 LIMIT 1);
+INSERT INTO wallet_transactions (wallet_id, order_id, type, amount, balance_after, frozen_after, description, created_at) VALUES
+(@w_gh1, @ord_deliv_1, 'SHIPPER_INCOME', 24250.00, 50024250.00, 0.00, CONCAT('Cước giao đơn #', @ord_deliv_1, ' (đã trừ 3% phí sàn)'), DATE_SUB(@now, INTERVAL 1 DAY)),
+(@w_gh1, @ord_comp_1,  'SHIPPER_INCOME', 17460.00, 50041710.00, 0.00, CONCAT('Cước giao đơn #', @ord_comp_1,  ' (đã trừ 3% phí sàn)'), DATE_SUB(@now, INTERVAL 2 DAY));
+UPDATE wallets SET total_balance = 50041710.00, total_revenue_all_time = 41710.00 WHERE wallet_id = @w_gh1;
+
+-- 9.2 Đánh giá mẫu (Reviews)
+INSERT INTO reviews (buyer_id, shop_id, order_detail_id, product_id, rating_star, comment, create_at, reply_from_shop) VALUES
+(@buyer1, @shop9, @od_deliv_1, @p_s9_1, 5, 'Xoài cát chín cây ngọt thơm, đóng gói cẩn thận và giao rất nhanh!', DATE_SUB(@now, INTERVAL 12 HOUR), 'Cảm ơn bạn đã ủng hộ Vườn Trái Cây Bình Thọ ạ!'),
+(@buyer2, @shop1, @od_comp_1, @p_s1_1, 5, 'Khoai lang mật dẻo ngọt tự nhiên, sẽ tiếp tục đặt giải cứu cùng CapNong.', DATE_SUB(@now, INTERVAL 1 DAY), NULL);
+
+-- 9.3 Dinh dưỡng, Dị ứng & Bệnh lý (phục vụ AI Meal Plan & cảnh báo)
+INSERT INTO nutrition_info (product_id, calories, protein_g, carbs_g, fat_g)
+SELECT p.product_id,
+       CASE
+           WHEN p.category_id = 1 THEN 22.0
+           WHEN p.category_id = 2 THEN 78.0
+           ELSE 52.0
+       END,
+       CASE
+           WHEN p.category_id = 1 THEN 2.2
+           WHEN p.category_id = 2 THEN 1.8
+           ELSE 0.9
+       END,
+       CASE
+           WHEN p.category_id = 1 THEN 3.8
+           WHEN p.category_id = 2 THEN 17.5
+           ELSE 12.8
+       END,
+       0.3
+FROM products p;
+
+INSERT INTO allergens (name) VALUES
+('Đậu nành'), ('Hạt sen'), ('Nấm các loại'), ('Trái cây có múi (Cam/Bưởi)'), ('Cà chua / Họ cà');
+
+INSERT INTO health_conditions (name) VALUES
+('Tiểu đường'), ('Cao huyết áp'), ('Dạ dày / Trào ngược'), ('Giảm cân / Eat Clean');
+
+SET @al_citrus := (SELECT id FROM allergens WHERE name LIKE 'Trái cây có múi%' LIMIT 1);
+SET @hc_eatclean := (SELECT id FROM health_conditions WHERE name LIKE 'Giảm cân%' LIMIT 1);
+INSERT IGNORE INTO user_allergies (buyer_id, allergen_id) VALUES (@buyer1, @al_citrus);
+INSERT IGNORE INTO user_health_conditions (buyer_id, condition_id) VALUES (@buyer1, @hc_eatclean);
+
+-- 9.4 Kiến thức Chatbot & Chuyện nhà nông (Blogs)
+INSERT INTO bot_knowledge (type, title, content, keywords, active) VALUES
+('GUIDE', 'Hướng dẫn mua nông sản giải cứu', 'Chọn sản phẩm hoặc Chiến dịch giải cứu trên CapNong, thêm vào giỏ và thanh toán qua PayOS, Ví CapNong hoặc COD.', 'mua hàng, giải cứu, thanh toán, cod, payos', 1),
+('GUIDE', 'Chính sách giao hàng & đồng kiểm', 'Đơn bán lẻ giao trong ngày bằng Shipper nội thành TP.HCM; đơn chiến dịch gom hàng về 5 Hub trọng điểm để tối ưu cước.', 'giao hàng, ship, hub, chiến dịch, shipper', 1),
+('POLICY', 'Chính sách hoàn trả hàng tươi sống', 'Nếu nông sản dập nát hoặc hư hỏng khi nhận, Buyer gửi yêu cầu hoàn trả kèm ảnh/video trong vòng 24 giờ.', 'hoàn trả, đổi trả, khiếu nại, hoàn tiền', 1);
+
+INSERT INTO blogs (shop_id, title, content, picture_url, create_at, status, category, views) VALUES
+(@shop1, 'Khoai lang mật Hóc Môn và câu chuyện giữ vụ của bà con Xuân Thới', 'Những củ khoai lang mật dẻo ngọt đôi khi không đều kích thước nhưng giữ nguyên độ ngọt tự nhiên. Nhờ CapNong kết nối trực tiếp từ vườn đến bàn ăn, nông dân tiêu thụ ổn định và giảm lãng phí sau thu hoạch.', 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=900&auto=format&fit=crop', DATE_SUB(@now, INTERVAL 1 DAY), 'PUBLISHED', 'STORY', 385),
+(@shop9, 'Mùa xoài cát & ổi nữ hoàng Thủ Đức: Tươi giòn trong 24 giờ', 'Nông sản được thu hái vào sáng sớm, phân loại tại vườn và vận chuyển theo tuyến Hub giúp giữ trọn hương vị tươi ngon đến tay người tiêu dùng TP.HCM.', 'https://images.unsplash.com/photo-1619566636858-adf3ef46400b?w=900&auto=format&fit=crop', DATE_SUB(@now, INTERVAL 2 DAY), 'PUBLISHED', 'STORY', 290),
+(@shop7, 'Mẹo bảo quản rau củ hữu cơ tươi lâu suốt cả tuần', 'Không rửa rau trước khi cho vào ngăn mát, bọc giấy thấm ẩm và tách riêng trái cây sinh khí ethylene như chuối, xoài để rau giữ độ giòn lâu nhất.', 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=900&auto=format&fit=crop', DATE_SUB(@now, INTERVAL 3 DAY), 'PUBLISHED', 'CAM_NANG', 215);
+
+-- 9.5 Thông báo mẫu cho Buyer & Shipper
+INSERT INTO notifications (admin_id, title, message, evidence, create_at, receiver_type) VALUES
+(@admin, CONCAT('Đơn hàng #', @ord_deliv_1, ' đã giao thành công'), 'Đơn hàng nông sản của bạn đã được giao hoàn tất bởi tài xế. Hãy kiểm tra và gửi đánh giá nhé!', NULL, DATE_SUB(@now, INTERVAL 30 MINUTE), 'BUYER'),
+(@admin, CONCAT('Tài xế đang giao đơn #', @ord_shipping), 'Shipper đang trên đường đến nhà vườn lấy đơn hàng của bạn. Mở bản đồ để theo dõi hành trình realtime.', NULL, DATE_SUB(@now, INTERVAL 15 MINUTE), 'BUYER'),
+(@admin, CONCAT('Bạn đang nhận đơn #', @ord_shipping), 'Đơn hàng đang chờ lấy tại Nhà vườn. Mở tab Đang giao hoặc Bản đồ để dẫn đường và đối soát mã đơn.', NULL, DATE_SUB(@now, INTERVAL 15 MINUTE), 'SHIPPER');
+SET @n1 := LAST_INSERT_ID();
+INSERT INTO user_notifications (user_id, notification_id, is_read, is_deleted) VALUES
+(@buyer1, @n1, 0, 0),
+(@buyer1, @n1 + 1, 0, 0),
+(@giaohang1, @n1 + 2, 0, 0);
 
 DROP TEMPORARY TABLE IF EXISTS tmp_hv_shop;
 DROP TEMPORARY TABLE IF EXISTS tmp_hv_product;
@@ -606,13 +766,19 @@ DROP TEMPORARY TABLE IF EXISTS tmp_hv_hub;
 DROP TEMPORARY TABLE IF EXISTS tmp_hv_buyer;
 DROP TEMPORARY TABLE IF EXISTS tmp_hv_ship;
 DROP TEMPORARY TABLE IF EXISTS tmp_hv_po;
+DROP TEMPORARY TABLE IF EXISTS tmp_hv_po2;
 
 SET SQL_SAFE_UPDATES = @old_safe;
 
--- Kết quả mong đợi: 24 hub, 12 shop, 10 người mua, 13 tài xế / shipper, 1 chiến dịch 21 đơn 2.890 kg
+-- Kết quả mong đợi: 5 hub, 12 shop, 10 người mua, 13 tài xế / shipper, 2 chiến dịch gom hàng (21 đơn 2.890 kg + 10 đơn 1.200 kg), 6 combo, 4 túi mù, voucher
 SELECT (SELECT COUNT(*) FROM delivery_hubs) AS so_hub,
        (SELECT COUNT(*) FROM users WHERE role_id = 2) AS so_shop,
        (SELECT COUNT(*) FROM users WHERE role_id = 1) AS so_nguoi_mua,
        (SELECT COUNT(*) FROM users WHERE role_id = 3) AS so_tai_xe,
+       (SELECT COUNT(*) FROM build_combos) AS so_combo,
+       (SELECT COUNT(*) FROM mystery_boxes) AS so_tui_mu,
+       (SELECT COUNT(*) FROM vouchers) AS so_voucher,
+       (SELECT COUNT(*) FROM campaigns) AS so_chien_dich,
        (SELECT COUNT(*) FROM pre_orders) AS so_don,
-       (SELECT booked_volume_kg FROM campaigns WHERE code = 'TEST-HV-01') AS tong_kg;
+       (SELECT booked_volume_kg FROM campaigns WHERE code = 'TEST-HV-01') AS tong_kg_cd1,
+       (SELECT booked_volume_kg FROM campaigns WHERE code = 'TEST-HV-02') AS tong_kg_cd2;

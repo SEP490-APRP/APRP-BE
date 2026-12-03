@@ -20,7 +20,7 @@ public interface OrderService {
     OrderResponse markOrderAsConfirmed(int orderId);
     OrderResponse markOrderAsReady(int orderId);
     OrderResponse markOrderAsShipping(int orderId);
-    OrderResponse markOrderAsPickedUp(int orderId);
+    OrderResponse markOrderAsPickedUp(int orderId, com.sang.be_capnong.dto.request.DeliverOrderRequest request);
     /** Shipper giao thành công, bắt buộc ảnh bằng chứng */
     OrderResponse markOrderAsDelivered(int orderId, com.sang.be_capnong.dto.request.DeliverOrderRequest request);
     OrderResponse markOrderAsCancelled(int orderId);

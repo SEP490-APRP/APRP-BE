@@ -143,7 +143,7 @@ public class CampaignServiceImpl implements CampaignService {
     }
 
     private static final java.util.Set<String> BANNER_MODES = java.util.Set.of("AUTO", "IMAGE");
-    private static final java.util.Set<String> BANNER_THEMES = java.util.Set.of("ORANGE", "GREEN", "RED");
+    private static final java.util.Set<String> BANNER_THEMES = java.util.Set.of("ORANGE", "GREEN", "RED", "CLEAN", "RIBBON");
 
     @Override
     @Transactional
@@ -617,6 +617,7 @@ public class CampaignServiceImpl implements CampaignService {
                 .totalKg(p.getTotalKg())
                 .crateKg(p.getCrateSize().getKg())
                 .crateQuantity(p.getCrateQuantity())
+                .crateWeights(com.sang.be_capnong.util.CrateSplitter.decodeWeights(p.getCrateWeights(), p.getCrateSize(), p.getCrateQuantity()))
                 .productName(info.getSourceProductName())
                 .farmName(info.getSourceShopName())
                 .harvestDate(info.getSourceHarvestDate())
@@ -809,8 +810,11 @@ public class CampaignServiceImpl implements CampaignService {
         for (PreOrder p : unpacked) {
             Integer canServe = keep.get(p.getPreOrderId());
             if (canServe == null) continue;
-            BigDecimal crateKg = p.getCrateSize().kgDecimal();
-            removedKg = removedKg.add(crateKg.multiply(BigDecimal.valueOf(p.getCrateQuantity() - canServe)));
+            List<Integer> weights = com.sang.be_capnong.util.CrateSplitter.decodeWeights(p.getCrateWeights(), p.getCrateSize(), p.getCrateQuantity());
+            List<Integer> keptWeights = weights.subList(0, Math.min(canServe, weights.size()));
+            BigDecimal newKg = com.sang.be_capnong.util.CrateSplitter.sumKg(keptWeights);
+            BigDecimal oldKg = p.getTotalKg() != null ? p.getTotalKg() : com.sang.be_capnong.util.CrateSplitter.sumKg(weights);
+            removedKg = removedKg.add(oldKg.subtract(newKg).max(BigDecimal.ZERO));
             CampaignDeposit d = depositRepository.findByPreOrderIdForUpdate(p.getPreOrderId()).orElse(null);
             if (canServe == 0) {
                 // Không còn hàng cho đơn này: huỷ và hoàn toàn bộ cọc
@@ -835,7 +839,6 @@ public class CampaignServiceImpl implements CampaignService {
             }
             // Giao được một phần: giảm số thùng, tính lại tiền, hoàn phần cọc dư
             int oldQty = p.getCrateQuantity();
-            BigDecimal newKg = crateKg.multiply(BigDecimal.valueOf(canServe));
             BigDecimal newTotal = p.getUnitPrice().multiply(newKg).setScale(0, RoundingMode.HALF_UP);
             // Thiếu hàng không phải lỗi người mua: giữ nguyên phí giao dù số kg giảm xuống mốc phí cao hơn
             BigDecimal newDeposit = depositOf(newTotal, nz(p.getShippingFee()), c.getDepositPercent());
@@ -847,7 +850,9 @@ public class CampaignServiceImpl implements CampaignService {
                 depositRepository.save(d);
             }
             if (p.getOriginalCrateQuantity() == null) p.setOriginalCrateQuantity(oldQty);
-            p.setCrateQuantity(canServe);
+            p.setCrateQuantity(keptWeights.size());
+            p.setCrateWeights(com.sang.be_capnong.util.CrateSplitter.encodeWeights(keptWeights));
+            p.setCrateSize(com.sang.be_capnong.util.CrateSplitter.primarySize(keptWeights));
             p.setTotalKg(scale2(newKg));
             p.setTotalAmount(newTotal);
             p.setDepositAmount(newDeposit);
@@ -910,7 +915,9 @@ public class CampaignServiceImpl implements CampaignService {
         BigDecimal available = acceptedVolume(campaignId).subtract(nz(preOrderRepository.sumKgByStatuses(campaignId, PACKED_STATUSES)));
         return com.sang.be_capnong.service.campaign.ShortfallPlanner.plan(unpacked.stream()
                 .map(p -> new com.sang.be_capnong.service.campaign.ShortfallPlanner.Demand(
-                        p.getPreOrderId(), p.getCrateSize().kgDecimal(), p.getCrateQuantity(), p.getDepositPaidAt()))
+                        p.getPreOrderId(),
+                        com.sang.be_capnong.util.CrateSplitter.decodeWeights(p.getCrateWeights(), p.getCrateSize(), p.getCrateQuantity()),
+                        p.getCrateSize().kgDecimal(), p.getCrateQuantity(), p.getDepositPaidAt()))
                 .toList(), available);
     }
 
@@ -955,11 +962,13 @@ public class CampaignServiceImpl implements CampaignService {
     public PreOrderResponse createPreOrder(int campaignId, PreOrderCreateRequest request) {
         User buyer = currentUser();
         boolean pickup = request != null && CampaignShippingCalculator.PICKUP.equalsIgnoreCase(request.getFulfillmentMethod());
+        List<Integer> crateWeights = null;
         if (request != null && request.getTotalKg() != null) {
             com.sang.be_capnong.util.CrateSplitter.Split split = com.sang.be_capnong.util.CrateSplitter.split(request.getTotalKg())
                     .orElseThrow(() -> new AppException(ErrorCode.PRE_ORDER_KG_INVALID));
             request.setCrateSize(split.size());
             request.setCrateQuantity(split.quantity());
+            crateWeights = split.weights();
         }
         if (request == null || request.getCrateSize() == null || request.getCrateQuantity() == null
                 || request.getCrateQuantity() < 1 || (!pickup && isBlank(request.getShippingAddress()))
@@ -968,6 +977,9 @@ public class CampaignServiceImpl implements CampaignService {
         }
         if (!request.getCrateSize().buyerSelectable()) {
             throw new AppException(ErrorCode.PRE_ORDER_CRATE_SIZE_NOT_ALLOWED);
+        }
+        if (crateWeights == null) {
+            crateWeights = com.sang.be_capnong.util.CrateSplitter.decodeWeights(null, request.getCrateSize(), request.getCrateQuantity());
         }
         Campaign c = lockCampaign(campaignId);
         if (pickup && !CampaignShippingCalculator.pickupEnabled(c)) {
@@ -979,7 +991,7 @@ public class CampaignServiceImpl implements CampaignService {
             throw new AppException(ErrorCode.CAMPAIGN_CUTOFF_PASSED);
         }
 
-        BigDecimal totalKg = request.getCrateSize().kgDecimal().multiply(BigDecimal.valueOf(request.getCrateQuantity()));
+        BigDecimal totalKg = com.sang.be_capnong.util.CrateSplitter.sumKg(crateWeights);
         if (totalKg.compareTo(remainingVolumeForBooking(c)) > 0) {
             throw new AppException(ErrorCode.CAMPAIGN_VOLUME_EXCEEDED);
         }
@@ -1001,6 +1013,7 @@ public class CampaignServiceImpl implements CampaignService {
                 .buyer(buyer)
                 .crateSize(request.getCrateSize())
                 .crateQuantity(request.getCrateQuantity())
+                .crateWeights(com.sang.be_capnong.util.CrateSplitter.encodeWeights(crateWeights))
                 .totalKg(scale2(totalKg))
                 .unitPrice(c.getRescuePricePerKg())
                 .totalAmount(total)
@@ -1157,12 +1170,18 @@ public class CampaignServiceImpl implements CampaignService {
         if (!isRole(shop, "SHOP") || shop.getStatus() != UserStatus.ACTIVE || Boolean.FALSE.equals(shop.getShopActive())) {
             throw new AppException(ErrorCode.CAMPAIGN_SHOP_NOT_VERIFIED);
         }
-        if (request == null || request.getSurplusVolumeKg() == null || request.getSurplusVolumeKg().signum() <= 0
-                || request.getHarvestDate() == null) {
+        if (request == null || request.getSurplusVolumeKg() == null || request.getSurplusVolumeKg().signum() <= 0) {
             throw new AppException(ErrorCode.CAMPAIGN_REGISTRATION_INVALID);
         }
         Campaign c = lockCampaign(campaignId);
         boolean topUp = topUpOpen(c);
+        if (topUp) {
+            if (request.getHarvestDate() == null) request.setHarvestDate(LocalDate.now());
+            if (request.getShelfLifeTier() == null) request.setShelfLifeTier(ShelfLifeTier.DAYS_3_4);
+        }
+        if (request.getHarvestDate() == null) {
+            throw new AppException(ErrorCode.CAMPAIGN_REGISTRATION_INVALID);
+        }
         boolean open = (c.getStatus() == CampaignStatus.DRAFT && c.getCallPostedAt() != null)
                 || c.getStatus() == CampaignStatus.ACTIVE || topUp;
         if (!open) {
@@ -1937,8 +1956,11 @@ public class CampaignServiceImpl implements CampaignService {
         int canServe = Math.max(0, oldQty - issueCrates);
         Campaign c = p.getCampaign();
         CampaignDeposit d = depositRepository.findByPreOrderIdForUpdate(p.getPreOrderId()).orElse(null);
-        BigDecimal crateKg = p.getCrateSize().kgDecimal();
-        BigDecimal removedKg = crateKg.multiply(BigDecimal.valueOf(oldQty - canServe));
+        List<Integer> weights = com.sang.be_capnong.util.CrateSplitter.decodeWeights(p.getCrateWeights(), p.getCrateSize(), oldQty);
+        List<Integer> keptWeights = weights.subList(0, Math.min(canServe, weights.size()));
+        BigDecimal newKg = com.sang.be_capnong.util.CrateSplitter.sumKg(keptWeights);
+        BigDecimal oldKg = p.getTotalKg() != null ? p.getTotalKg() : com.sang.be_capnong.util.CrateSplitter.sumKg(weights);
+        BigDecimal removedKg = oldKg.subtract(newKg).max(BigDecimal.ZERO);
 
         if (canServe == 0) {
             // Hư hỏng / thiếu toàn bộ: huỷ đơn và hoàn toàn bộ cọc
@@ -1967,10 +1989,13 @@ public class CampaignServiceImpl implements CampaignService {
             notify(p.getBuyer(), "Đơn đặt trước bị huỷ do hàng hư hỏng khi vận chuyển",
                     "Đơn " + p.getCode() + " bị hư hỏng / thiếu toàn bộ khi vận chuyển tới hub " + hub.getName()
                             + noteSuffix(p.getHubIssueNote()) + ". " + plain(refund) + "đ tiền cọc đã được hoàn vào ví CapNong của bạn.");
+            BigDecimal deducted = deductDriverDamage(c, p, removedKg);
             User driver = hubTripService.driverOf(c.getCampaignId(), preOrderId);
             if (driver != null) {
-                notify(driver, "Hub đã huỷ đơn do hư hỏng toàn bộ",
-                        "Đơn " + p.getCode() + " tại hub " + hub.getName() + " đã huỷ do hư hỏng / thiếu " + issueCrates + " thùng.");
+                notify(driver, "Trừ tiền thiếu/hư hàng tại hub",
+                        "Đơn " + p.getCode() + " tại hub " + hub.getName() + " đã huỷ do thiếu/hư toàn bộ " + issueCrates + " thùng ("
+                                + plain(removedKg) + " kg × " + plain(p.getUnitPrice()) + "đ/kg)" + noteSuffix(p.getHubIssueNote())
+                                + (deducted.signum() > 0 ? ". Hệ thống đã trừ " + plain(deducted) + "đ từ tiền ký quỹ/ví của bạn." : "."));
             }
             if (p.getShipper() != null) {
                 if (p.getCodReservedAmount() != null) {
@@ -1986,7 +2011,6 @@ public class CampaignServiceImpl implements CampaignService {
         }
 
         // Nhận một phần: giảm số thùng, tính lại tiền, hoàn phần cọc dư vào ví
-        BigDecimal newKg = crateKg.multiply(BigDecimal.valueOf(canServe));
         BigDecimal newTotal = p.getUnitPrice().multiply(newKg).setScale(0, RoundingMode.HALF_UP);
         BigDecimal newDeposit = depositOf(newTotal, nz(p.getShippingFee()), c.getDepositPercent());
         BigDecimal refund = p.getDepositAmount().subtract(newDeposit).max(BigDecimal.ZERO);
@@ -1997,7 +2021,9 @@ public class CampaignServiceImpl implements CampaignService {
             depositRepository.save(d);
         }
         if (p.getOriginalCrateQuantity() == null) p.setOriginalCrateQuantity(oldQty);
-        p.setCrateQuantity(canServe);
+        p.setCrateQuantity(keptWeights.size());
+        p.setCrateWeights(com.sang.be_capnong.util.CrateSplitter.encodeWeights(keptWeights));
+        p.setCrateSize(com.sang.be_capnong.util.CrateSplitter.primarySize(keptWeights));
         p.setTotalKg(scale2(newKg));
         p.setTotalAmount(newTotal);
         p.setDepositAmount(newDeposit);
@@ -2021,10 +2047,14 @@ public class CampaignServiceImpl implements CampaignService {
                         + plain(newKg) + " kg) do hư/thiếu " + issueCrates + " thùng tại hub " + hub.getName()
                         + noteSuffix(p.getHubIssueNote()) + ". " + plain(refund) + "đ tiền cọc dư đã hoàn vào ví CapNong. Khi nhận hàng bạn trả "
                         + plain(p.getRemainingAmount()) + "đ.");
+        BigDecimal deducted = deductDriverDamage(c, p, removedKg);
         User driver = hubTripService.driverOf(c.getCampaignId(), preOrderId);
         if (driver != null) {
-            notify(driver, "Hub đã chốt nhận thực tế",
-                    "Đơn " + p.getCode() + " tại hub " + hub.getName() + " đã chốt nhận " + canServe + "/" + oldQty + " thùng (trừ " + issueCrates + " thùng hư/thiếu).");
+            notify(driver, "Trừ tiền thiếu/hư hàng tại hub",
+                    "Đơn " + p.getCode() + " tại hub " + hub.getName() + " chốt nhận " + canServe + "/" + oldQty + " thùng (thiếu/hư "
+                            + issueCrates + " thùng = " + plain(removedKg) + " kg × " + plain(p.getUnitPrice()) + "đ/kg)"
+                            + noteSuffix(p.getHubIssueNote())
+                            + (deducted.signum() > 0 ? ". Hệ thống đã trừ " + plain(deducted) + "đ từ tiền ký quỹ/ví của bạn." : "."));
         }
         if (p.getShipper() != null) {
             notify(p.getShipper(), "Hub đã nhận hàng, mời bạn tới lấy",
@@ -2032,6 +2062,18 @@ public class CampaignServiceImpl implements CampaignService {
         }
         hubTripService.tryFinishTripOnHubReceived(c.getCampaignId(), hubId);
         return toPreOrderResponse(p);
+    }
+
+    /** Trừ tiền bồi thường hàng thiếu/hư từ ký quỹ/ví tài xế xe tải trước khi giải ngân chuyến */
+    private BigDecimal deductDriverDamage(Campaign c, PreOrder p, BigDecimal removedKg) {
+        if (removedKg == null || removedKg.signum() <= 0) return BigDecimal.ZERO;
+        BigDecimal damageAmount = nz(p.getUnitPrice()).multiply(removedKg).setScale(0, RoundingMode.HALF_UP);
+        if (damageAmount.signum() <= 0) return BigDecimal.ZERO;
+        com.sang.be_capnong.entity.HubTrip trip = hubTripService.tripOfOrder(c.getCampaignId(), p.getPreOrderId());
+        if (trip == null || trip.getDriver() == null || trip.getPaidAt() != null) return BigDecimal.ZERO;
+        escrowService.deductDriverTripDamage(trip, p, damageAmount);
+        hubTripService.recordDamagePenalty(trip.getTripId(), p.getPreOrderId(), damageAmount);
+        return damageAmount;
     }
 
     @Override
@@ -2547,9 +2589,10 @@ public class CampaignServiceImpl implements CampaignService {
         registrationRepository.findByCampaign_CampaignIdAndStatusOrderByCreatedAtAsc(campaignId, FarmRegistrationStatus.APPROVED).stream()
                 .map(CampaignFarmRegistration::getShop).filter(Objects::nonNull)
                 .collect(java.util.stream.Collectors.toMap(User::getId, u -> u, (a, b) -> a, java.util.LinkedHashMap::new))
-                .values().forEach(u -> notify(u, "Chiến dịch cần bổ sung hàng",
-                        "Chiến dịch \"" + c.getTitle() + "\" còn thiếu " + plain(need)
-                                + " kg đạt chuẩn để giao cho người mua. Bạn có thể đăng ký thêm lô để bổ sung."));
+                .values().forEach(u -> notify(u, "Cần bổ sung hàng gấp trong ngày",
+                        "Chiến dịch \"" + c.getTitle() + "\" đang thiếu " + plain(need)
+                                + " kg đạt chuẩn tại " + nvl(c.getCollectionSiteName(), "điểm tập kết")
+                                + ". Nếu bạn gom được hàng giao gấp trong hôm nay, hãy vào Kênh Nhà Vườn báo số kg để admin duyệt ngay."));
         return toCampaignResponse(c);
     }
 
@@ -3015,6 +3058,7 @@ public class CampaignServiceImpl implements CampaignService {
                 .crateSize(p.getCrateSize().name())
                 .crateKg(p.getCrateSize().getKg())
                 .crateQuantity(p.getCrateQuantity())
+                .crateWeights(com.sang.be_capnong.util.CrateSplitter.decodeWeights(p.getCrateWeights(), p.getCrateSize(), p.getCrateQuantity()))
                 .totalKg(p.getTotalKg())
                 .unitPrice(p.getUnitPrice())
                 .totalAmount(p.getTotalAmount())
