@@ -135,67 +135,145 @@ public class BuildPlanServiceImpl implements BuildPlanService {
         }
 
         List<com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption> scenarios = new ArrayList<>();
-        if (!isFeasible || hasPortionWarning || hasStockShortage) {
-            // Scenario 1: Tối ưu 2 bữa chính (Trưa & Tối), bữa sáng tự túc
-            int optMeals = days * 2;
-            int optCombos = optMeals * combosPerMeal;
-            BigDecimal optCost = BigDecimal.valueOf(Math.round(optCombos * avgPrice));
-            scenarios.add(com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption.builder()
-                    .scenarioId("OPTIMIZE_MEALS")
-                    .scenarioKey("OPTIMIZE_MEALS")
-                    .title("Tối ưu 2 bữa chính (Trưa & Tối)")
-                    .description("Lên thực đơn cho bữa Trưa và Tối đầy đủ món canh/xào, bữa sáng gia đình tự túc nhẹ nhàng.")
-                    .estimatedCost(optCost)
-                    .adjustedDays(days)
-                    .suggestedDays(days)
-                    .adjustedPeople(people)
-                    .adjustedMealTypes(List.of("LUNCH", "DINNER"))
-                    .suggestedMealTypes(List.of("LUNCH", "DINNER"))
-                    .adjustedBudget(optCost)
-                    .suggestedBudget(optCost)
-                    .build());
+        if ((!isFeasible || hasPortionWarning || hasStockShortage) && !allActiveCombos.isEmpty()) {
+            List<MealType> requestedMeals = (request.getMealTypes() != null && !request.getMealTypes().isEmpty())
+                    ? request.getMealTypes()
+                    : List.of(MealType.BREAKFAST, MealType.LUNCH, MealType.DINNER);
+            List<String> currentMealTypeNames = requestedMeals.stream().map(Enum::name).toList();
+            String singleMainMeal = requestedMeals.contains(MealType.DINNER)
+                    ? "DINNER"
+                    : requestedMeals.contains(MealType.LUNCH)
+                    ? "LUNCH"
+                    : requestedMeals.get(0).name();
 
-            // Scenario 2: Rút ngắn số ngày cho vừa ngân sách
-            int reducedDays = budget != null && budget.compareTo(BigDecimal.ZERO) > 0
-                    ? Math.max(2, (int) Math.floor(budget.doubleValue() / (mealsPerDay * combosPerMeal * avgPrice)))
-                    : 3;
-            if (reducedDays >= days) reducedDays = Math.max(2, days - 2);
-            int reducedCombos = reducedDays * mealsPerDay * combosPerMeal;
-            BigDecimal reducedCost = BigDecimal.valueOf(Math.round(reducedCombos * avgPrice));
-            List<String> currentMealTypeNames = request.getMealTypes() != null
-                    ? request.getMealTypes().stream().map(Enum::name).toList()
-                    : List.of("BREAKFAST", "LUNCH", "DINNER");
+            if (hasBudgetWarning || hasStockShortage) {
+                // Scenario 1: Giảm số bữa/ngày (chỉ gợi ý nếu đang chọn >= 2 bữa)
+                if (mealsPerDay >= 3) {
+                    int optCombos = days * 2 * combosPerMeal;
+                    BigDecimal optCost = BigDecimal.valueOf(Math.round(optCombos * avgPrice));
+                    scenarios.add(com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption.builder()
+                            .scenarioId("OPTIMIZE_MEALS")
+                            .scenarioKey("OPTIMIZE_MEALS")
+                            .title("Tối ưu 2 bữa chính (Trưa & Tối)")
+                            .description("Lên thực đơn cho bữa Trưa và Tối đầy đủ món canh/xào, bữa sáng gia đình tự túc nhẹ nhàng.")
+                            .estimatedCost(optCost)
+                            .adjustedDays(days)
+                            .suggestedDays(days)
+                            .adjustedPeople(people)
+                            .adjustedMealTypes(List.of("LUNCH", "DINNER"))
+                            .suggestedMealTypes(List.of("LUNCH", "DINNER"))
+                            .adjustedBudget(optCost)
+                            .suggestedBudget(optCost)
+                            .build());
+                } else if (mealsPerDay == 2) {
+                    int optCombos = days * combosPerMeal;
+                    BigDecimal optCost = BigDecimal.valueOf(Math.round(optCombos * avgPrice));
+                    String mealLabel = "DINNER".equals(singleMainMeal) ? "Bữa Tối" : "LUNCH".equals(singleMainMeal) ? "Bữa Trưa" : "Bữa Sáng";
+                    scenarios.add(com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption.builder()
+                            .scenarioId("OPTIMIZE_MEALS")
+                            .scenarioKey("OPTIMIZE_MEALS")
+                            .title("Tối ưu còn 1 bữa chính (" + mealLabel + ")")
+                            .description(String.format("Tập trung 1 bữa chính mỗi ngày trong %d ngày để vừa ngân sách và đảm bảo đủ nguyên liệu tươi.", days))
+                            .estimatedCost(optCost)
+                            .adjustedDays(days)
+                            .suggestedDays(days)
+                            .adjustedPeople(people)
+                            .adjustedMealTypes(List.of(singleMainMeal))
+                            .suggestedMealTypes(List.of(singleMainMeal))
+                            .adjustedBudget(optCost)
+                            .suggestedBudget(optCost)
+                            .build());
+                }
 
-            scenarios.add(com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption.builder()
-                    .scenarioId("REDUCE_DAYS")
-                    .scenarioKey("REDUCE_DAYS")
-                    .title("Rút ngắn còn " + reducedDays + " ngày trọn vẹn")
-                    .description(String.format("Giữ trọn vẹn %d bữa/ngày với thực đơn tươi ngon chuẩn ngân sách của bạn.", mealsPerDay))
-                    .estimatedCost(reducedCost)
-                    .adjustedDays(reducedDays)
-                    .suggestedDays(reducedDays)
-                    .adjustedPeople(people)
-                    .adjustedMealTypes(currentMealTypeNames)
-                    .suggestedMealTypes(currentMealTypeNames)
-                    .adjustedBudget(reducedCost)
-                    .suggestedBudget(reducedCost)
-                    .build());
+                // Scenario 2: Rút ngắn số ngày (chỉ hợp lệ khi days > 1)
+                if (days > 1) {
+                    int reducedDays = days - 1;
+                    if (hasBudgetWarning && budget != null && budget.compareTo(BigDecimal.ZERO) > 0) {
+                        int byBudget = (int) Math.floor(budget.doubleValue() / (mealsPerDay * combosPerMeal * avgPrice));
+                        reducedDays = Math.max(1, Math.min(days - 1, byBudget));
+                    }
+                    if (hasStockShortage) {
+                        int byStock = Math.max(1, allActiveCombos.size() / Math.max(1, mealsPerDay * combosPerMeal));
+                        reducedDays = Math.min(reducedDays, byStock);
+                    }
+                    if (reducedDays >= 1 && reducedDays < days) {
+                        int reducedCombos = reducedDays * mealsPerDay * combosPerMeal;
+                        BigDecimal reducedCost = BigDecimal.valueOf(Math.round(reducedCombos * avgPrice));
+                        scenarios.add(com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption.builder()
+                                .scenarioId("REDUCE_DAYS")
+                                .scenarioKey("REDUCE_DAYS")
+                                .title("Rút ngắn còn " + reducedDays + " ngày trọn vẹn")
+                                .description(String.format("Giữ trọn vẹn %d bữa/ngày trong %d ngày để phù hợp với %s.",
+                                        mealsPerDay, reducedDays, hasBudgetWarning ? "ngân sách hiện tại" : "lượng combo sẵn có trong kho"))
+                                .estimatedCost(reducedCost)
+                                .adjustedDays(reducedDays)
+                                .suggestedDays(reducedDays)
+                                .adjustedPeople(people)
+                                .adjustedMealTypes(currentMealTypeNames)
+                                .suggestedMealTypes(currentMealTypeNames)
+                                .adjustedBudget(reducedCost)
+                                .suggestedBudget(reducedCost)
+                                .build());
+                    }
+                }
 
-            // Scenario 3: Giữ nguyên số ngày và nâng ngân sách lên mức thực tế
-            scenarios.add(com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption.builder()
-                    .scenarioId("REALISTIC_BUDGET")
-                    .scenarioKey("REALISTIC_BUDGET")
-                    .title(String.format("Giữ đủ %d ngày theo chi phí thực tế", days))
-                    .description("Điều chỉnh ngân sách lên mức tiêu chuẩn để cả nhà có thực đơn phong phú, đa dạng món mỗi ngày.")
-                    .estimatedCost(estimatedStandardCost)
-                    .adjustedDays(days)
-                    .suggestedDays(days)
-                    .adjustedPeople(people)
-                    .adjustedMealTypes(currentMealTypeNames)
-                    .suggestedMealTypes(currentMealTypeNames)
-                    .adjustedBudget(estimatedStandardCost)
-                    .suggestedBudget(estimatedStandardCost)
-                    .build());
+                // Scenario 3: Giữ nguyên số ngày và nâng ngân sách lên mức thực tế (chỉ khi thiếu ngân sách và kho đủ)
+                if (hasBudgetWarning && !hasStockShortage) {
+                    scenarios.add(com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption.builder()
+                            .scenarioId("REALISTIC_BUDGET")
+                            .scenarioKey("REALISTIC_BUDGET")
+                            .title(String.format("Giữ đủ %d ngày theo chi phí thực tế", days))
+                            .description(String.format("Điều chỉnh ngân sách lên %,dđ theo giá nông sản thực tế để cả nhà có thực đơn đầy đủ %d bữa/ngày.",
+                                    estimatedStandardCost.longValue(), mealsPerDay))
+                            .estimatedCost(estimatedStandardCost)
+                            .adjustedDays(days)
+                            .suggestedDays(days)
+                            .adjustedPeople(people)
+                            .adjustedMealTypes(currentMealTypeNames)
+                            .suggestedMealTypes(currentMealTypeNames)
+                            .adjustedBudget(estimatedStandardCost)
+                            .suggestedBudget(estimatedStandardCost)
+                            .build());
+                }
+            } else if (hasPortionWarning) {
+                // Chỉ cảnh báo khẩu phần (1–2 người), ngân sách & kho đều đủ
+                if (mealsPerDay >= 2) {
+                    int singleMealCombos = days * combosPerMeal;
+                    BigDecimal singleMealCost = BigDecimal.valueOf(Math.round(singleMealCombos * avgPrice));
+                    scenarios.add(com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption.builder()
+                            .scenarioId("OPTIMIZE_MEALS")
+                            .scenarioKey("OPTIMIZE_MEALS")
+                            .title("Gom 1 combo/ngày (chia nấu 2 bữa Trưa & Tối)")
+                            .description(String.format("Mỗi combo đủ cho 3–4 người. Với %d người, bạn chỉ cần đặt 1 combo/ngày để chia làm 2 bữa, vừa tránh dư thừa vừa tiết kiệm ~50%%.", people))
+                            .estimatedCost(singleMealCost)
+                            .adjustedDays(days)
+                            .suggestedDays(days)
+                            .adjustedPeople(people)
+                            .adjustedMealTypes(List.of(singleMainMeal))
+                            .suggestedMealTypes(List.of(singleMainMeal))
+                            .adjustedBudget(singleMealCost)
+                            .suggestedBudget(singleMealCost)
+                            .build());
+                }
+                if (mealsPerDay >= 3) {
+                    int twoMealCombos = days * 2 * combosPerMeal;
+                    BigDecimal twoMealCost = BigDecimal.valueOf(Math.round(twoMealCombos * avgPrice));
+                    scenarios.add(com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption.builder()
+                            .scenarioId("OPTIMIZE_TWO_MEALS")
+                            .scenarioKey("OPTIMIZE_TWO_MEALS")
+                            .title("Tối ưu 2 bữa chính (Trưa & Tối)")
+                            .description("Lên thực đơn cho bữa Trưa và Tối, bữa sáng gia đình tự túc nhẹ nhàng.")
+                            .estimatedCost(twoMealCost)
+                            .adjustedDays(days)
+                            .suggestedDays(days)
+                            .adjustedPeople(people)
+                            .adjustedMealTypes(List.of("LUNCH", "DINNER"))
+                            .suggestedMealTypes(List.of("LUNCH", "DINNER"))
+                            .adjustedBudget(twoMealCost)
+                            .suggestedBudget(twoMealCost)
+                            .build());
+                }
+            }
         }
 
         return com.sang.be_capnong.dto.response.PlanPreCheckResponse.builder()
