@@ -87,6 +87,19 @@ public class CampaignScheduler {
         }
     }
 
+    /** Chiến dịch đang giao hàng: tự động hoàn tất & chi trả khi mọi đơn đã giao và xử lý xong */
+    @Scheduled(fixedDelayString = "${capnong.scheduler.campaign-complete-delay-ms:60000}", initialDelay = 65000)
+    public void autoCompleteCampaigns() {
+        for (Campaign c : campaignRepository.findTop100ByStatusOrderByCampaignIdAsc(CampaignStatus.FULFILLING)) {
+            try {
+                campaignService.completeCampaign(c.getCampaignId());
+                log.info("[CampaignScheduler] Auto-completed campaign {}", c.getCode());
+            } catch (Exception ignored) {
+                // Chưa đủ điều kiện hoàn tất (còn đơn đang giao / còn khiếu nại / chưa hết hạn báo hư)
+            }
+        }
+    }
+
     /** Lời mời cùng đề xuất chiến dịch quá 72 giờ không trả lời -> hết hạn */
     @Scheduled(fixedDelayString = "${capnong.scheduler.proposal-invite-expire-delay-ms:300000}", initialDelay = 60000)
     public void expireProposalInvites() {
