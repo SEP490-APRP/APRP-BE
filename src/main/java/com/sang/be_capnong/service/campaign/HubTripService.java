@@ -399,7 +399,7 @@ public class HubTripService {
                         "Đơn " + o.getCode() + " đã tới hub " + s.getHubName() + " và đang chờ shipper giao tới bạn.", campaignId);
             }
         }
-        notifyAdmins("Hàng tới hub, chờ xác nhận", nameOf(t.getDriver()) + " (Xe " + t.getTripNo() + ") đã giao hàng tới hub "
+        notifyHubAndSystemAdmins(s.getHubId(), "Hàng tới hub, chờ xác nhận", nameOf(t.getDriver()) + " (Xe " + t.getTripNo() + ") đã giao hàng tới hub "
                 + s.getHubName() + ". Mở Điểm trung chuyển để xác nhận đã nhận hàng.", campaignId);
     }
 
@@ -634,8 +634,24 @@ public class HubTripService {
     }
 
     private void notifyAdmins(String title, String message, int campaignId) {
-        for (User admin : userRepository.findByRole_NameInAndStatus(List.of("ADMIN"), UserStatus.ACTIVE)) {
+        for (User admin : userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", UserStatus.ACTIVE)) {
             notify(admin, title, message, campaignId);
+        }
+    }
+
+    /** Gửi thông báo cho Admin tổng và các Admin khu vực phụ trách đúng hubId */
+    private void notifyHubAndSystemAdmins(Integer hubId, String title, String message, int campaignId) {
+        java.util.LinkedHashMap<Integer, User> recipients = new java.util.LinkedHashMap<>();
+        for (User admin : userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", UserStatus.ACTIVE)) {
+            recipients.put(admin.getId(), admin);
+        }
+        if (hubId != null) {
+            for (User hubAdmin : userRepository.findByRole_NameAndStatusAndManagedHub_HubId("ADMIN", UserStatus.ACTIVE, hubId)) {
+                recipients.put(hubAdmin.getId(), hubAdmin);
+            }
+        }
+        for (User target : recipients.values()) {
+            notify(target, title, message, campaignId);
         }
     }
 

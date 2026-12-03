@@ -103,6 +103,11 @@ public class User {
     @JoinColumn(name = "role_id")
     Role role;
 
+    /** Null = Admin tổng (toàn quyền). Khác null = Admin khu vực / trực hub, chỉ thao tác trên hub này. */
+    @ManyToOne(fetch = FetchType.EAGER)
+    @JoinColumn(name = "managed_hub_id")
+    DeliveryHub managedHub;
+
     @OneToMany(mappedBy = "user")
     @JsonIgnore
     List<Wallet> wallets;

@@ -1412,7 +1412,7 @@ public class WalletServiceImpl implements WalletService {
 
     private Wallet getPlatformWalletEntity() {
         return walletRepository.findFirstByType(TYPE_PLATFORM).orElseGet(() -> {
-            User admin = userRepository.findByRole_NameIn(List.of("ADMIN")).stream()
+            User admin = userRepository.findByRole_NameAndManagedHubIsNull("ADMIN").stream()
                     .min(Comparator.comparingInt(User::getId))
                     .orElseThrow(() -> new AppException(ErrorCode.PLATFORM_WALLET_OWNER_MISSING));
             return getOrCreateWallet(admin, TYPE_PLATFORM);

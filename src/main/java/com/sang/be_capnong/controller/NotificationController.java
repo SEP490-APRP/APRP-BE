@@ -4,6 +4,7 @@ import com.sang.be_capnong.dto.request.NotificationRequest;
 import com.sang.be_capnong.dto.response.ApiResponse;
 import com.sang.be_capnong.dto.response.NotificationResponse;
 import com.sang.be_capnong.dto.response.PageResponse;
+import com.sang.be_capnong.service.AdminScopeService;
 import com.sang.be_capnong.service.NotificationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -24,6 +25,7 @@ import java.util.List;
 public class NotificationController {
 
     NotificationService notificationService;
+    AdminScopeService adminScopeService;
 
     // =====================================================================
     // ADMIN: GỬI THÔNG BÁO CHO CÁC NHÓM
@@ -32,6 +34,7 @@ public class NotificationController {
     @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Admin gửi thông báo", description = "Gửi thông báo tới các nhóm đối tượng (BUYER, SHOP, SHIPPER) hoặc tất cả.")
     public ApiResponse<Void> adminSendToGroups(@Valid @RequestBody NotificationRequest request) {
+        adminScopeService.requireSystemAdmin();
         notificationService.createNotificationForGroups(request);
         return ApiResponse.<Void>builder()
                 .message("Gửi thông báo thành công đến các nhóm: " + String.join(", ", request.getReceiverTypes()))
@@ -81,6 +84,7 @@ public class NotificationController {
     @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Admin xem toàn bộ lịch sử thông báo", description = "Lấy toàn bộ thông báo hệ thống đã phát hành.")
     public ApiResponse<List<NotificationResponse>> getAllNotifications() {
+        adminScopeService.requireSystemAdmin();
         List<NotificationResponse> notifications = notificationService.getAllNotifications();
         return ApiResponse.<List<NotificationResponse>>builder()
                 .result(notifications)
@@ -97,6 +101,7 @@ public class NotificationController {
             @RequestParam(name = "role", required = false) String role,
             @RequestParam(name = "keyword", required = false) String keyword
     ) {
+        adminScopeService.requireSystemAdmin();
         PageResponse<NotificationResponse> pageResponse = notificationService.getAllNotificationsPaged(page, size, role, keyword);
         return ApiResponse.<PageResponse<NotificationResponse>>builder()
                 .result(pageResponse)

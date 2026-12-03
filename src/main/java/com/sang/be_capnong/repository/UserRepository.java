@@ -48,4 +48,12 @@ public interface UserRepository extends JpaRepository<User, Integer> {
             + "and (lower(u.shopName) like lower(concat('%', :q, '%')) or lower(u.fullName) like lower(concat('%', :q, '%')) "
             + "or u.phoneNumber like concat('%', :q, '%')) order by u.shopName")
     List<User> searchActiveShops(@Param("q") String q, org.springframework.data.domain.Pageable pageable);
+
+    List<User> findByRole_NameAndManagedHubIsNull(String roleName);
+    List<User> findByRole_NameAndStatusAndManagedHubIsNull(String roleName, UserStatus status);
+    Page<User> findByRole_NameAndStatusAndManagedHubIsNullOrderByIdAsc(String roleName, UserStatus status, Pageable pageable);
+    Page<User> findByRole_NameAndManagedHubIsNullOrderByIdAsc(String roleName, Pageable pageable);
+    List<User> findByRole_NameAndStatusAndManagedHub_HubId(String roleName, UserStatus status, int hubId);
+    List<User> findByRole_NameAndManagedHubIsNotNullOrderByCreateAtDesc(String roleName);
+    List<User> findByRole_NameAndManagedHub_HubIdOrderByCreateAtDesc(String roleName, int hubId);
 }

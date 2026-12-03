@@ -1,11 +1,16 @@
 package com.sang.be_capnong.controller;
 
 import com.sang.be_capnong.dto.request.hub.DeliveryHubRequest;
+import com.sang.be_capnong.dto.request.hub.HubManagerCreateRequest;
+import com.sang.be_capnong.dto.request.hub.HubManagerUpdateRequest;
 import com.sang.be_capnong.dto.response.ApiResponse;
 import com.sang.be_capnong.dto.response.hub.DeliveryHubResponse;
+import com.sang.be_capnong.dto.response.hub.HubManagerResponse;
 import com.sang.be_capnong.service.campaign.DeliveryHubService;
+import com.sang.be_capnong.service.campaign.HubManagerService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
@@ -22,6 +27,7 @@ import java.util.List;
 public class AdminDeliveryHubController {
 
     DeliveryHubService hubService;
+    HubManagerService hubManagerService;
     com.sang.be_capnong.service.CampaignService campaignService;
 
     @Operation(summary = "Danh sách hub (kể cả hub đã ngưng)")
@@ -89,5 +95,26 @@ public class AdminDeliveryHubController {
     @PreAuthorize("hasRole('ADMIN')")
     public ApiResponse<DeliveryHubResponse> deactivate(@PathVariable int id) {
         return ApiResponse.<DeliveryHubResponse>builder().result(hubService.deactivate(id)).build();
+    }
+
+    @Operation(summary = "Danh sách tài khoản Admin khu vực / trực hub (Admin tổng)")
+    @GetMapping("/managers")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<List<HubManagerResponse>> listManagers(@RequestParam(required = false) Integer hubId) {
+        return ApiResponse.<List<HubManagerResponse>>builder().result(hubManagerService.list(hubId)).build();
+    }
+
+    @Operation(summary = "Tạo tài khoản Admin khu vực / trực hub (Admin tổng)")
+    @PostMapping("/managers")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<HubManagerResponse> createManager(@RequestBody @Valid HubManagerCreateRequest request) {
+        return ApiResponse.<HubManagerResponse>builder().result(hubManagerService.create(request)).build();
+    }
+
+    @Operation(summary = "Cập nhật hub phụ trách hoặc khoá/mở tài khoản Admin hub (Admin tổng)")
+    @PutMapping("/managers/{userId}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<HubManagerResponse> updateManager(@PathVariable int userId, @RequestBody @Valid HubManagerUpdateRequest request) {
+        return ApiResponse.<HubManagerResponse>builder().result(hubManagerService.update(userId, request)).build();
     }
 }

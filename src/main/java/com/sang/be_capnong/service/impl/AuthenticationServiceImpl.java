@@ -216,6 +216,14 @@ public class AuthenticationServiceImpl implements AuthenticationService {
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new AppException(ErrorCode.UNAUTHENTICATED));
 
+        if (user.getStatus() == UserStatus.INACTIVE) {
+            throw new AppException(ErrorCode.USER_NOT_ACTIVE);
+        }
+        if (user.getStatus() == UserStatus.PENDING) {
+            throw new AppException(ErrorCode.USER_PENDING_APPROVAL);
+        }
+        validateUserNotLocked(user);
+
         // 🔥 revoke token cũ
         invalidatedTokenRepository.save(
                 InvalidatedToken.builder()

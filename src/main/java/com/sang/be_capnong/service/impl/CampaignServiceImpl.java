@@ -77,6 +77,7 @@ public class CampaignServiceImpl implements CampaignService {
     private final PayOS payOS;
     private final com.sang.be_capnong.service.campaign.DeliveryHubService hubService;
     private final com.sang.be_capnong.service.campaign.HubTripService hubTripService;
+    private final com.sang.be_capnong.service.AdminScopeService adminScopeService;
     private final RoleRepository roleRepository;
     private final org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
 
@@ -319,7 +320,7 @@ public class CampaignServiceImpl implements CampaignService {
             c.setAutoPublishFailedAt(now);
             c.setUpdatedAt(now);
             campaignRepository.save(c);
-            for (User admin : userRepository.findByRole_NameInAndStatus(List.of("ADMIN"), UserStatus.ACTIVE)) {
+            for (User admin : userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", UserStatus.ACTIVE)) {
                 notify(admin, "Chưa tự đăng được chiến dịch " + c.getCode(),
                         "Đến giờ đăng bài chiến dịch \"" + c.getTitle() + "\" nhưng chưa đăng được: "
                                 + e.getErrorCode().getMessage() + ". Hãy xử lý rồi bấm đăng lời kêu gọi thủ công.");
@@ -350,7 +351,7 @@ public class CampaignServiceImpl implements CampaignService {
         log.info("[Campaign] {} farm cutoff unmet: contributed {} < min {}", c.getCode(), contributed, c.getMinThresholdKg());
         // Huỷ: lô nhà vườn chuyển "Huỷ theo chiến dịch" + báo từng shop; đơn đặt trước (nếu đã mở bán) được hoàn cọc
         cancelAndRefund(c, reason);
-        for (User admin : userRepository.findByRole_NameInAndStatus(List.of("ADMIN"), UserStatus.ACTIVE)) {
+        for (User admin : userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", UserStatus.ACTIVE)) {
             notify(admin, "Chiến dịch " + c.getCode() + " tự huỷ",
                     "Chiến dịch \"" + c.getTitle() + "\" đã tự huỷ: " + reason + ".");
         }
@@ -577,6 +578,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional
     public List<PreOrderResponse> getHubOrders(int hubId) {
+        adminScopeService.requireCanAccessHub(hubId);
         hubService.find(hubId);
         java.util.Map<Integer, java.util.Set<Integer>> onTheWay = new java.util.HashMap<>();
         java.util.Map<Integer, Freshness> fresh = new java.util.HashMap<>();
@@ -1862,6 +1864,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional
     public int receiveAtHub(int hubId, com.sang.be_capnong.dto.request.campaign.PreOrderBatchRequest request) {
+        adminScopeService.requireCanAccessHub(hubId);
         com.sang.be_capnong.entity.DeliveryHub hub = hubService.find(hubId);
         if (request == null || request.getPreOrderIds() == null || request.getPreOrderIds().isEmpty()) {
             throw new AppException(ErrorCode.PRE_ORDER_BATCH_INVALID);
@@ -1895,6 +1898,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional
     public PreOrderResponse reportHubIssue(int hubId, int preOrderId, com.sang.be_capnong.dto.request.hub.HubIssueRequest request) {
+        adminScopeService.requireCanAccessHub(hubId);
         com.sang.be_capnong.entity.DeliveryHub hub = hubService.find(hubId);
         PreOrder p = lockPreOrder(preOrderId);
         requireAtHub(p, hubId);
@@ -1919,6 +1923,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional
     public PreOrderResponse confirmHubIssue(int hubId, int preOrderId) {
+        adminScopeService.requireCanAccessHub(hubId);
         com.sang.be_capnong.entity.DeliveryHub hub = hubService.find(hubId);
         PreOrder p = lockPreOrder(preOrderId);
         requireAtHub(p, hubId);
@@ -2032,6 +2037,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional
     public PreOrderResponse clearHubIssue(int hubId, int preOrderId) {
+        adminScopeService.requireCanAccessHub(hubId);
         com.sang.be_capnong.entity.DeliveryHub hub = hubService.find(hubId);
         PreOrder p = lockPreOrder(preOrderId);
         requireAtHub(p, hubId);
@@ -2751,7 +2757,7 @@ public class CampaignServiceImpl implements CampaignService {
 
     private void notifyAdmins(String title, String message, Integer campaignId) {
         try {
-            for (User admin : userRepository.findByRole_NameInAndStatus(List.of("ADMIN"), UserStatus.ACTIVE)) {
+            for (User admin : userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", UserStatus.ACTIVE)) {
                 notificationService.sendNotificationToUser(admin, title, message, "CAMPAIGN_ISSUE", campaignId);
             }
         } catch (Exception e) {

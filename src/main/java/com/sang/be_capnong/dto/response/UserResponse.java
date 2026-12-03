@@ -26,6 +26,10 @@ public class UserResponse {
     UserStatus status;
     RoleResponse role;
 
+    // ===== ADMIN HUB SCOPE =====
+    Integer managedHubId;
+    String managedHubName;
+
     // ===== SHOP FIELDS =====
     String shopName;
     Boolean shopActive;

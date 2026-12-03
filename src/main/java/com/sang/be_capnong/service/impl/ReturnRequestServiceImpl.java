@@ -308,7 +308,7 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
             // Gửi thông báo đến toàn bộ Admin để vào phân xử khiếu nại
             try {
                 String shopName = returnRequest.getShop() != null ? returnRequest.getShop().getShopName() : "Nhà vườn";
-                List<User> admins = userRepository.findByRole_NameIn(List.of("ADMIN", "ROLE_ADMIN"));
+                List<User> admins = userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", com.sang.be_capnong.enums.UserStatus.ACTIVE);
                 for (User admin : admins) {
                     notificationService.sendNotificationToUser(
                             admin,
@@ -619,7 +619,7 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
             try {
                 Order ord = returnRequest.getOrderDetail() != null ? returnRequest.getOrderDetail().getOrder() : null;
                 Integer ordId = ord != null ? ord.getOrderId() : null;
-                List<User> admins = userRepository.findByRole_NameIn(List.of("ADMIN", "ROLE_ADMIN"));
+                List<User> admins = userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", com.sang.be_capnong.enums.UserStatus.ACTIVE);
                 for (User admin : admins) {
                     notificationService.sendNotificationToUser(
                             admin,

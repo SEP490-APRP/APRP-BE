@@ -91,7 +91,7 @@ public class DamageClaimService {
                 .reason(reason == null || reason.isEmpty() ? null : (reason.length() > 500 ? reason.substring(0, 500) : reason))
                 .createdAt(LocalDateTime.now())
                 .build());
-        userRepository.findByRole_NameIn(List.of("ADMIN")).forEach(a -> notify(a, "Báo hàng hư đơn chiến dịch",
+        userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", com.sang.be_capnong.enums.UserStatus.ACTIVE).forEach(a -> notify(a, "Báo hàng hư đơn chiến dịch",
                 "Đơn " + p.getCode() + " báo hư " + plain(c.getClaimedKg()) + " kg, kèm " + photos.size() + " ảnh. Vào chiến dịch \""
                         + p.getCampaign().getTitle() + "\" > tab Báo hư để duyệt."));
         return toResponse(c);

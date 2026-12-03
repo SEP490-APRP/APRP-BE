@@ -285,7 +285,7 @@ public class CampaignEscrowService {
 
     private Wallet platformWallet() {
         return walletRepository.findFirstByType(TYPE_PLATFORM).orElseGet(() -> {
-            User admin = userRepository.findByRole_NameIn(List.of("ADMIN")).stream()
+            User admin = userRepository.findByRole_NameAndManagedHubIsNull("ADMIN").stream()
                     .min(Comparator.comparingInt(User::getId))
                     .orElseThrow(() -> new AppException(ErrorCode.PLATFORM_WALLET_OWNER_MISSING));
             return userWallet(admin, TYPE_PLATFORM);

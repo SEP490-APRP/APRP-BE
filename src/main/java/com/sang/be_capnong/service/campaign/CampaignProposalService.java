@@ -263,7 +263,7 @@ public class CampaignProposalService {
         p.setSubmittedAt(now);
         p.setUpdatedAt(now);
         proposalRepository.save(p);
-        for (User admin : userRepository.findByRole_NameInAndStatus(List.of("ADMIN"), UserStatus.ACTIVE)) {
+        for (User admin : userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", UserStatus.ACTIVE)) {
             notify(admin, "Đề xuất chiến dịch mới " + p.getCode(),
                     shopName(me) + " đề xuất giải cứu " + p.getProductName() + " (dự kiến " + plain(total) + " kg) tại "
                             + p.getSiteName() + ".");
