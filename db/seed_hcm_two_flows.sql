@@ -166,18 +166,22 @@ FROM tmp_hv_product t
 JOIN users u ON u.email = CONCAT('shop', t.shop, '@gmail.com') COLLATE utf8mb4_unicode_ci;
 
 -- ------------------------------------------------------------------------------
--- 3. HUB TẠI TP. HỒ CHÍ MINH (5 hub trọng điểm)
+-- 3. HUB TẠI TP. HỒ CHÍ MINH (9 hub trọng điểm để test chia & gộp xe nhiều tuyến)
 -- ------------------------------------------------------------------------------
 DROP TEMPORARY TABLE IF EXISTS tmp_hv_hub;
 CREATE TEMPORARY TABLE tmp_hv_hub (
     n INT, name VARCHAR(150), address VARCHAR(500), lat DOUBLE, lon DOUBLE
 ) DEFAULT CHARSET = utf8mb4;
 INSERT INTO tmp_hv_hub VALUES
-( 1,'Hub Quận 12',     '1 Nguyễn Văn Quá, Phường Đông Hưng Thuận, Quận 12, TP. Hồ Chí Minh',    10.8420, 106.6270),
-( 2,'Hub Gò Vấp',      '200 Quang Trung, Phường 10, Quận Gò Vấp, TP. Hồ Chí Minh',              10.8350, 106.6700),
-( 3,'Hub Tân Bình',    '364 Cộng Hòa, Phường 13, Quận Tân Bình, TP. Hồ Chí Minh',               10.8010, 106.6440),
-( 4,'Hub Thủ Đức',     '20 Võ Văn Ngân, Phường Linh Chiểu, TP. Thủ Đức, TP. Hồ Chí Minh',       10.8506, 106.7719),
-( 5,'Hub Quận 7',      '15 Nguyễn Thị Thập, Phường Tân Phong, Quận 7, TP. Hồ Chí Minh',         10.7380, 106.7150);
+( 1,'Hub Quận 12',          '1 Nguyễn Văn Quá, Phường Đông Hưng Thuận, Quận 12, TP. Hồ Chí Minh',    10.8420, 106.6270),
+( 2,'Hub Gò Vấp',           '200 Quang Trung, Phường 10, Quận Gò Vấp, TP. Hồ Chí Minh',              10.8350, 106.6700),
+( 3,'Hub Tân Bình',         '364 Cộng Hòa, Phường 13, Quận Tân Bình, TP. Hồ Chí Minh',               10.8010, 106.6440),
+( 4,'Hub Thủ Đức',          '20 Võ Văn Ngân, Phường Linh Chiểu, TP. Thủ Đức, TP. Hồ Chí Minh',       10.8506, 106.7719),
+( 5,'Hub Quận 7',           '15 Nguyễn Thị Thập, Phường Tân Phong, Quận 7, TP. Hồ Chí Minh',         10.7380, 106.7150),
+( 6,'Hub Bình Thạnh',       '152 Xô Viết Nghệ Tĩnh, Phường 21, Quận Bình Thạnh, TP. Hồ Chí Minh',    10.8025, 106.7105),
+( 7,'Hub Bình Tân',         '50 Tên Lửa, Phường An Lạc A, Quận Bình Tân, TP. Hồ Chí Minh',           10.7485, 106.6135),
+( 8,'Hub Quận 10',          '280 Cách Mạng Tháng Tám, Phường 12, Quận 10, TP. Hồ Chí Minh',          10.7795, 106.6745),
+( 9,'Hub Quận 9 (Long Trường)','100 Nguyễn Duy Trinh, Phường Long Trường, TP. Thủ Đức, TP. Hồ Chí Minh', 10.8090, 106.8150);
 
 INSERT INTO delivery_hubs (name, address, latitude, longitude, phone, open_hours, note, active, created_at, updated_at)
 SELECT t.name, t.address, t.lat, t.lon, CONCAT('0933100', LPAD(t.n, 3, '0')), '6:00 – 20:00', NULL, 1, @now, @now
