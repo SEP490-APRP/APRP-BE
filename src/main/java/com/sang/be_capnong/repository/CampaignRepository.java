@@ -52,5 +52,7 @@ public interface CampaignRepository extends JpaRepository<Campaign, Integer> {
     /** Chiến dịch đã tới hạn chốt góp hàng nhà vườn nhưng chưa kiểm tra đủ ngưỡng */
     List<Campaign> findTop100ByStatusInAndFarmCutoffAtLessThanEqualAndFarmCutoffCheckedAtIsNull(java.util.Collection<CampaignStatus> statuses, LocalDateTime now);
 
+    List<Campaign> findTop100ByStatusOrderByCampaignIdAsc(CampaignStatus status);
+
     boolean existsByCode(String code);
 }
