@@ -342,6 +342,11 @@ public class CampaignServiceImpl implements CampaignService {
         c.setMinThresholdKg(threshold(c, registrationRepository.sumApprovedSurplus(campaignId)));
         BigDecimal contributed = nz(registrationRepository.sumActiveSurplus(campaignId));
         if (contributed.compareTo(c.getMinThresholdKg()) >= 0) {
+            if (c.getStatus() == CampaignStatus.DRAFT) {
+                if (c.getCallPostedAt() == null) c.setCallPostedAt(now);
+                c.setStatus(CampaignStatus.ACTIVE);
+                log.info("[Campaign] {} farm cutoff met ({} >= {}), auto-activated pre-order", c.getCode(), contributed, c.getMinThresholdKg());
+            }
             c.setUpdatedAt(now);
             campaignRepository.save(c);
             return false;
@@ -788,7 +793,21 @@ public class CampaignServiceImpl implements CampaignService {
         c.setCompletedAt(now);
         c.setFinishDate(now.toLocalDate());
         c.setUpdatedAt(now);
-        return toCampaignResponse(campaignRepository.save(c));
+        Campaign saved = campaignRepository.save(c);
+
+        // 3. Thông báo chiến dịch thành công cho người mua đã nhận hàng & Admin
+        java.util.Set<Integer> notifiedBuyers = new java.util.HashSet<>();
+        for (PreOrder p : preOrderRepository.findByCampaign_CampaignIdAndStatusIn(campaignId, List.of(PreOrderStatus.DELIVERED))) {
+            if (p.getBuyer() != null && notifiedBuyers.add(p.getBuyer().getId())) {
+                notify(p.getBuyer(), "Chiến dịch giải cứu thành công",
+                        "Chiến dịch \"" + c.getTitle() + "\" đã hoàn thành thành công. Cảm ơn bạn đã đồng hành!");
+            }
+        }
+        for (User admin : userRepository.findByRole_NameInAndStatus(List.of("ADMIN"), UserStatus.ACTIVE)) {
+            notify(admin, "Chiến dịch hoàn thành",
+                    "Chiến dịch \"" + c.getTitle() + "\" (" + c.getCode() + ") đã tự động hoàn tất & chi trả.");
+        }
+        return toCampaignResponse(saved);
     }
 
     @Override
