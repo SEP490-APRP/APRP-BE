@@ -64,7 +64,8 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
 
                 String roleName = user.getRole() != null ? user.getRole().getName() : "USER";
                 String role = "ROLE_" + roleName;
-                boolean isHubAdmin = "ADMIN".equalsIgnoreCase(roleName) && user.getManagedHub() != null;
+                boolean isSubAdmin = "ADMIN".equalsIgnoreCase(roleName)
+                        && (user.getManagedHub() != null || user.getManagedCampaign() != null);
 
                 UsernamePasswordAuthenticationToken authentication =
                         new UsernamePasswordAuthenticationToken(
@@ -77,10 +78,10 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
                 accessor.setUser(authentication);
                 Map<String, Object> attrs = accessor.getSessionAttributes();
                 if (attrs != null) {
-                    attrs.put(ATTR_IS_HUB_ADMIN, isHubAdmin);
+                    attrs.put(ATTR_IS_HUB_ADMIN, isSubAdmin);
                     attrs.put(ATTR_USER_ID, subject);
                 }
-                log.info("WebSocket CONNECT authenticated | userId={} | role={} | hubAdmin={}", userId, role, isHubAdmin);
+                log.info("WebSocket CONNECT authenticated | userId={} | role={} | subAdmin={}", userId, role, isSubAdmin);
             } catch (MessageDeliveryException e) {
                 throw e;
             } catch (Exception e) {

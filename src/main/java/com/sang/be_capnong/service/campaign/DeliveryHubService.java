@@ -126,9 +126,15 @@ public class DeliveryHubService {
                 .note(h.getNote())
                 .active(h.isActive())
                 .waitingOrders(arrived.stream().filter(p -> p.getHubReceivedAt() != null && p.getShipper() == null).count())
-                .unconfirmedOrders(arrived.stream().filter(p -> p.getHubReceivedAt() == null).count())
+                .unconfirmedOrders(arrived.stream().filter(p -> p.getHubReceivedAt() == null && !hasIssue(p)).count())
+                .issueOrders(arrived.stream().filter(p -> p.getHubReceivedAt() == null && hasIssue(p)).count())
                 .createdAt(h.getCreatedAt())
                 .build();
+    }
+
+    private static boolean hasIssue(PreOrder p) {
+        return (p.getHubIssueCrates() != null && p.getHubIssueCrates() > 0)
+                || (p.getHubIssueNote() != null && !p.getHubIssueNote().isBlank());
     }
 
     private static boolean isBlank(String s) {

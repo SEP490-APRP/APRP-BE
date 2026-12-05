@@ -97,24 +97,38 @@ public class AdminDeliveryHubController {
         return ApiResponse.<DeliveryHubResponse>builder().result(hubService.deactivate(id)).build();
     }
 
-    @Operation(summary = "Danh sách tài khoản Admin khu vực / trực hub (Admin tổng)")
+    @Operation(summary = "Danh sách tài khoản Admin con (Admin Hub & Admin Chiến dịch) (Admin tổng)")
     @GetMapping("/managers")
     @PreAuthorize("hasRole('ADMIN')")
-    public ApiResponse<List<HubManagerResponse>> listManagers(@RequestParam(required = false) Integer hubId) {
-        return ApiResponse.<List<HubManagerResponse>>builder().result(hubManagerService.list(hubId)).build();
+    public ApiResponse<List<HubManagerResponse>> listManagers(
+            @RequestParam(required = false) Integer hubId,
+            @RequestParam(required = false) Integer campaignId,
+            @RequestParam(required = false) String scopeType
+    ) {
+        return ApiResponse.<List<HubManagerResponse>>builder()
+                .result(hubManagerService.list(hubId, campaignId, scopeType))
+                .build();
     }
 
-    @Operation(summary = "Tạo tài khoản Admin khu vực / trực hub (Admin tổng)")
+    @Operation(summary = "Tạo tài khoản Admin con (Hub hoặc Chiến dịch) (Admin tổng)")
     @PostMapping("/managers")
     @PreAuthorize("hasRole('ADMIN')")
     public ApiResponse<HubManagerResponse> createManager(@RequestBody @Valid HubManagerCreateRequest request) {
         return ApiResponse.<HubManagerResponse>builder().result(hubManagerService.create(request)).build();
     }
 
-    @Operation(summary = "Cập nhật hub phụ trách hoặc khoá/mở tài khoản Admin hub (Admin tổng)")
+    @Operation(summary = "Cập nhật phạm vi phụ trách hoặc khoá/mở tài khoản Admin con (Admin tổng)")
     @PutMapping("/managers/{userId}")
     @PreAuthorize("hasRole('ADMIN')")
     public ApiResponse<HubManagerResponse> updateManager(@PathVariable int userId, @RequestBody @Valid HubManagerUpdateRequest request) {
         return ApiResponse.<HubManagerResponse>builder().result(hubManagerService.update(userId, request)).build();
+    }
+
+    @Operation(summary = "Xoá tài khoản nhân sự vận hành khi đã khoá hoặc chiến dịch/hub đã đóng (Admin tổng)")
+    @DeleteMapping("/managers/{userId}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<Void> deleteManager(@PathVariable int userId) {
+        hubManagerService.delete(userId);
+        return ApiResponse.<Void>builder().message("Đã xoá tài khoản nhân sự vận hành").build();
     }
 }

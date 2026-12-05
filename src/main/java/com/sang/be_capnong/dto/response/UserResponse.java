@@ -26,9 +26,12 @@ public class UserResponse {
     UserStatus status;
     RoleResponse role;
 
-    // ===== ADMIN HUB SCOPE =====
+    // ===== ADMIN SUB-SCOPE (HUB / CAMPAIGN) =====
     Integer managedHubId;
     String managedHubName;
+    Integer managedCampaignId;
+    String managedCampaignCode;
+    String managedCampaignTitle;
 
     // ===== SHOP FIELDS =====
     String shopName;

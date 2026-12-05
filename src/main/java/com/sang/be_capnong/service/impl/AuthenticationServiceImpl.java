@@ -427,10 +427,11 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 
     private void validateUserNotLocked(User user) {
         if (user.getStatus() == UserStatus.LOCKED) {
-            if (user.getLockedAt() != null) {
+            boolean isBuyer = user.getRole() != null && "BUYER".equalsIgnoreCase(user.getRole().getName());
+            if (isBuyer && user.getLockedAt() != null) {
                 LocalDateTime unlockTime = user.getLockedAt().plusDays(7);
                 if (LocalDateTime.now().isAfter(unlockTime)) {
-                    // Tự động mở khóa sau 7 ngày tạm ngưng (tận dụng lockedAt có sẵn)
+                    // Tự động mở khóa sau 7 ngày tạm ngưng (tận dụng lockedAt có sẵn, chỉ áp dụng cho BUYER)
                     user.setStatus(UserStatus.ACTIVE);
                     user.setLockedAt(null);
                     userRepository.save(user);

@@ -2,7 +2,6 @@ package com.sang.be_capnong.dto.request.hub;
 
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.*;
 import lombok.experimental.FieldDefaults;
@@ -29,6 +28,10 @@ public class HubManagerCreateRequest {
     @Size(max = 20, message = "Số điện thoại tối đa 20 ký tự")
     String phoneNumber;
 
-    @NotNull(message = "Vui lòng chọn điểm trung chuyển (hub)")
+    /** HUB (mặc định) hoặc CAMPAIGN */
+    String scopeType;
+
     Integer hubId;
+
+    Integer campaignId;
 }

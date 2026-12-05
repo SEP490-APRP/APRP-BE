@@ -49,11 +49,27 @@ public interface UserRepository extends JpaRepository<User, Integer> {
             + "or u.phoneNumber like concat('%', :q, '%')) order by u.shopName")
     List<User> searchActiveShops(@Param("q") String q, org.springframework.data.domain.Pageable pageable);
 
-    List<User> findByRole_NameAndManagedHubIsNull(String roleName);
-    List<User> findByRole_NameAndStatusAndManagedHubIsNull(String roleName, UserStatus status);
-    Page<User> findByRole_NameAndStatusAndManagedHubIsNullOrderByIdAsc(String roleName, UserStatus status, Pageable pageable);
-    Page<User> findByRole_NameAndManagedHubIsNullOrderByIdAsc(String roleName, Pageable pageable);
+    /** Admin tổng: không gắn managedHub và không gắn managedCampaign */
+    @Query("select u from User u where u.role.name = :roleName and u.managedHub is null and u.managedCampaign is null")
+    List<User> findByRole_NameAndManagedHubIsNull(@Param("roleName") String roleName);
+
+    @Query("select u from User u where u.role.name = :roleName and u.status = :status and u.managedHub is null and u.managedCampaign is null")
+    List<User> findByRole_NameAndStatusAndManagedHubIsNull(@Param("roleName") String roleName, @Param("status") UserStatus status);
+
+    @Query("select u from User u where u.role.name = :roleName and u.status = :status and u.managedHub is null and u.managedCampaign is null order by u.id asc")
+    Page<User> findByRole_NameAndStatusAndManagedHubIsNullOrderByIdAsc(@Param("roleName") String roleName, @Param("status") UserStatus status, Pageable pageable);
+
+    @Query("select u from User u where u.role.name = :roleName and u.managedHub is null and u.managedCampaign is null order by u.id asc")
+    Page<User> findByRole_NameAndManagedHubIsNullOrderByIdAsc(@Param("roleName") String roleName, Pageable pageable);
+
     List<User> findByRole_NameAndStatusAndManagedHub_HubId(String roleName, UserStatus status, int hubId);
     List<User> findByRole_NameAndManagedHubIsNotNullOrderByCreateAtDesc(String roleName);
     List<User> findByRole_NameAndManagedHub_HubIdOrderByCreateAtDesc(String roleName, int hubId);
+
+    List<User> findByRole_NameAndStatusAndManagedCampaign_CampaignId(String roleName, UserStatus status, int campaignId);
+    List<User> findByRole_NameAndManagedCampaignIsNotNullOrderByCreateAtDesc(String roleName);
+    List<User> findByRole_NameAndManagedCampaign_CampaignIdOrderByCreateAtDesc(String roleName, int campaignId);
+
+    @Query("select u from User u where u.role.name = :roleName and (u.managedHub is not null or u.managedCampaign is not null) order by u.createAt desc")
+    List<User> findAllSubAdmins(@Param("roleName") String roleName);
 }

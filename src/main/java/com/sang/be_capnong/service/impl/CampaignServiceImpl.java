@@ -107,6 +107,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional
     public CampaignResponse createCampaign(CampaignUpsertRequest request) {
+        adminScopeService.requireSystemAdmin();
         validateUpsert(request);
         requirePublishNotPast(request.getPublishAt());
         LocalDateTime now = LocalDateTime.now();
@@ -126,6 +127,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional
     public CampaignResponse updateCampaign(int campaignId, CampaignUpsertRequest request) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         Campaign c = lockCampaign(campaignId);
         requireStatus(c, CampaignStatus.DRAFT);
         validateUpsert(request);
@@ -148,6 +150,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional
     public CampaignResponse updateBanner(int campaignId, CampaignBannerRequest request) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         Campaign c = lockCampaign(campaignId);
         if (c.getStatus() == CampaignStatus.CANCELLED || c.getStatus() == CampaignStatus.COMPLETED) {
             throw new AppException(ErrorCode.CAMPAIGN_INVALID_STATUS);
@@ -169,7 +172,16 @@ public class CampaignServiceImpl implements CampaignService {
         c.setBannerBadge(trimToNull(request.getBadge()));
         c.setBannerCtaText(trimToNull(request.getCtaText()));
         c.setBannerImageUrl(image);
-        c.setBannerOnHome(request.getShowOnHome() == null || request.getShowOnHome());
+        boolean desiredHome = request.getShowOnHome() == null || request.getShowOnHome();
+        boolean currentHome = c.getBannerOnHome() == null || c.getBannerOnHome();
+        if (adminScopeService.isCampaignAdmin()) {
+            // Quản lý Chiến dịch không được tự bật/tắt chiến dịch lên Banner trang chủ (chỉ Admin tổng)
+            if (request.getShowOnHome() != null && request.getShowOnHome() != currentHome) {
+                throw new AppException(ErrorCode.CAMPAIGN_ACTION_ADMIN_ONLY);
+            }
+        } else {
+            c.setBannerOnHome(desiredHome);
+        }
         c.setBannerUpdatedAt(LocalDateTime.now());
         c.setUpdatedAt(LocalDateTime.now());
         return toCampaignResponse(campaignRepository.save(c));
@@ -186,7 +198,22 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional(readOnly = true)
     public PageResponse<CampaignResponse> getAdminCampaigns(String status, int page, int size) {
+        var scope = adminScopeService.currentScope();
+        if (scope == com.sang.be_capnong.service.AdminScopeService.AdminScopeType.HUB_ADMIN) {
+            throw new AppException(ErrorCode.HUB_ACCESS_DENIED);
+        }
         PageRequest pr = PageRequest.of(Math.max(page, 0), clampSize(size));
+        if (scope == com.sang.be_capnong.service.AdminScopeService.AdminScopeType.CAMPAIGN_ADMIN) {
+            Integer managedId = adminScopeService.currentManagedCampaignId().orElse(null);
+            CampaignStatus filter = (status == null || status.isBlank()) ? null : parseStatus(status);
+            List<Campaign> matched = managedId == null ? List.of() : campaignRepository.findById(managedId)
+                    .filter(c -> filter == null || c.getStatus() == filter)
+                    .map(List::of)
+                    .orElse(List.of());
+            List<Campaign> pageContent = Math.max(page, 0) == 0 ? matched : List.of();
+            Page<Campaign> scopedPage = new org.springframework.data.domain.PageImpl<>(pageContent, pr, matched.size());
+            return PageResponse.from(scopedPage, pageContent.stream().map(this::toCampaignResponse).toList());
+        }
         Page<Campaign> result;
         if (status == null || status.isBlank()) {
             result = campaignRepository.findAllByOrderByCreatedAtDesc(pr);
@@ -199,12 +226,14 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional(readOnly = true)
     public CampaignResponse getAdminCampaign(int campaignId) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         return toCampaignResponse(findCampaign(campaignId));
     }
 
     @Override
     @Transactional
     public CampaignResponse postFarmCall(int campaignId) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         Campaign c = lockCampaign(campaignId);
         requireStatus(c, CampaignStatus.DRAFT);
         if (c.getCallPostedAt() == null) {
@@ -225,6 +254,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional(readOnly = true)
     public List<FarmRegistrationResponse> getRegistrations(int campaignId) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         findCampaign(campaignId);
         return registrationRepository.findByCampaign_CampaignIdOrderByCreatedAtAsc(campaignId).stream()
                 .map(this::toRegistrationResponse).toList();
@@ -244,6 +274,7 @@ public class CampaignServiceImpl implements CampaignService {
 
     private FarmRegistrationResponse reviewRegistration(int registrationId, FarmRegistrationStatus decision, CampaignNoteRequest request) {
         CampaignFarmRegistration r = findRegistration(registrationId);
+        adminScopeService.requireCanAccessCampaign(r.getCampaign().getCampaignId());
         Campaign c = lockCampaign(r.getCampaign().getCampaignId());
         boolean topUp = topUpOpen(c);
         if (c.getStatus() != CampaignStatus.DRAFT && c.getStatus() != CampaignStatus.ACTIVE && !topUp) {
@@ -286,6 +317,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional
     public CampaignResponse publishCampaign(int campaignId) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         Campaign c = lockCampaign(campaignId);
         requireStatus(c, CampaignStatus.DRAFT);
         if (!c.getCutoffAt().isAfter(LocalDateTime.now())) {
@@ -320,11 +352,10 @@ public class CampaignServiceImpl implements CampaignService {
             c.setAutoPublishFailedAt(now);
             c.setUpdatedAt(now);
             campaignRepository.save(c);
-            for (User admin : userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", UserStatus.ACTIVE)) {
-                notify(admin, "Chưa tự đăng được chiến dịch " + c.getCode(),
-                        "Đến giờ đăng bài chiến dịch \"" + c.getTitle() + "\" nhưng chưa đăng được: "
-                                + e.getErrorCode().getMessage() + ". Hãy xử lý rồi bấm đăng lời kêu gọi thủ công.");
-            }
+            notifyAdmins("Chưa tự đăng được chiến dịch " + c.getCode(),
+                    "Đến giờ đăng bài chiến dịch \"" + c.getTitle() + "\" nhưng chưa đăng được: "
+                            + e.getErrorCode().getMessage() + ". Hãy xử lý rồi bấm đăng lời kêu gọi thủ công.",
+                    campaignId);
             return false;
         }
     }
@@ -356,16 +387,16 @@ public class CampaignServiceImpl implements CampaignService {
         log.info("[Campaign] {} farm cutoff unmet: contributed {} < min {}", c.getCode(), contributed, c.getMinThresholdKg());
         // Huỷ: lô nhà vườn chuyển "Huỷ theo chiến dịch" + báo từng shop; đơn đặt trước (nếu đã mở bán) được hoàn cọc
         cancelAndRefund(c, reason);
-        for (User admin : userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", UserStatus.ACTIVE)) {
-            notify(admin, "Chiến dịch " + c.getCode() + " tự huỷ",
-                    "Chiến dịch \"" + c.getTitle() + "\" đã tự huỷ: " + reason + ".");
-        }
+        notifyAdmins("Chiến dịch " + c.getCode() + " tự huỷ",
+                "Chiến dịch \"" + c.getTitle() + "\" đã tự huỷ: " + reason + ".",
+                campaignId);
         return true;
     }
 
     @Override
     @Transactional
     public CampaignResponse cancelCampaign(int campaignId, CampaignNoteRequest request) {
+        adminScopeService.requireSystemAdmin();
         Campaign c = lockCampaign(campaignId);
         if (c.getStatus() != CampaignStatus.DRAFT && c.getStatus() != CampaignStatus.ACTIVE
                 && c.getStatus() != CampaignStatus.THRESHOLD_MET) {
@@ -380,6 +411,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional
     public CampaignResponse startFulfilling(int campaignId) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         Campaign c = lockCampaign(campaignId);
         requireStatus(c, CampaignStatus.THRESHOLD_MET);
         // Chỉ gom hàng từ ngày bắt đầu chiến dịch (nhà vườn thu hoạch trước ngày này)
@@ -422,6 +454,7 @@ public class CampaignServiceImpl implements CampaignService {
     public FarmRegistrationResponse recordIntake(int registrationId, CampaignIntakeRequest request) {
         CampaignFarmRegistration r = findRegistration(registrationId);
         Campaign c = r.getCampaign();
+        adminScopeService.requireCanAccessCampaign(c.getCampaignId());
         requireStatus(c, CampaignStatus.FULFILLING);
         if (r.getStatus() != FarmRegistrationStatus.APPROVED) {
             throw new AppException(ErrorCode.CAMPAIGN_INVALID_STATUS);
@@ -478,6 +511,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional(readOnly = true)
     public List<PreOrderResponse> getCampaignPreOrders(int campaignId) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         Campaign c = findCampaign(campaignId);
         Freshness f = freshness(c);
         return preOrderRepository.findByCampaign_CampaignIdOrderByCreatedAtAsc(campaignId).stream()
@@ -488,6 +522,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Transactional
     public PreOrderResponse packPreOrder(int preOrderId, PreOrderPackRequest request) {
         PreOrder p = lockPreOrder(preOrderId);
+        adminScopeService.requireCanAccessCampaign(p.getCampaign().getCampaignId());
         requirePackable(p);
         int campaignId = p.getCampaign().getCampaignId();
         p.setPackedCrates(null);
@@ -521,6 +556,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Transactional
     public PreOrderResponse markPackedCrates(int preOrderId, com.sang.be_capnong.dto.request.campaign.PreOrderCrateRequest request) {
         PreOrder p = lockPreOrder(preOrderId);
+        adminScopeService.requireCanAccessCampaign(p.getCampaign().getCampaignId());
         requirePackable(p);
         java.util.TreeSet<Integer> crates = new java.util.TreeSet<>();
         if (request != null && request.getCrates() != null) {
@@ -565,6 +601,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional
     public List<PreOrderResponse> preparePackageLabels(int campaignId) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         Campaign c = findCampaign(campaignId);
         Freshness f = freshness(c);
         List<PreOrderResponse> labels = new ArrayList<>();
@@ -586,6 +623,7 @@ public class CampaignServiceImpl implements CampaignService {
         adminScopeService.requireCanAccessHub(hubId);
         hubService.find(hubId);
         java.util.Map<Integer, java.util.Set<Integer>> onTheWay = new java.util.HashMap<>();
+        java.util.Map<Integer, java.util.Map<Integer, com.sang.be_capnong.entity.HubTrip>> tripsByCamp = new java.util.HashMap<>();
         java.util.Map<Integer, Freshness> fresh = new java.util.HashMap<>();
         List<PreOrderResponse> orders = new ArrayList<>();
         for (PreOrder p : preOrderRepository.findByHub_HubIdAndStatusInOrderByReadyAtDescPreOrderIdAsc(hubId,
@@ -600,6 +638,18 @@ public class CampaignServiceImpl implements CampaignService {
             PreOrderResponse r = withPriority(toPreOrderResponse(p), p, fresh.computeIfAbsent(campaignId, k -> freshness(p.getCampaign())));
             r.setOnTheWay(p.getStatus() == PreOrderStatus.READY
                     && onTheWay.computeIfAbsent(campaignId, hubTripService::orderIdsOnTheWay).contains(p.getPreOrderId()));
+            com.sang.be_capnong.entity.HubTrip trip = tripsByCamp
+                    .computeIfAbsent(campaignId, hubTripService::tripsByOrderId)
+                    .get(p.getPreOrderId());
+            if (trip != null) {
+                r.setTripNo(trip.getTripNo());
+                r.setTripStatus(trip.getStatus().name());
+                if (trip.getDriver() != null) {
+                    r.setTripDriverName(trip.getDriver().getFullName());
+                    r.setTripDriverPhone(trip.getDriver().getPhoneNumber());
+                    r.setTripDriverVehicle(trip.getDriver().getVehicleNumber());
+                }
+            }
             orders.add(r);
         }
         return orders;
@@ -640,6 +690,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Transactional
     public PreOrderResponse confirmPickup(int preOrderId) {
         PreOrder p = lockPreOrder(preOrderId);
+        adminScopeService.requireCanAccessCampaign(p.getCampaign().getCampaignId());
         requireStatus(p.getCampaign(), CampaignStatus.FULFILLING);
         if (!isPickup(p) || p.getStatus() != PreOrderStatus.PROCESSING) {
             throw new AppException(ErrorCode.PRE_ORDER_INVALID_STATUS);
@@ -658,6 +709,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Transactional
     public PreOrderResponse remindPickup(int preOrderId) {
         PreOrder p = lockPreOrder(preOrderId);
+        adminScopeService.requireCanAccessCampaign(p.getCampaign().getCampaignId());
         requireStatus(p.getCampaign(), CampaignStatus.FULFILLING);
         if (!isPickup(p) || p.getStatus() != PreOrderStatus.PROCESSING) {
             throw new AppException(ErrorCode.PRE_ORDER_INVALID_STATUS);
@@ -679,6 +731,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Transactional
     public PreOrderResponse markPickupNoShow(int preOrderId, CampaignNoteRequest request) {
         PreOrder p = lockPreOrder(preOrderId);
+        adminScopeService.requireCanAccessCampaign(p.getCampaign().getCampaignId());
         requireStatus(p.getCampaign(), CampaignStatus.FULFILLING);
         if (!isPickup(p) || p.getStatus() != PreOrderStatus.PROCESSING) {
             throw new AppException(ErrorCode.PRE_ORDER_INVALID_STATUS);
@@ -738,6 +791,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional
     public CampaignResponse completeCampaign(int campaignId) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         Campaign c = lockCampaign(campaignId);
         requireStatus(c, CampaignStatus.FULFILLING);
         if (preOrderRepository.countByCampaign_CampaignIdAndStatusIn(campaignId, IN_PROGRESS_STATUSES) > 0) {
@@ -803,16 +857,16 @@ public class CampaignServiceImpl implements CampaignService {
                         "Chiến dịch \"" + c.getTitle() + "\" đã hoàn thành thành công. Cảm ơn bạn đã đồng hành!");
             }
         }
-        for (User admin : userRepository.findByRole_NameInAndStatus(List.of("ADMIN"), UserStatus.ACTIVE)) {
-            notify(admin, "Chiến dịch hoàn thành",
-                    "Chiến dịch \"" + c.getTitle() + "\" (" + c.getCode() + ") đã tự động hoàn tất & chi trả.");
-        }
+        notifyAdmins("Chiến dịch hoàn thành",
+                "Chiến dịch \"" + c.getTitle() + "\" (" + c.getCode() + ") đã tự động hoàn tất & chi trả.",
+                campaignId);
         return toCampaignResponse(saved);
     }
 
     @Override
     @Transactional
     public CampaignResponse resolveShortfall(int campaignId) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         Campaign c = lockCampaign(campaignId);
         requireStatus(c, CampaignStatus.FULFILLING);
         if (intakePending(campaignId) > 0) {
@@ -897,6 +951,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional(readOnly = true)
     public com.sang.be_capnong.dto.response.campaign.ShortfallPreviewResponse previewShortfall(int campaignId) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         Campaign c = findCampaign(campaignId);
         requireStatus(c, CampaignStatus.FULFILLING);
         if (intakePending(campaignId) > 0) {
@@ -1261,12 +1316,19 @@ public class CampaignServiceImpl implements CampaignService {
                 .createdAt(now)
                 .updatedAt(now)
                 .build());
+        String shopLabel = shop.getShopName() != null && !shop.getShopName().isBlank()
+                ? shop.getShopName() : nvl(shop.getFullName(), "Nhà vườn #" + shop.getId());
+        notifyAdmins("Nhà vườn đăng ký chiến dịch " + c.getCode(),
+                shopLabel + " vừa đăng ký góp " + plain(r.getSurplusVolumeKg()) + " kg vào chiến dịch \""
+                        + c.getTitle() + "\". Vào tab Nhà vườn & nhận hàng để duyệt.",
+                c.getCampaignId());
         return toRegistrationResponse(r);
     }
 
     @Override
     @Transactional
     public FarmRegistrationResponse adminAddRegistration(int campaignId, AdminFarmRegistrationRequest request) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         if (request == null || request.getShopId() == null || request.getSurplusVolumeKg() == null
                 || request.getSurplusVolumeKg().signum() <= 0 || request.getHarvestDate() == null
                 || request.getShelfLifeTier() == null) {
@@ -1318,6 +1380,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional
     public FarmRegistrationResponse supplementSupply(int campaignId, AdminSupplementRequest request) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         if (request == null || request.getWeightKg() == null || request.getWeightKg().signum() <= 0
                 || (request.getShopId() == null) == (request.getNewShop() == null)) {
             throw new AppException(ErrorCode.CAMPAIGN_SUPPLEMENT_INVALID);
@@ -1438,6 +1501,9 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional(readOnly = true)
     public com.sang.be_capnong.dto.response.campaign.HomeBannerConfigResponse getHomeBanners(boolean publicOnly) {
+        if (!publicOnly) {
+            adminScopeService.requireSystemAdmin();
+        }
         List<Campaign> picked = campaignRepository.findByHomeSlideOrderIsNotNullOrderByHomeSlideOrderAsc();
         // Số giây lưu trên chính các chiến dịch đang gắn banner (không cần bảng cấu hình riêng)
         int seconds = picked.stream().map(Campaign::getHomeSlideSeconds).filter(Objects::nonNull)
@@ -1453,6 +1519,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional
     public com.sang.be_capnong.dto.response.campaign.HomeBannerConfigResponse updateHomeBanners(HomeBannerConfigRequest request) {
+        adminScopeService.requireSystemAdmin();
         if (request == null) throw new AppException(ErrorCode.CAMPAIGN_HOME_BANNER_INVALID);
         int seconds = request.getIntervalSeconds() == null ? HOME_BANNER_DEFAULT_SECONDS : request.getIntervalSeconds();
         List<Integer> ids = request.getCampaignIds() == null ? List.of()
@@ -1626,6 +1693,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional(readOnly = true)
     public com.sang.be_capnong.dto.response.campaign.DispatchBoardResponse getDispatchBoard(int campaignId) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         Campaign c = findCampaign(campaignId);
         Freshness f = freshness(c);
         List<PreOrder> orders = preOrderRepository.findByCampaign_CampaignIdAndStatusIn(campaignId,
@@ -1691,6 +1759,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Transactional
     public com.sang.be_capnong.dto.response.campaign.DispatchBoardResponse dispatchPreOrders(int campaignId,
             com.sang.be_capnong.dto.request.campaign.PreOrderDispatchRequest request) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         Campaign c = lockCampaign(campaignId);
         requireStatus(c, CampaignStatus.FULFILLING);
         if (request == null || request.getPreOrderIds() == null || request.getPreOrderIds().isEmpty()) {
@@ -1762,6 +1831,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Transactional
     public PreOrderResponse retryPreOrder(int preOrderId) {
         PreOrder p = lockPreOrder(preOrderId);
+        adminScopeService.requireCanAccessCampaign(p.getCampaign().getCampaignId());
         requireStatus(p.getCampaign(), CampaignStatus.FULFILLING);
         if (p.getStatus() != PreOrderStatus.FAILED) {
             throw new AppException(ErrorCode.PRE_ORDER_INVALID_STATUS);
@@ -1896,6 +1966,13 @@ public class CampaignServiceImpl implements CampaignService {
                 "Shipper " + nvl(shipper.getFullName(), "giao hàng") + " từ chối nhận đơn " + p.getCode() + " tại hub " + hubLabel(p)
                         + " do hàng không hợp lệ: " + request.getReason().trim() + ". Vui lòng kiểm tra lại đơn tại hub.",
                 p.getCampaign().getCampaignId());
+        if (p.getHub() != null) {
+            for (User hubAdmin : userRepository.findByRole_NameAndStatusAndManagedHub_HubId("ADMIN", UserStatus.ACTIVE, p.getHub().getHubId())) {
+                notify(hubAdmin, "Shipper báo hàng không hợp lệ tại hub",
+                        "Shipper " + nvl(shipper.getFullName(), "giao hàng") + " từ chối nhận đơn " + p.getCode()
+                                + " tại " + hubLabel(p) + ": " + request.getReason().trim() + ".");
+            }
+        }
         return toPreOrderResponse(p);
     }
 
@@ -1915,7 +1992,7 @@ public class CampaignServiceImpl implements CampaignService {
             requireAtHub(p, hubId);
             if (p.getHubReceivedAt() != null) continue;
             p.setHubReceivedAt(now);
-            p.setHubReceivedBy(nvl(admin.getFullName(), "Quản trị viên"));
+            p.setHubReceivedBy(hubActorLabel(admin));
             p.setHubIssueCrates(null);
             p.setHubIssueNote(null);
             p.setUpdatedAt(now);
@@ -1955,6 +2032,7 @@ public class CampaignServiceImpl implements CampaignService {
         User driver = hubTripService.driverOf(p.getCampaign().getCampaignId(), preOrderId);
         if (driver != null) notify(driver, "Hub báo thiếu / hư hàng", message);
         if (p.getShipper() != null) notify(p.getShipper(), "Đơn tại hub tạm chưa lấy được", message);
+        notifyAdmins("Hub báo thiếu / hư cần đối chất", message, p.getCampaign().getCampaignId());
         return toPreOrderResponse(p);
     }
 
@@ -1997,7 +2075,7 @@ public class CampaignServiceImpl implements CampaignService {
             p.setCancelledAt(now);
             p.setShortfallRefundAmount(scale2(nz(p.getShortfallRefundAmount()).add(refund)));
             p.setHubReceivedAt(now);
-            p.setHubReceivedBy(nvl(admin.getFullName(), "Quản trị viên"));
+            p.setHubReceivedBy(hubActorLabel(admin));
             p.setUpdatedAt(now);
             preOrderRepository.save(p);
 
@@ -2053,7 +2131,7 @@ public class CampaignServiceImpl implements CampaignService {
         p.setRemainingAmount(newRemaining);
         p.setShortfallRefundAmount(scale2(nz(p.getShortfallRefundAmount()).add(refund)));
         p.setHubReceivedAt(now);
-        p.setHubReceivedBy(nvl(admin.getFullName(), "Quản trị viên"));
+        p.setHubReceivedBy(hubActorLabel(admin));
         p.setUpdatedAt(now);
         preOrderRepository.save(p);
 
@@ -2081,6 +2159,15 @@ public class CampaignServiceImpl implements CampaignService {
         }
         hubTripService.tryFinishTripOnHubReceived(c.getCampaignId(), hubId);
         return toPreOrderResponse(p);
+    }
+
+    /** Ghi nhận rõ ai là người xác nhận tại hub; gắn hậu tố "(Admin tổng)" khi Admin tổng trực hộ / đối chất */
+    static String hubActorLabel(User admin) {
+        String base = nvl(admin != null ? admin.getFullName() : null, "Quản trị viên");
+        if (admin != null && admin.getManagedHub() == null) {
+            return base + " (Admin tổng)";
+        }
+        return base;
     }
 
     /** Trừ tiền bồi thường hàng thiếu/hư từ ký quỹ/ví tài xế xe tải trước khi giải ngân chuyến */
@@ -2160,6 +2247,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional
     public int notifyHubShippers(int campaignId, com.sang.be_capnong.dto.request.campaign.HubNotifyRequest request) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         Campaign c = findCampaign(campaignId);
         if (c.getStatus() != CampaignStatus.FULFILLING && c.getStatus() != CampaignStatus.COMPLETED) {
             throw new AppException(ErrorCode.CAMPAIGN_INVALID_STATUS);
@@ -2382,6 +2470,10 @@ public class CampaignServiceImpl implements CampaignService {
             notify(p.getBuyer(), "Chiến dịch đủ ngưỡng", "Chiến dịch \"" + c.getTitle() + "\" đã đủ sản lượng. Đơn "
                     + p.getCode() + " sẽ được gom và giao tới bạn.");
         }
+        notifyAdmins("Chiến dịch " + c.getCode() + " đã đủ ngưỡng",
+                "Chiến dịch \"" + c.getTitle() + "\" đã đạt " + plain(c.getBookedVolumeKg()) + " / "
+                        + plain(c.getMinThresholdKg()) + " kg ngưỡng tối thiểu.",
+                campaignId);
         log.info("[Campaign] {} THRESHOLD_MET with {} kg", c.getCode(), c.getBookedVolumeKg());
     }
 
@@ -2589,6 +2681,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional
     public CampaignResponse openTopUpCall(int campaignId) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         Campaign c = lockCampaign(campaignId);
         requireStatus(c, CampaignStatus.FULFILLING);
         if (topUpOpen(c) || intakePending(campaignId) > 0) {
@@ -2618,6 +2711,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional
     public CampaignResponse closeTopUpCall(int campaignId) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         Campaign c = lockCampaign(campaignId);
         if (!topUpOpen(c)) {
             throw new AppException(ErrorCode.CAMPAIGN_INVALID_STATUS);
@@ -2819,8 +2913,17 @@ public class CampaignServiceImpl implements CampaignService {
 
     private void notifyAdmins(String title, String message, Integer campaignId) {
         try {
+            java.util.LinkedHashMap<Integer, User> recipients = new java.util.LinkedHashMap<>();
             for (User admin : userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", UserStatus.ACTIVE)) {
-                notificationService.sendNotificationToUser(admin, title, message, "CAMPAIGN_ISSUE", campaignId);
+                recipients.put(admin.getId(), admin);
+            }
+            if (campaignId != null) {
+                for (User campAdmin : userRepository.findByRole_NameAndStatusAndManagedCampaign_CampaignId("ADMIN", UserStatus.ACTIVE, campaignId)) {
+                    recipients.put(campAdmin.getId(), campAdmin);
+                }
+            }
+            for (User target : recipients.values()) {
+                notificationService.sendNotificationToUser(target, title, message, "CAMPAIGN_ISSUE", campaignId);
             }
         } catch (Exception e) {
             log.warn("[Campaign] Notify admins failed: {}", e.getMessage());

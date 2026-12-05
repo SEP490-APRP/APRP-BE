@@ -108,6 +108,11 @@ public class User {
     @JoinColumn(name = "managed_hub_id")
     DeliveryHub managedHub;
 
+    /** Khác null = Admin chiến dịch, chỉ thao tác trong phạm vi chiến dịch này (Option B). */
+    @ManyToOne(fetch = FetchType.EAGER)
+    @JoinColumn(name = "managed_campaign_id")
+    Campaign managedCampaign;
+
     @OneToMany(mappedBy = "user")
     @JsonIgnore
     List<Wallet> wallets;

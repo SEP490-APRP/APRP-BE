@@ -33,4 +33,8 @@ public interface UserNotificationRepository extends JpaRepository<UserNotificati
     @Modifying
     @Query("UPDATE UserNotification u SET u.isRead = true WHERE u.user = :user AND u.isDeleted = false AND u.isRead = false")
     int markAllAsReadByUser(@Param("user") User user);
+
+    @Modifying
+    @Query("DELETE FROM UserNotification u WHERE u.user.id = :userId")
+    int deleteAllByUserId(@Param("userId") Integer userId);
 }

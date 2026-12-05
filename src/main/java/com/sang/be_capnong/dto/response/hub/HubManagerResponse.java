@@ -18,8 +18,13 @@ public class HubManagerResponse {
     String fullName;
     String phoneNumber;
     UserStatus status;
+    /** HUB hoặc CAMPAIGN */
+    String scopeType;
     Integer hubId;
     String hubName;
+    Integer campaignId;
+    String campaignCode;
+    String campaignTitle;
 
     @JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd'T'HH:mm:ss")
     LocalDateTime createdAt;

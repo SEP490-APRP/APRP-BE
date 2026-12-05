@@ -18,7 +18,12 @@ public class HubManagerUpdateRequest {
     @Size(max = 20, message = "Số điện thoại tối đa 20 ký tự")
     String phoneNumber;
 
+    /** HUB hoặc CAMPAIGN (tuỳ chọn, dùng khi chuyển loại phụ trách) */
+    String scopeType;
+
     Integer hubId;
+
+    Integer campaignId;
 
     /** Chỉ cho phép ACTIVE hoặc LOCKED */
     UserStatus status;

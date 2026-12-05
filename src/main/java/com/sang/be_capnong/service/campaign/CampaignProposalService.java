@@ -11,6 +11,7 @@ import com.sang.be_capnong.enums.*;
 import com.sang.be_capnong.exception.AppException;
 import com.sang.be_capnong.exception.ErrorCode;
 import com.sang.be_capnong.repository.*;
+import com.sang.be_capnong.service.AdminScopeService;
 import com.sang.be_capnong.service.CampaignService;
 import com.sang.be_capnong.service.NotificationService;
 import lombok.RequiredArgsConstructor;
@@ -60,6 +61,7 @@ public class CampaignProposalService {
     private final UserRepository userRepository;
     private final CampaignService campaignService;
     private final NotificationService notificationService;
+    private final AdminScopeService adminScopeService;
 
     private final SecureRandom random = new SecureRandom();
 
@@ -422,6 +424,7 @@ public class CampaignProposalService {
 
     @Transactional(readOnly = true)
     public List<CampaignProposalResponse> adminList(String status) {
+        adminScopeService.requireSystemAdmin();
         User admin = currentUser();
         List<CampaignProposal> list;
         if (status == null || status.isBlank()) {
@@ -441,12 +444,14 @@ public class CampaignProposalService {
 
     @Transactional(readOnly = true)
     public CampaignProposalResponse adminGet(int id) {
+        adminScopeService.requireSystemAdmin();
         return toResponse(find(id), currentUser(), true);
     }
 
     /** Duyệt 1 hoặc nhiều đơn đang chờ: tạo 1 chiến dịch nháp, mọi đơn trỏ về chiến dịch đó */
     @Transactional
     public CampaignResponse approve(ProposalApproveRequest req) {
+        adminScopeService.requireSystemAdmin();
         if (req == null || req.getProposalIds() == null || req.getProposalIds().isEmpty() || req.getCampaign() == null) {
             throw new AppException(ErrorCode.PROPOSAL_INVALID);
         }
@@ -517,11 +522,13 @@ public class CampaignProposalService {
 
     @Transactional
     public CampaignProposalResponse requestChanges(int id, ProposalReplyRequest req) {
+        adminScopeService.requireSystemAdmin();
         return review(id, req, CampaignProposalStatus.NEEDS_CHANGES);
     }
 
     @Transactional
     public CampaignProposalResponse reject(int id, ProposalReplyRequest req) {
+        adminScopeService.requireSystemAdmin();
         return review(id, req, CampaignProposalStatus.REJECTED);
     }
 
@@ -797,6 +804,7 @@ public class CampaignProposalService {
     /** Admin: shop đã xác minh quanh điểm tập kết của chiến dịch, kèm số kg shop đã góp trong chiến dịch */
     @Transactional(readOnly = true)
     public List<NearbyShopResponse> adminNearbyShops(int campaignId, Double radiusKm, boolean sameCategoryOnly) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         Campaign c = campaignRepository.findById(campaignId).orElseThrow(() -> new AppException(ErrorCode.CAMPAIGN_NOT_FOUND));
         if (c.getCollectionSiteLatitude() == null || c.getCollectionSiteLongitude() == null) {
             throw new AppException(ErrorCode.CAMPAIGN_SITE_REQUIRED);
@@ -821,6 +829,7 @@ public class CampaignProposalService {
     /** Admin: tìm shop đang hoạt động theo tên / số điện thoại để nhập hộ lô hàng */
     @Transactional(readOnly = true)
     public List<NearbyShopResponse> adminSearchShops(int campaignId, String q) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         Campaign c = campaignRepository.findById(campaignId).orElseThrow(() -> new AppException(ErrorCode.CAMPAIGN_NOT_FOUND));
         String query = trim(q, 100);
         if (query == null || query.length() < 2) return List.of();
@@ -838,6 +847,7 @@ public class CampaignProposalService {
     /** Admin mời shop góp hàng cho chiến dịch: gửi thông báo kèm lời nhắn. Trả số shop đã mời */
     @Transactional
     public int adminInviteShops(int campaignId, com.sang.be_capnong.dto.request.campaign.AdminCampaignInviteRequest req) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         Campaign c = campaignRepository.findById(campaignId).orElseThrow(() -> new AppException(ErrorCode.CAMPAIGN_NOT_FOUND));
         if (c.getStatus() != CampaignStatus.DRAFT && c.getStatus() != CampaignStatus.ACTIVE) {
             throw new AppException(ErrorCode.CAMPAIGN_INVALID_STATUS);
