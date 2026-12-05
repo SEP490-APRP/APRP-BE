@@ -24,5 +24,7 @@ public class DeliveryHubResponse {
     long waitingOrders;
     /** Đơn xe tải đã giao tới mà hub chưa xác nhận nhận hàng */
     long unconfirmedOrders;
+    /** Đơn tại hub đang được báo thiếu / hư, chờ đối chất hoặc chốt nhận thực tế */
+    long issueOrders;
     LocalDateTime createdAt;
 }

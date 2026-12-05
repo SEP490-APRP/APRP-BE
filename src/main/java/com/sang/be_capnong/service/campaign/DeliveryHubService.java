@@ -9,6 +9,7 @@ import com.sang.be_capnong.exception.AppException;
 import com.sang.be_capnong.exception.ErrorCode;
 import com.sang.be_capnong.repository.DeliveryHubRepository;
 import com.sang.be_capnong.repository.PreOrderRepository;
+import com.sang.be_capnong.service.AdminScopeService;
 import com.sang.be_capnong.util.GeoUtils;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
@@ -31,15 +32,25 @@ public class DeliveryHubService {
     DeliveryHubRepository hubRepository;
     PreOrderRepository preOrderRepository;
     HubTripService hubTripService;
+    AdminScopeService adminScopeService;
 
     @Transactional(readOnly = true)
     public List<DeliveryHubResponse> list(boolean activeOnly) {
+        var managedHubId = adminScopeService.currentManagedHubId();
+        if (managedHubId.isPresent()) {
+            return hubRepository.findById(managedHubId.get())
+                    .filter(h -> !activeOnly || h.isActive())
+                    .map(this::toResponse)
+                    .map(List::of)
+                    .orElse(List.of());
+        }
         List<DeliveryHub> hubs = activeOnly ? hubRepository.findByActiveTrueOrderByNameAsc() : hubRepository.findAllByOrderByActiveDescNameAsc();
         return hubs.stream().map(this::toResponse).toList();
     }
 
     @Transactional
     public DeliveryHubResponse create(DeliveryHubRequest request) {
+        adminScopeService.requireSystemAdmin();
         DeliveryHub hub = new DeliveryHub();
         apply(hub, request);
         hub.setCreatedAt(LocalDateTime.now());
@@ -48,6 +59,7 @@ public class DeliveryHubService {
 
     @Transactional
     public DeliveryHubResponse update(int hubId, DeliveryHubRequest request) {
+        adminScopeService.requireSystemAdmin();
         DeliveryHub hub = find(hubId);
         apply(hub, request);
         return toResponse(hubRepository.save(hub));
@@ -56,6 +68,7 @@ public class DeliveryHubService {
     /** Ngưng dùng hub: không xoá vì đơn cũ còn trỏ tới */
     @Transactional
     public DeliveryHubResponse deactivate(int hubId) {
+        adminScopeService.requireSystemAdmin();
         DeliveryHub hub = find(hubId);
         hub.setActive(false);
         hub.setUpdatedAt(LocalDateTime.now());
@@ -113,9 +126,15 @@ public class DeliveryHubService {
                 .note(h.getNote())
                 .active(h.isActive())
                 .waitingOrders(arrived.stream().filter(p -> p.getHubReceivedAt() != null && p.getShipper() == null).count())
-                .unconfirmedOrders(arrived.stream().filter(p -> p.getHubReceivedAt() == null).count())
+                .unconfirmedOrders(arrived.stream().filter(p -> p.getHubReceivedAt() == null && !hasIssue(p)).count())
+                .issueOrders(arrived.stream().filter(p -> p.getHubReceivedAt() == null && hasIssue(p)).count())
                 .createdAt(h.getCreatedAt())
                 .build();
+    }
+
+    private static boolean hasIssue(PreOrder p) {
+        return (p.getHubIssueCrates() != null && p.getHubIssueCrates() > 0)
+                || (p.getHubIssueNote() != null && !p.getHubIssueNote().isBlank());
     }
 
     private static boolean isBlank(String s) {

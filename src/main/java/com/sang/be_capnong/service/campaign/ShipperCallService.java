@@ -10,6 +10,7 @@ import com.sang.be_capnong.exception.AppException;
 import com.sang.be_capnong.exception.ErrorCode;
 import com.sang.be_capnong.repository.CampaignRepository;
 import com.sang.be_capnong.repository.UserRepository;
+import com.sang.be_capnong.service.AdminScopeService;
 import com.sang.be_capnong.service.NotificationService;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
@@ -32,6 +33,7 @@ public class ShipperCallService {
     UserRepository userRepository;
     NotificationService notificationService;
     HubTripFeeCalculator feeCalculator;
+    AdminScopeService adminScopeService;
 
     /** Cột notifications.title dài tối đa 50 ký tự */
     private static final int TITLE_MAX = 50;
@@ -42,6 +44,7 @@ public class ShipperCallService {
      * (nếu bọc chung thì lỗi của một thông báo đánh dấu rollback cả lần gọi).
      */
     public ShipperCallResult callShippers(int campaignId, ShipperCallRequest request) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         Campaign c = campaignRepository.findById(campaignId).orElseThrow(() -> new AppException(ErrorCode.CAMPAIGN_NOT_FOUND));
         List<User> shippers = userRepository.findByRole_NameInAndStatus(List.of("SHIPPER"), UserStatus.ACTIVE);
         if (request != null && request.getShipperIds() != null && !request.getShipperIds().isEmpty()) {

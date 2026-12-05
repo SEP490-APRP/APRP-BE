@@ -30,6 +30,11 @@ public interface UserMapper {
     @Mapping(target = "role", ignore = true)
     User toUser(ShipperCreationRequest request);
 
+    @Mapping(target = "managedHubId", source = "managedHub.hubId")
+    @Mapping(target = "managedHubName", source = "managedHub.name")
+    @Mapping(target = "managedCampaignId", source = "managedCampaign.campaignId")
+    @Mapping(target = "managedCampaignCode", source = "managedCampaign.code")
+    @Mapping(target = "managedCampaignTitle", source = "managedCampaign.title")
     UserResponse toUserResponse(User user);
 
     @Mapping(target = "id", ignore = true)

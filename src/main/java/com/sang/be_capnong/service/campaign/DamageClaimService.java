@@ -13,6 +13,7 @@ import com.sang.be_capnong.exception.ErrorCode;
 import com.sang.be_capnong.repository.PreOrderDamageClaimRepository;
 import com.sang.be_capnong.repository.PreOrderRepository;
 import com.sang.be_capnong.repository.UserRepository;
+import com.sang.be_capnong.service.AdminScopeService;
 import com.sang.be_capnong.service.NotificationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -48,6 +49,7 @@ public class DamageClaimService {
     private final UserRepository userRepository;
     private final CampaignEscrowService escrowService;
     private final NotificationService notificationService;
+    private final AdminScopeService adminScopeService;
 
     /** Hạn báo hư của đơn (null nếu chưa giao) */
     public static LocalDateTime deadline(PreOrder p) {
@@ -91,9 +93,15 @@ public class DamageClaimService {
                 .reason(reason == null || reason.isEmpty() ? null : (reason.length() > 500 ? reason.substring(0, 500) : reason))
                 .createdAt(LocalDateTime.now())
                 .build());
-        userRepository.findByRole_NameIn(List.of("ADMIN")).forEach(a -> notify(a, "Báo hàng hư đơn chiến dịch",
+        java.util.LinkedHashMap<Integer, User> adminRecipients = new java.util.LinkedHashMap<>();
+        userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", com.sang.be_capnong.enums.UserStatus.ACTIVE)
+                .forEach(a -> adminRecipients.put(a.getId(), a));
+        userRepository.findByRole_NameAndStatusAndManagedCampaign_CampaignId(
+                        "ADMIN", com.sang.be_capnong.enums.UserStatus.ACTIVE, p.getCampaign().getCampaignId())
+                .forEach(a -> adminRecipients.put(a.getId(), a));
+        adminRecipients.values().forEach(a -> notify(a, "Báo hàng hư đơn chiến dịch",
                 "Đơn " + p.getCode() + " báo hư " + plain(c.getClaimedKg()) + " kg, kèm " + photos.size() + " ảnh. Vào chiến dịch \""
-                        + p.getCampaign().getTitle() + "\" > tab Báo hư để duyệt."));
+                        + p.getCampaign().getTitle() + "\" > tab Báo hư để xem."));
         return toResponse(c);
     }
 
@@ -108,11 +116,13 @@ public class DamageClaimService {
 
     @Transactional(readOnly = true)
     public List<DamageClaimResponse> campaignClaims(int campaignId) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         return claimRepository.findByPreOrder_Campaign_CampaignIdOrderByCreatedAtDesc(campaignId).stream().map(this::toResponse).toList();
     }
 
     @Transactional(readOnly = true)
     public List<DamageClaimResponse> allClaims() {
+        adminScopeService.requireSystemAdmin();
         return claimRepository.findAll(org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "createdAt"))
                 .stream().map(this::toResponse).toList();
     }
@@ -120,6 +130,7 @@ public class DamageClaimService {
     /** Admin duyệt: sàn trả tiền phần hư từ ví sàn vào ví người mua */
     @Transactional
     public DamageClaimResponse approve(int claimId, DamageClaimReviewRequest request) {
+        adminScopeService.requireSystemAdmin();
         PreOrderDamageClaim c = pending(claimId);
         PreOrder p = c.getPreOrder();
         BigDecimal kg = request != null && request.getApprovedKg() != null ? request.getApprovedKg() : c.getClaimedKg();
@@ -141,6 +152,7 @@ public class DamageClaimService {
 
     @Transactional
     public DamageClaimResponse reject(int claimId, DamageClaimReviewRequest request) {
+        adminScopeService.requireSystemAdmin();
         if (request == null || request.getNote() == null || request.getNote().isBlank()) {
             throw new AppException(ErrorCode.DAMAGE_CLAIM_NOTE_REQUIRED);
         }

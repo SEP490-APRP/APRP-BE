@@ -86,6 +86,12 @@ public class PreOrderResponse {
     Integer shipperId;
     String shipperName;
     String shipperPhone;
+    /** Tài xế xe tải chở đơn từ điểm tập kết ra hub (từ HubTrip) */
+    Integer tripNo;
+    String tripDriverName;
+    String tripDriverPhone;
+    String tripDriverVehicle;
+    String tripStatus;
     /** Xem hàng tại hub: xe tải chưa chở đơn tới nơi */
     Boolean onTheWay;
     /** Đơn đã đóng gói đang ở đâu: AT_SITE (điểm tập kết) | ON_THE_WAY (trên xe ra hub) | AT_HUB; chỉ có khi status = READY */
