@@ -29,6 +29,7 @@ import com.sang.be_capnong.util.GeoUtils;
 import java.util.LinkedHashMap;
 import com.sang.be_capnong.repository.UserRepository;
 import com.sang.be_capnong.enums.VehicleType;
+import com.sang.be_capnong.service.AdminScopeService;
 import com.sang.be_capnong.service.NotificationService;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
@@ -78,6 +79,8 @@ public class HubTripService {
     CampaignShippingCalculator shippingCalculator;
     PreOrderRepository preOrderRepository;
     CampaignDepositRepository depositRepository;
+    com.sang.be_capnong.repository.DeliveryHubRepository hubRepository;
+    AdminScopeService adminScopeService;
 
     /** Phí dịch vụ trên cước xe ra hub: mặc định 0, tài xế nhận đủ cước theo bảng giá xe tải */
     @Value("${capnong.campaign.hubtrip.fee-rate:0}")
@@ -88,6 +91,7 @@ public class HubTripService {
 
     @Transactional(readOnly = true)
     public List<HubTripResponse> listForCampaign(int campaignId) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         return tripRepository.findByCampaign_CampaignIdAndStatusNotOrderByTripNoAsc(campaignId, HubTripStatus.CANCELLED).stream()
                 .map(this::toResponse).toList();
     }
@@ -98,6 +102,7 @@ public class HubTripService {
      */
     @Transactional
     public List<HubTripResponse> sync(int campaignId, HubTripSyncRequest request) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
         Campaign c = campaignRepository.findById(campaignId).orElseThrow(() -> new AppException(ErrorCode.CAMPAIGN_NOT_FOUND));
         if (request == null) throw new AppException(ErrorCode.CAMPAIGN_INVALID_DATA);
         boolean confirm = Boolean.TRUE.equals(request.getConfirmed());
@@ -374,6 +379,7 @@ public class HubTripService {
     @Transactional
     public HubTripResponse resolveShortageRestocked(int tripId) {
         HubTrip t = lock(tripId);
+        adminScopeService.requireCanAccessCampaign(t.getCampaign().getCampaignId());
         if (t.getStatus() != HubTripStatus.ACCEPTED || t.getShortageReportedAt() == null) {
             throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
         }
@@ -398,6 +404,7 @@ public class HubTripService {
     @Transactional
     public HubTripResponse resolveShortageDepartPartial(int tripId) {
         HubTrip t = lock(tripId);
+        adminScopeService.requireCanAccessCampaign(t.getCampaign().getCampaignId());
         if (t.getStatus() != HubTripStatus.ACCEPTED || t.getShortageReportedAt() == null) {
             throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
         }
@@ -673,7 +680,7 @@ public class HubTripService {
                         "Đơn " + o.getCode() + " đã tới hub " + s.getHubName() + " và đang chờ shipper giao tới bạn.", campaignId);
             }
         }
-        notifyAdmins("Hàng tới hub, chờ xác nhận", nameOf(t.getDriver()) + " (Xe " + t.getTripNo() + ") đã giao hàng tới hub "
+        notifyHubAndSystemAdmins(s.getHubId(), "Hàng tới hub, chờ xác nhận", nameOf(t.getDriver()) + " (Xe " + t.getTripNo() + ") đã giao hàng tới hub "
                 + s.getHubName() + ". Mở Điểm trung chuyển để xác nhận đã nhận hàng.", campaignId);
     }
 
@@ -990,9 +997,50 @@ public class HubTripService {
     }
 
     private void notifyAdmins(String title, String message, int campaignId) {
-        for (User admin : userRepository.findByRole_NameInAndStatus(List.of("ADMIN"), UserStatus.ACTIVE)) {
-            notify(admin, title, message, campaignId);
+        java.util.LinkedHashMap<Integer, User> recipients = new java.util.LinkedHashMap<>();
+        for (User admin : userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", UserStatus.ACTIVE)) {
+            recipients.put(admin.getId(), admin);
         }
+        for (User campAdmin : userRepository.findByRole_NameAndStatusAndManagedCampaign_CampaignId("ADMIN", UserStatus.ACTIVE, campaignId)) {
+            recipients.put(campAdmin.getId(), campAdmin);
+        }
+        for (User target : recipients.values()) {
+            notify(target, title, message, campaignId);
+        }
+    }
+
+    /** Gửi thông báo cho Admin tổng, Admin chiến dịch (nếu có) và các Admin khu vực phụ trách đúng hubId */
+    private void notifyHubAndSystemAdmins(Integer hubId, String title, String message, int campaignId) {
+        java.util.LinkedHashMap<Integer, User> recipients = new java.util.LinkedHashMap<>();
+        for (User admin : userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", UserStatus.ACTIVE)) {
+            recipients.put(admin.getId(), admin);
+        }
+        for (User campAdmin : userRepository.findByRole_NameAndStatusAndManagedCampaign_CampaignId("ADMIN", UserStatus.ACTIVE, campaignId)) {
+            recipients.put(campAdmin.getId(), campAdmin);
+        }
+        if (hubId != null) {
+            for (User hubAdmin : userRepository.findByRole_NameAndStatusAndManagedHub_HubId("ADMIN", UserStatus.ACTIVE, hubId)) {
+                recipients.put(hubAdmin.getId(), hubAdmin);
+            }
+        }
+        for (User target : recipients.values()) {
+            notify(target, title, message, campaignId);
+        }
+    }
+
+    /** Tra cứu nhanh chuyến xe chở từng đơn trong chiến dịch (dùng cho màn hình nhận hàng tại Hub) */
+    @Transactional(readOnly = true)
+    public Map<Integer, HubTrip> tripsByOrderId(int campaignId) {
+        Map<Integer, HubTrip> map = new java.util.HashMap<>();
+        for (HubTrip t : tripRepository.findByCampaign_CampaignIdAndStatusNotOrderByTripNoAsc(campaignId, HubTripStatus.CANCELLED)) {
+            for (HubTripStop s : readStops(t.getStopsJson())) {
+                if (s.getOrderIds() == null) continue;
+                for (Integer oid : s.getOrderIds()) {
+                    if (oid != null) map.putIfAbsent(oid, t);
+                }
+            }
+        }
+        return map;
     }
 
     private HubTripResponse toResponse(HubTrip t) {
@@ -1002,6 +1050,21 @@ public class HubTripService {
         List<HubTripStop> stops = readStops(t.getStopsJson());
         for (HubTripStop s : stops) {
             s.setConfirmed(s.getArrivedAt() != null && isStopConfirmed(s));
+            if (s.getHubId() != null) {
+                hubRepository.findById(s.getHubId()).ifPresent(h -> s.setHubPhone(h.getPhone()));
+                List<User> managers = userRepository.findByRole_NameAndStatusAndManagedHub_HubId("ADMIN", UserStatus.ACTIVE, s.getHubId());
+                if (!managers.isEmpty()) {
+                    s.setHubManagerName(managers.stream()
+                            .map(User::getFullName)
+                            .filter(n -> n != null && !n.isBlank())
+                            .collect(Collectors.joining(", ")));
+                    s.setHubManagerPhone(managers.stream()
+                            .map(User::getPhoneNumber)
+                            .filter(p -> p != null && !p.isBlank())
+                            .findFirst()
+                            .orElse(null));
+                }
+            }
         }
         return HubTripResponse.builder()
                 .tripId(t.getTripId())

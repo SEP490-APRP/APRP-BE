@@ -39,5 +39,9 @@ public interface UserDeviceTokenRepository extends JpaRepository<UserDeviceToken
     @Modifying
     @Query("UPDATE UserDeviceToken udt SET udt.isActive = false, udt.updatedAt = :now WHERE udt.deviceToken IN :deviceTokens")
     int deactivateTokens(@Param("deviceTokens") Collection<String> deviceTokens, @Param("now") LocalDateTime now);
+
+    @Modifying
+    @Query("DELETE FROM UserDeviceToken udt WHERE udt.user.id = :userId")
+    int deleteAllByUserId(@Param("userId") Integer userId);
 }
 

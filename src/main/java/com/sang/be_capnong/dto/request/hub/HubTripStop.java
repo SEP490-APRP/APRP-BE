@@ -29,4 +29,9 @@ public class HubTripStop {
     String depositReleasedAt;
     /** true = admin tại hub đã xác nhận nhận hàng xong cho các đơn của hub này */
     Boolean confirmed;
+
+    /** Thông tin liên hệ Hub & nhân sự Admin Hub trực (làm giàu động khi trả API, không lưu cứng vào JSON) */
+    String hubPhone;
+    String hubManagerName;
+    String hubManagerPhone;
 }

@@ -704,6 +704,9 @@ public class UserServiceImpl implements UserService {
         LocalDateTime sevenDaysAgo = LocalDateTime.now().minusDays(7);
         List<User> dueUsers = userRepository.findByStatusAndLockedAtBefore(UserStatus.LOCKED, sevenDaysAgo);
         for (User u : dueUsers) {
+            if (u.getRole() == null || !"BUYER".equalsIgnoreCase(u.getRole().getName())) {
+                continue;
+            }
             u.setStatus(UserStatus.ACTIVE);
             u.setLockedAt(null);
             userRepository.save(u);

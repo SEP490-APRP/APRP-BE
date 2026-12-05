@@ -247,13 +247,13 @@ public class ChatServiceImpl implements ChatService {
                 .anyMatch(c -> "ADMIN".equalsIgnoreCase(c.getOtherUserRole()));
 
         if (!hasAdmin && currentUser != null) {
-            Page<User> adminPage = userRepository.findByRole_NameInAndStatus(
-                    List.of("ADMIN"), UserStatus.ACTIVE, PageRequest.of(0, 1)
+            Page<User> adminPage = userRepository.findByRole_NameAndStatusAndManagedHubIsNullOrderByIdAsc(
+                    "ADMIN", UserStatus.ACTIVE, PageRequest.of(0, 1)
             );
             User admin = !adminPage.isEmpty() ? adminPage.getContent().get(0) : null;
             if (admin == null) {
-                Page<User> anyAdminPage = userRepository.findByRole_NameIn(
-                        List.of("ADMIN"), PageRequest.of(0, 1)
+                Page<User> anyAdminPage = userRepository.findByRole_NameAndManagedHubIsNullOrderByIdAsc(
+                        "ADMIN", PageRequest.of(0, 1)
                 );
                 if (!anyAdminPage.isEmpty()) {
                     admin = anyAdminPage.getContent().get(0);

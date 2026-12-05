@@ -174,7 +174,7 @@ public class DispatchServiceImpl implements DispatchService {
         if (order.getShop() != null) {
             notificationService.sendNotificationToUser(order.getShop(), "Chưa có tài xế nhận đơn", msg, "DISPATCH_TIMEOUT", orderId);
         }
-        for (User admin : userRepository.findByRole_NameIn(List.of("ADMIN"))) {
+        for (User admin : userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", com.sang.be_capnong.enums.UserStatus.ACTIVE)) {
             notificationService.sendNotificationToUser(admin, "Đơn chưa có tài xế", msg, "DISPATCH_TIMEOUT", orderId);
         }
         log.warn("[Dispatch] Order #{} has no taker after {} minutes", orderId, noTakerAlertMinutes);
