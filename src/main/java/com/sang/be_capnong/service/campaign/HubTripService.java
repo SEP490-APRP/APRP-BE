@@ -81,6 +81,7 @@ public class HubTripService {
     CampaignDepositRepository depositRepository;
     com.sang.be_capnong.repository.DeliveryHubRepository hubRepository;
     AdminScopeService adminScopeService;
+    com.sang.be_capnong.service.ShipperTaskGuard shipperTaskGuard;
 
     /** Phí dịch vụ trên cước xe ra hub: mặc định 0, tài xế nhận đủ cước theo bảng giá xe tải */
     @Value("${capnong.campaign.hubtrip.fee-rate:0}")
@@ -272,6 +273,7 @@ public class HubTripService {
         User me = findDriver(currentUserId());
         HubTrip t = lock(tripId);
         if (t.getStatus() != HubTripStatus.OPEN) throw new AppException(ErrorCode.HUB_TRIP_TAKEN);
+        shipperTaskGuard.ensureCanAccept(me.getId(), com.sang.be_capnong.service.ShipperTaskGuard.TaskKind.HUB_TRIP);
         requireCapacity(me, t.getTotalKg());
         LocalDateTime now = LocalDateTime.now();
         t.setDriver(me);
