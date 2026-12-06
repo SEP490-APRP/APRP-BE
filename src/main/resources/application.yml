@@ -30,7 +30,7 @@ capnong:
     no-taker-alert-minutes: ${CAPNONG_DISPATCH_ALERT_MINUTES:15}
   order:
     # Đơn DELIVERED quá số ngày này mà Buyer chưa bấm "Đã nhận hàng" sẽ tự COMPLETED và chia tiền (0 = tắt)
-    auto-complete-days: ${CAPNONG_AUTO_COMPLETE_DAYS:3}
+    auto-complete-days: ${CAPNONG_AUTO_COMPLETE_DAYS:1}
     # Bán kính Geofence tối đa cho phép Shipper bấm xác nhận giao hàng (mét)
     geofence-radius-meters: ${CAPNONG_DELIVERY_GEOFENCE_METERS:500}
   payment:
