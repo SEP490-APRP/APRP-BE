@@ -3,6 +3,7 @@ package com.sang.be_capnong.controller;
 import com.sang.be_capnong.dto.request.campaign.*;
 import com.sang.be_capnong.dto.response.ApiResponse;
 import com.sang.be_capnong.dto.response.PageResponse;
+import com.sang.be_capnong.dto.response.campaign.CampaignHubOptionResponse;
 import com.sang.be_capnong.dto.response.campaign.CampaignResponse;
 import com.sang.be_capnong.dto.response.campaign.FarmRegistrationResponse;
 import com.sang.be_capnong.dto.response.campaign.PreOrderResponse;
@@ -30,6 +31,7 @@ public class AdminCampaignController {
     com.sang.be_capnong.service.campaign.ShipperCallService shipperCallService;
     com.sang.be_capnong.service.campaign.HubTripService hubTripService;
     com.sang.be_capnong.service.campaign.HubFeeConfigService feeConfigService;
+    com.sang.be_capnong.service.campaign.DeliveryHubService deliveryHubService;
 
     @Operation(summary = "Tạo chiến dịch (DRAFT)")
     @PostMapping("")
@@ -57,6 +59,14 @@ public class AdminCampaignController {
     @PreAuthorize("hasRole('ADMIN')")
     public ApiResponse<PageResponse<CampaignResponse>> list(@RequestParam(required = false) String status, @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "10") int size) {
         return ApiResponse.<PageResponse<CampaignResponse>>builder().result(campaignService.getAdminCampaigns(status, page, size)).build();
+    }
+
+    @Operation(summary = "Danh sách Hub đang hoạt động (tối giản toạ độ & địa chỉ) phục vụ lập kế hoạch giao hàng")
+    @GetMapping("/hub-options")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<List<CampaignHubOptionResponse>> hubOptions() {
+        return ApiResponse.<List<CampaignHubOptionResponse>>builder()
+                .result(deliveryHubService.listActiveHubOptions()).build();
     }
 
     @Operation(summary = "Chi tiết chiến dịch")

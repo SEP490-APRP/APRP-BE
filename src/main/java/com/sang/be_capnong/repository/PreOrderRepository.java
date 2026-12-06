@@ -75,4 +75,9 @@ public interface PreOrderRepository extends JpaRepository<PreOrder, Integer> {
     /** Số người mua khác nhau có đơn ở các trạng thái này */
     @Query("select count(distinct p.buyer.id) from PreOrder p where p.campaign.campaignId = :campaignId and p.status in :statuses")
     long countBuyersByStatuses(@Param("campaignId") int campaignId, @Param("statuses") Collection<PreOrderStatus> statuses);
+
+    /** Số đơn chiến dịch giao tận nơi đang nằm/chờ xử lý tại Hub (chưa có shipper lấy đi) */
+    @Query("select count(p) from PreOrder p where p.hub.hubId = :hubId and p.status = com.sang.be_capnong.enums.PreOrderStatus.READY "
+            + "and p.pickedUpAt is null and (p.fulfillmentMethod is null or upper(p.fulfillmentMethod) <> 'PICKUP')")
+    long countActiveOrdersAtHub(@Param("hubId") int hubId);
 }
