@@ -31,7 +31,7 @@ public class AdminHubScopeInterceptor implements HandlerInterceptor {
     // Campaign Admin allow-list patterns (Option B: full operational control on assigned campaign;
     // strictly blocks create, cancel, approve/reject damage claims, home banners, proposals, hubs write, finance)
     static final Pattern CAMP_GET = Pattern.compile(
-            "^/admin/campaigns(/\\d+(/(registrations|pre-orders|shortfall-preview|dispatch-board|hub-trips|damage-claims|nearby-shops|shop-search))?|/hub-trip-fee-config)?$"
+            "^/admin/campaigns(/\\d+(/(registrations|pre-orders|shortfall-preview|dispatch-board|hub-trips|damage-claims|nearby-shops|shop-search))?|/hub-trip-fee-config|/hub-options)?$"
     );
     static final Pattern CAMP_PUT = Pattern.compile(
             "^/admin/campaigns(/\\d+(/(banner|hub-trips))?|/pre-orders/\\d+/crates)$"
@@ -140,10 +140,6 @@ public class AdminHubScopeInterceptor implements HandlerInterceptor {
         }
         if (("GET".equalsIgnoreCase(method) && path.startsWith("/shipping/"))
                 || ("POST".equalsIgnoreCase(method) && "/shipping/preview".equals(path))) {
-            return true;
-        }
-        // Xem danh sách Hub (chỉ đọc) phục vụ lập kế hoạch chia hàng ra hub và bản đồ
-        if ("GET".equalsIgnoreCase(method) && "/admin/hubs".equals(path)) {
             return true;
         }
         // Các API vận hành chiến dịch (quyền sở hữu campaignId được kiểm tra sâu trong service)
