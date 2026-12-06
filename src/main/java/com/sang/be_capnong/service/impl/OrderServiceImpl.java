@@ -91,6 +91,7 @@ public class OrderServiceImpl implements OrderService {
     PaymentService paymentService;
     DispatchService dispatchService;
     ShipperService shipperService;
+    com.sang.be_capnong.service.ShipperTaskGuard shipperTaskGuard;
     ReferralService referralService;
     UserService userService;
     NotificationService notificationService;
@@ -1169,19 +1170,8 @@ public class OrderServiceImpl implements OrderService {
             throw new AppException(ErrorCode.SHIPPER_NOT_ONLINE);
         }
 
-        // Bắt buộc 1 đơn tại 1 thời điểm: Kiểm tra xem shipper đã có đơn đang giao, đang lấy hoặc đang hoàn về chưa
-        boolean hasActiveShipping = orderRepository.existsByShipper_IdAndStatusIn(
-                currentUser.getId(), 
-                List.of(OrderStatus.SHIPPING, OrderStatus.PICKED_UP, OrderStatus.RETURNING_TO_SHOP)
-        );
-        boolean hasActiveReturn = returnRequestRepository.existsByShipper_IdAndStatusIn(
-                currentUser.getId(),
-                List.of(ReturnStatus.RETURN_SHIPPING, ReturnStatus.RETURN_PICKED_UP)
-        );
-        if (hasActiveShipping || hasActiveReturn) {
-            log.warn("Shipper id {} already has an active order (forward: {}, return: {})", currentUser.getId(), hasActiveShipping, hasActiveReturn);
-            throw new AppException(ErrorCode.SHIPPER_HAS_ACTIVE_ORDER);
-        }
+        // Bắt buộc 1 nhiệm vụ tại 1 thời điểm (khóa chéo đơn thường, đơn hoàn trả, đơn chiến dịch và chuyến xe Hub)
+        shipperTaskGuard.ensureCanAccept(currentUser.getId(), com.sang.be_capnong.service.ShipperTaskGuard.TaskKind.ORDER);
 
         order.setShipper(currentUser);
         order.setStatus(OrderStatus.SHIPPING);
@@ -2007,6 +1997,7 @@ public class OrderServiceImpl implements OrderService {
                 .orderId(order.getOrderId())
                 .batchId(order.getCheckoutBatch() != null ? order.getCheckoutBatch().getId() : null)
                 .shopId(order.getShop() != null ? order.getShop().getId() : null)
+                .buyerId(order.getBuyer() != null ? order.getBuyer().getId() : null)
                 .buyerName(order.getBuyer() != null ? order.getBuyer().getFullName() : null)
                 .shopName(order.getShop() != null ? (order.getShop().getShopName() != null ? order.getShop().getShopName() : order.getShop().getFullName()) : null)
                 .shopAddress(order.getShop() != null ? order.getShop().getAddress() : null)

@@ -18,6 +18,7 @@ public class OrderResponse {
     int orderId;
     Integer batchId;
     Integer shopId;
+    Integer buyerId;
     String buyerName;
     String shopName;
     String shopAddress;
