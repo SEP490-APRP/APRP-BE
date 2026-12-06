@@ -1072,11 +1072,11 @@ public class CampaignServiceImpl implements CampaignService {
         }
 
         BigDecimal total = c.getRescuePricePerKg().multiply(totalKg).setScale(0, RoundingMode.HALF_UP);
-        // Phí giao cố định theo tổng kg; khoảng cách chỉ để tính cước trả shipper
+        // Phí giao theo tổng kg + phụ phí tuyến xa (> 300 km); baseFee theo khoảng cách chỉ để tính cước trả shipper
         Double km = pickup ? null : shippingCalculator.distanceKm(c, request.getShippingLatitude(),
                 request.getShippingLongitude(), request.getShippingAddress());
         BigDecimal baseFee = km == null ? BigDecimal.ZERO : shippingCalculator.baseFee(km);
-        BigDecimal shipFee = pickup ? BigDecimal.ZERO : shippingCalculator.fee(totalKg);
+        BigDecimal shipFee = pickup ? BigDecimal.ZERO : shippingCalculator.fee(totalKg, km);
         // Cọc = % x (tiền hàng + phí giao); phần còn lại trả khi nhận hàng
         BigDecimal deposit = depositOf(total, shipFee, c.getDepositPercent());
         String address = pickup

@@ -848,7 +848,7 @@ public class HubTripService {
                         * GeoUtils.ROAD_FACTOR;
                 pay = shippingCalculator.baseFee(km);
             } else {
-                pay = nz(o.getShippingBaseFee() != null ? o.getShippingBaseFee() : o.getShippingFee());
+                pay = nz(o.getShippingBaseFee() != null ? o.getShippingBaseFee() : shippingCalculator.baseFee(1));
             }
             o.setHubDeliveryPay(pay);
             preOrderRepository.save(o);
