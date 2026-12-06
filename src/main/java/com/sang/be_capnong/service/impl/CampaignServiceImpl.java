@@ -78,6 +78,7 @@ public class CampaignServiceImpl implements CampaignService {
     private final com.sang.be_capnong.service.campaign.DeliveryHubService hubService;
     private final com.sang.be_capnong.service.campaign.HubTripService hubTripService;
     private final com.sang.be_capnong.service.AdminScopeService adminScopeService;
+    private final com.sang.be_capnong.service.ShipperTaskGuard shipperTaskGuard;
     private final RoleRepository roleRepository;
     private final org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
 
@@ -1071,11 +1072,11 @@ public class CampaignServiceImpl implements CampaignService {
         }
 
         BigDecimal total = c.getRescuePricePerKg().multiply(totalKg).setScale(0, RoundingMode.HALF_UP);
-        // Phí giao cố định theo tổng kg; khoảng cách chỉ để tính cước trả shipper
+        // Phí giao theo tổng kg + phụ phí tuyến xa (> 300 km); baseFee theo khoảng cách chỉ để tính cước trả shipper
         Double km = pickup ? null : shippingCalculator.distanceKm(c, request.getShippingLatitude(),
                 request.getShippingLongitude(), request.getShippingAddress());
         BigDecimal baseFee = km == null ? BigDecimal.ZERO : shippingCalculator.baseFee(km);
-        BigDecimal shipFee = pickup ? BigDecimal.ZERO : shippingCalculator.fee(totalKg);
+        BigDecimal shipFee = pickup ? BigDecimal.ZERO : shippingCalculator.fee(totalKg, km);
         // Cọc = % x (tiền hàng + phí giao); phần còn lại trả khi nhận hàng
         BigDecimal deposit = depositOf(total, shipFee, c.getDepositPercent());
         String address = pickup
@@ -1899,6 +1900,7 @@ public class CampaignServiceImpl implements CampaignService {
         User shipper = currentUser();
         PreOrder p = lockPreOrder(preOrderId);
         requireClaimable(p, shipper);
+        shipperTaskGuard.ensureCanAcceptPreOrder(shipper.getId(), p.getHub() != null ? p.getHub().getHubId() : null);
         requireCapacity(shipper, nz(p.getTotalKg()));
         claim(p, shipper);
         notifyClaimed(p, shipper);
@@ -2237,6 +2239,8 @@ public class CampaignServiceImpl implements CampaignService {
             throw new AppException(ErrorCode.PRE_ORDER_BATCH_INVALID);
         }
         orders.forEach(p -> requireClaimable(p, shipper));
+        Integer batchHubId = orders.get(0).getHub() != null ? orders.get(0).getHub().getHubId() : null;
+        shipperTaskGuard.ensureCanAcceptPreOrder(shipper.getId(), batchHubId);
         requireCapacity(shipper, orders.stream().map(p -> nz(p.getTotalKg())).reduce(BigDecimal.ZERO, BigDecimal::add));
         // Ký quỹ đủ cho cả chuyến rồi mới báo người mua: thiếu tiền ở đơn nào thì huỷ cả chuyến
         orders.forEach(p -> claim(p, shipper));

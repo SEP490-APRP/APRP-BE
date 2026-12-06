@@ -85,6 +85,7 @@ public class HubTripServiceImpl implements HubTripService {
     CampaignDepositRepository depositRepository;
     com.sang.be_capnong.repository.DeliveryHubRepository hubRepository;
     AdminScopeService adminScopeService;
+    com.sang.be_capnong.service.ShipperTaskGuard shipperTaskGuard;
 
     /** Phí dịch vụ trên cước xe ra hub: mặc định 0, tài xế nhận đủ cước theo bảng giá xe tải */
     @Value("${capnong.campaign.hubtrip.fee-rate:0}")
@@ -285,6 +286,7 @@ public class HubTripServiceImpl implements HubTripService {
         User me = findDriver(currentUserId());
         HubTrip t = lock(tripId);
         if (t.getStatus() != HubTripStatus.OPEN) throw new AppException(ErrorCode.HUB_TRIP_TAKEN);
+        shipperTaskGuard.ensureCanAccept(me.getId(), com.sang.be_capnong.service.ShipperTaskGuard.TaskKind.HUB_TRIP);
         requireCapacity(me, t.getTotalKg());
         LocalDateTime now = LocalDateTime.now();
         t.setDriver(me);
@@ -871,7 +873,7 @@ public class HubTripServiceImpl implements HubTripService {
                         * GeoUtils.ROAD_FACTOR;
                 pay = shippingCalculator.baseFee(km);
             } else {
-                pay = nz(o.getShippingBaseFee() != null ? o.getShippingBaseFee() : o.getShippingFee());
+                pay = nz(o.getShippingBaseFee() != null ? o.getShippingBaseFee() : shippingCalculator.baseFee(1));
             }
             o.setHubDeliveryPay(pay);
             preOrderRepository.save(o);

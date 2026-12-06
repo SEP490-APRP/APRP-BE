@@ -23,6 +23,8 @@ public interface HubTripRepository extends JpaRepository<HubTrip, Integer> {
 
     List<HubTrip> findByDriver_IdAndStatusNotOrderByPickupDateDescTripNoAsc(int driverId, HubTripStatus status);
 
+    boolean existsByDriver_IdAndStatusIn(int driverId, Collection<HubTripStatus> statuses);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from HubTrip t where t.tripId = :id")
     Optional<HubTrip> findByIdForUpdate(@Param("id") int id);
