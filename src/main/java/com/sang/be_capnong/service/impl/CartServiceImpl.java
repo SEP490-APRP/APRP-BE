@@ -97,11 +97,8 @@ public class CartServiceImpl implements CartService {
     @Transactional
     @Override
     public ApiResponse<Void> addToCart(CartAddRequest request) {
-        User user = getCurrentUser();
-        Cart cart = cartRepository.findByUser(user).orElseGet(() -> {
-            Cart newCart = Cart.builder().user(user).build();
-            return cartRepository.save(newCart);
-        });
+        int userId = SecurityUtils.getCurrentUserId();
+        Cart cart = getOrCreateCartLocked(userId);
 
         // Tìm item hiện có trong giỏ xem đã có chưa
         CartItem existingItem = findExistingItemInCart(cart, request.getItemType(), request.getItemId());
@@ -195,6 +192,22 @@ public class CartServiceImpl implements CartService {
         int userId = SecurityUtils.getCurrentUserId();
         return userRepository.findById(userId)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
+    }
+
+    /**
+     * Khoá dòng User trước rồi đọc/tạo Cart bằng current-read (FOR UPDATE) để tuần tự hoá các request
+     * thêm giỏ hàng đồng thời của cùng một user, tránh lỗi trùng UNIQUE key carts.user_id và lệch quantity.
+     */
+    private Cart getOrCreateCartLocked(int userId) {
+        User lockedUser = userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
+        return cartRepository.findByUserIdForUpdate(userId).orElseGet(() -> {
+            Cart newCart = Cart.builder()
+                    .user(lockedUser)
+                    .cartItems(new ArrayList<>())
+                    .build();
+            return cartRepository.saveAndFlush(newCart);
+        });
     }
 
     private CartItemResponse buildCartItemResponse(CartItem item) {
@@ -389,10 +402,7 @@ public class CartServiceImpl implements CartService {
         }
 
         User buyer = order.getBuyer();
-        Cart cart = cartRepository.findByUser(buyer).orElseGet(() -> {
-            Cart newCart = Cart.builder().user(buyer).build();
-            return cartRepository.save(newCart);
-        });
+        Cart cart = getOrCreateCartLocked(buyer.getId());
 
         if (order.getOrderDetails() != null && !order.getOrderDetails().isEmpty()) {
             for (OrderDetail detail : order.getOrderDetails()) {

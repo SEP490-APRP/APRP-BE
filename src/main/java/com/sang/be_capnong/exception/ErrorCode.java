@@ -305,6 +305,8 @@ public enum ErrorCode {
     CAMPAIGN_ACTION_ADMIN_ONLY(18081, "Thao tác này chỉ dành cho Quản trị viên tổng", HttpStatus.FORBIDDEN),
     SUB_ADMIN_DELETE_NOT_ALLOWED(18082, "Hãy khoá tài khoản hoặc chờ chiến dịch kết thúc / hub ngưng hoạt động trước khi xoá", HttpStatus.BAD_REQUEST),
     SUB_ADMIN_HAS_LINKED_DATA(18083, "Tài khoản này đang gắn dữ liệu nghiệp vụ khác nên không thể xoá hẳn; hãy dùng chức năng Khoá tài khoản", HttpStatus.CONFLICT),
+    SUB_ADMIN_CROSS_SCOPE_NOT_ALLOWED(18084, "Nhân sự đang hoạt động ở phạm vi khác; hãy khoá tài khoản hoặc chờ nơi cũ đóng trước khi chuyển loại", HttpStatus.BAD_REQUEST),
+    SUB_ADMIN_LAST_MANAGER_ON_ACTIVE_TARGET(18085, "Không thể rút nhân sự cuối cùng khỏi Hub/Chiến dịch đang vận hành; hãy phân công người thay thế trước", HttpStatus.CONFLICT),
     HUB_TRIP_BOXES_MISSING(18070, "Chưa nhận đủ thùng lên xe, nhận đủ rồi mới chạy ra hub", HttpStatus.BAD_REQUEST),
     HUB_TRIP_TOO_EARLY(18069, "Chưa tới ngày lấy hàng: hàng chỉ rời điểm tập kết từ ngày kết thúc mở điểm tập kết", HttpStatus.BAD_REQUEST),
     VEHICLE_PLATE_INVALID(18066, "Biển số xe không đúng với loại xe đã chọn", HttpStatus.BAD_REQUEST),
