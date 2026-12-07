@@ -38,7 +38,7 @@ public class WalletController {
     @PreAuthorize("hasAnyRole('SHOP', 'SHIPPER', 'BUYER', 'ADMIN')")
     public ApiResponse<Page<WalletTransactionResponse>> getMyTransactions(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(defaultValue = "10") int size) {
         return ApiResponse.<Page<WalletTransactionResponse>>builder()
                 .result(walletService.getMyTransactions(page, size)).build();
     }
@@ -148,7 +148,7 @@ public class WalletController {
     @PreAuthorize("hasRole('ADMIN')")
     public ApiResponse<Page<WalletTransactionResponse>> getPlatformTransactions(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(defaultValue = "10") int size) {
         return ApiResponse.<Page<WalletTransactionResponse>>builder()
                 .result(walletService.getPlatformTransactions(page, size)).build();
     }

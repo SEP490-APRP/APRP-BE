@@ -84,6 +84,12 @@ public class UserServiceImpl implements UserService {
             DeliveryFailReason.KHACH_TU_CHOI
     );
 
+    static final List<com.sang.be_capnong.enums.OrderStatus> PENALTY_ORDER_STATUSES = List.of(
+            com.sang.be_capnong.enums.OrderStatus.FAILED,
+            com.sang.be_capnong.enums.OrderStatus.RETURNING_TO_SHOP,
+            com.sang.be_capnong.enums.OrderStatus.RETURNED_TO_SHOP
+    );
+
     static final List<ReturnStatus> ACTIVE_RISK_STATUSES = List.of(
             ReturnStatus.ADMIN_APPROVED,
             ReturnStatus.RETURN_SHIPPING,
@@ -607,8 +613,8 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public long countDeliveryFailures(int buyerId) {
-        return orderRepository.countByBuyer_IdAndStatusAndFailReasonIn(
-                buyerId, com.sang.be_capnong.enums.OrderStatus.FAILED, SUBJECTIVE_FAIL_REASONS
+        return orderRepository.countByBuyer_IdAndStatusInAndFailReasonIn(
+                buyerId, PENALTY_ORDER_STATUSES, SUBJECTIVE_FAIL_REASONS
         );
     }
 

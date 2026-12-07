@@ -50,7 +50,7 @@ public class MysteryBoxController {
             @RequestParam(name = "minPrice", required = false) BigDecimal minPrice,
             @RequestParam(name = "maxPrice", required = false) BigDecimal maxPrice,
             @RequestParam(name = "page", required = false, defaultValue = "1") int page,
-            @RequestParam(name = "size", required = false, defaultValue = "10") int size,
+            @RequestParam(name = "size", required = false, defaultValue = "9") int size,
             @RequestParam(name = "sortBy", required = false, defaultValue = "mysteryId") String sortBy,
             @RequestParam(name = "sortDirection", required = false, defaultValue = "desc") String sortDirection
     ) {
