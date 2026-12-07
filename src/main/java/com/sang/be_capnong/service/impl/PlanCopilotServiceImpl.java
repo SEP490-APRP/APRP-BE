@@ -528,7 +528,7 @@ public class PlanCopilotServiceImpl implements PlanCopilotService {
     private String buildFallbackReply(String userMsg, BuildPlan plan, User buyer, List<Allergen> allergies) {
         StringBuilder sb = new StringBuilder();
         sb.append("Chào bạn! Dựa trên hồ sơ dinh dưỡng của bạn:\n");
-        sb.append("- Chế độ ăn: **").append(buyer.getDietPreference() != null ? buyer.getDietPreference() : "Bình thường").append("**\n");
+        sb.append("- Chế độ ăn: **").append(formatDietLabel(buyer.getDietPreference())).append("**\n");
         if (!allergies.isEmpty()) {
             sb.append("- Loại trừ 100% dị ứng: **")
                     .append(allergies.stream().map(Allergen::getName).collect(Collectors.joining(", ")))
@@ -592,9 +592,18 @@ public class PlanCopilotServiceImpl implements PlanCopilotService {
             return "phù hợp khẩu vị gia đình";
         }
         return switch (buyer.getDietPreference()) {
-            case VEGAN -> "tuân thủ tuyệt đối chế độ thuần chay (Vegan)";
-            case VEGETARIAN -> "tuân thủ chế độ ăn chay (Vegetarian)";
+            case VEGAN -> "tuân thủ tuyệt đối chế độ thuần chay";
+            case VEGETARIAN -> "tuân thủ chế độ ăn chay";
             case NON_VEGETARIAN -> "phù hợp với chế độ ăn uống cân bằng của bạn";
+        };
+    }
+
+    private String formatDietLabel(com.sang.be_capnong.enums.DietPreference diet) {
+        if (diet == null) return "Bình thường";
+        return switch (diet) {
+            case VEGAN -> "Thuần chay";
+            case VEGETARIAN -> "Ăn chay";
+            case NON_VEGETARIAN -> "Bình thường";
         };
     }
 }

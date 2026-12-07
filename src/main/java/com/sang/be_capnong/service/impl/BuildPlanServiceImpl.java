@@ -144,7 +144,7 @@ public class BuildPlanServiceImpl implements BuildPlanService {
             } else if (!buyerAllergies.isEmpty()) {
                 stockShortageMessage = "Tất cả combo còn hàng hiện tại đều chứa thành phần nằm trong danh sách dị ứng của bạn. Hãy kiểm tra lại Hồ sơ sức khỏe hoặc quay lại khi nhà vườn bổ sung combo mới.";
             } else if (buyer.getDietPreference() != null) {
-                stockShortageMessage = "Hiện kho chưa có combo còn hàng nào phù hợp với chế độ ăn " + buyer.getDietPreference() + " trong Hồ sơ sức khỏe của bạn.";
+                stockShortageMessage = "Hiện kho chưa có combo còn hàng nào phù hợp với chế độ ăn " + formatDietLabel(buyer.getDietPreference()) + " trong Hồ sơ sức khỏe của bạn.";
             } else {
                 stockShortageMessage = "Hiện chưa có combo nông sản nào sẵn sàng trong kho để lên thực đơn.";
             }
@@ -799,7 +799,7 @@ public class BuildPlanServiceImpl implements BuildPlanService {
                 } else if (buyerAllergies != null && !buyerAllergies.isEmpty()) {
                     specificReason = "Các combo rau củ còn hàng trong kho đều chứa thành phần nằm trong danh mục dị ứng trong hồ sơ sức khỏe của bạn. Bạn hãy thử kiểm tra lại hồ sơ dị ứng hoặc chọn các bữa ăn khác!";
                 } else if (buyer.getDietPreference() != null) {
-                    specificReason = "Không tìm thấy combo rau củ còn hàng nào phù hợp với chế độ ăn " + buyer.getDietPreference() + " và các bữa ăn bạn chọn.";
+                    specificReason = "Không tìm thấy combo rau củ còn hàng nào phù hợp với chế độ ăn " + formatDietLabel(buyer.getDietPreference()) + " và các bữa ăn bạn chọn.";
                 }
             }
             throw new AppException(ErrorCode.NO_SUITABLE_COMBOS, specificReason);
@@ -1325,7 +1325,7 @@ public class BuildPlanServiceImpl implements BuildPlanService {
                     .shopName(combo.getShop() != null ? combo.getShop().getShopName() : null)
                     .region(region)
                     .regionDisplayName(regionDisplay)
-                    .comboType(combo.getType() != null ? combo.getType() : "Rau củ quả tươi")
+                    .comboType(buildPlanMapper.formatComboTypeDisplay(combo.getType()))
                     .cookingSuggestion(cookingSuggestion)
                     .totalQuantity(totalQty)
                     .unitPrice(unitPrice)
@@ -1597,5 +1597,14 @@ public class BuildPlanServiceImpl implements BuildPlanService {
         return normalized.replaceAll("\\p{InCombiningDiacriticalMarks}+", "")
                 .replace("đ", "d").replace("Đ", "D")
                 .toLowerCase().trim();
+    }
+
+    private String formatDietLabel(com.sang.be_capnong.enums.DietPreference diet) {
+        if (diet == null) return "Bình thường";
+        return switch (diet) {
+            case VEGAN -> "Thuần chay";
+            case VEGETARIAN -> "Ăn chay";
+            case NON_VEGETARIAN -> "Bình thường";
+        };
     }
 }

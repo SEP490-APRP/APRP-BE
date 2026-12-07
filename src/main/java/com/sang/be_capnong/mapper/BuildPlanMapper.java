@@ -49,7 +49,7 @@ public interface BuildPlanMapper {
         return BuildPlanResponse.builder()
                 .planId(plan.getPlanId())
                 .buyerId(plan.getBuyer() != null ? plan.getBuyer().getId() : null)
-                .planName(plan.getPlanName())
+                .planName(formatPlanNameDisplay(plan.getPlanName()))
                 .numberOfDays(plan.getNumberOfDays())
                 .numberOfPeople(plan.getNumberOfPeople())
                 .mealType(plan.getMealType())
@@ -169,7 +169,7 @@ public interface BuildPlanMapper {
         }
 
         String reasonTag = "🛡️ An toàn dị ứng";
-        String reasonDesc = "Combo được AI chọn lọc kỹ từ DB, đảm bảo an toàn với hồ sơ sức khỏe và loại trừ chất gây dị ứng.";
+        String reasonDesc = "Combo được AI chọn lọc kỹ từ kho nông sản, đảm bảo an toàn với hồ sơ sức khỏe và loại trừ chất gây dị ứng.";
         String cName = combo != null && combo.getComboName() != null ? combo.getComboName().toLowerCase() : "";
 
         if (dayIndex != null && dayIndex >= 6 && (cName.contains("lẩu") || cName.contains("hầm") || cName.contains("tiệc") || cName.contains("thịt") || cName.contains("nướng"))) {
@@ -186,7 +186,7 @@ public interface BuildPlanMapper {
             reasonDesc = "Nguồn chất xơ tự nhiên từ rau củ tươi, êm dịu cho hệ tiêu hóa và người có tiền sử đau dạ dày.";
         } else if (pro.doubleValue() >= 10.0) {
             reasonTag = "💪 Giàu đạm thực vật";
-            reasonDesc = "Bổ sung lượng protein thực vật lành mạnh, giúp no lâu và cân bằng chuyển hóa.";
+            reasonDesc = "Bổ sung lượng chất đạm thực vật lành mạnh, giúp no lâu và cân bằng chuyển hóa.";
         } else if (cal.intValue() >= 300) {
             reasonTag = "⚡ Năng lượng bữa chính";
             reasonDesc = "Cung cấp năng lượng sạch từ nông sản tuyển chọn, giúp no lâu mà không bị dư thừa chất béo xấu.";
@@ -253,7 +253,7 @@ public interface BuildPlanMapper {
                 .comboName(combo.getComboName())
                 .price(combo.getPrice())
                 .mealType(combo.getMealType())
-                .type(combo.getType() != null ? combo.getType() : "Rau củ quả tươi")
+                .type(formatComboTypeDisplay(combo.getType()))
                 .region(region)
                 .regionDisplayName(regionDisplay)
                 .cookingSuggestion(cookingSuggestion)
@@ -286,7 +286,7 @@ public interface BuildPlanMapper {
         if (name.contains("canh chua")) {
             return "Rất hợp nấu cùng cá lóc hoặc tôm sông; hoặc nấu canh chua chay với đậu hũ non.";
         } else if (name.contains("lẩu")) {
-            return "Set lẩu sum vầy ngọt nước từ củ quả; có thể nhúng thêm bò cuộn nấm, tôm mực hoặc chả chay.";
+            return "Gói lẩu sum vầy ngọt nước từ củ quả; có thể nhúng thêm bò cuộn nấm, tôm mực hoặc chả chay.";
         } else if (name.contains("súp") || name.contains("hầm")) {
             return "Hầm lấy vị ngọt tự nhiên; rất hợp ninh cùng sườn heo, bắp bò hoặc hầm chay thanh tịnh.";
         } else if (name.contains("salad") || name.contains("detox")) {
@@ -297,5 +297,24 @@ public interface BuildPlanMapper {
             return "Trái cây tươi ăn liền hoặc ép nước giải nhiệt, không cần thêm nguyên liệu bên ngoài.";
         }
         return "Rau củ tươi sạch từ nhà vườn, dễ dàng chế biến món canh, xào hoặc luộc chấm kho quẹt.";
+    }
+
+    default String formatPlanNameDisplay(String rawName) {
+        if (rawName == null || rawName.isBlank()) return rawName;
+        return rawName
+                .replaceAll("(?i)\\(AI\\s*_?\\s*Draft\\)", "(Bản nháp AI)")
+                .replaceAll("(?i)Eat\\s+Clean", "Ăn Sạch");
+    }
+
+    default String formatComboTypeDisplay(String rawType) {
+        if (rawType == null || rawType.isBlank()) return "Rau củ quả tươi";
+        String trimmed = rawType.trim();
+        if ("BULK".equalsIgnoreCase(trimmed)) {
+            return "Gói Gia Đình";
+        }
+        if (trimmed.toLowerCase().contains("eat clean")) {
+            return "Rau Trộn Ăn Sạch";
+        }
+        return trimmed;
     }
 }

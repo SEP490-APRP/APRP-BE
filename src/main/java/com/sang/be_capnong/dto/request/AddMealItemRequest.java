@@ -12,10 +12,10 @@ import lombok.experimental.FieldDefaults;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class AddMealItemRequest {
 
-    @NotNull(message = "Combo ID is required")
+    @NotNull(message = "Vui lòng chọn combo")
     Integer comboId;
 
-    @NotNull(message = "Quantity is required")
-    @Min(value = 1, message = "Quantity must be at least 1")
+    @NotNull(message = "Vui lòng nhập số lượng")
+    @Min(value = 1, message = "Số lượng tối thiểu là 1")
     Integer quantity;
 }

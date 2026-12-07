@@ -11,6 +11,6 @@ import lombok.experimental.FieldDefaults;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class HealthProfileExtractRequest {
 
-    @NotBlank(message = "Free-text input is required")
+    @NotBlank(message = "Vui lòng nhập nội dung mô tả tình trạng sức khỏe")
     String text;
 }

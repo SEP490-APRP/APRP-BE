@@ -12,13 +12,13 @@ import lombok.experimental.FieldDefaults;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class PlanCopilotApplyRequest {
 
-    @NotBlank(message = "actionType is required")
+    @NotBlank(message = "Thiếu loại thao tác cần áp dụng")
     String actionType; // "REPLACE_COMBO", "UPDATE_QUANTITY"
 
-    @NotNull(message = "targetMealId is required")
+    @NotNull(message = "Thiếu mã bữa ăn cần điều chỉnh")
     Integer targetMealId;
 
-    @NotNull(message = "targetItemId is required")
+    @NotNull(message = "Thiếu mã món ăn cần điều chỉnh")
     Integer targetItemId;
 
     Integer newComboId;

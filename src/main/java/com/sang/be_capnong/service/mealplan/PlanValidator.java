@@ -140,14 +140,14 @@ public class PlanValidator {
         // Rule 5: Budget check
         if (targetBudget != null && targetBudget.compareTo(BigDecimal.ZERO) > 0) {
             if (totalCost.compareTo(targetBudget) > 0) {
-                result.addWarning(String.format("Total plan cost (%s đ) exceeds target budget (%s đ)",
-                        totalCost.toPlainString(), targetBudget.toPlainString()));
+                result.addWarning(String.format("Tổng chi phí thực đơn (%,dđ) đang vượt ngân sách mục tiêu (%,dđ)",
+                        totalCost.longValue(), targetBudget.longValue()));
             }
         }
 
         // Diversity warning
         if (distinctCombos.size() < 2 && totalItemsCount > 3) {
-            result.addWarning("Plan has very low variety (only 1 combo repeated across all meals)");
+            result.addWarning("Thực đơn có độ đa dạng thấp (chỉ có 1 combo lặp lại qua nhiều bữa)");
         }
 
         return result;

@@ -22,22 +22,22 @@ public class PlanGenerateRequest {
 
     String planName;
 
-    @NotNull(message = "Number of days is required")
-    @Min(value = 1, message = "Number of days must be at least 1")
-    @Max(value = 14, message = "Number of days must not exceed 14")
+    @NotNull(message = "Vui lòng chọn số ngày lên kế hoạch")
+    @Min(value = 1, message = "Số ngày tối thiểu là 1")
+    @Max(value = 14, message = "Số ngày tối đa là 14")
     @Builder.Default
     Integer numberOfDays = 7;
 
-    @NotNull(message = "Number of people is required")
-    @Min(value = 1, message = "Number of people must be at least 1")
-    @Max(value = 20, message = "Number of people must not exceed 20")
+    @NotNull(message = "Vui lòng chọn số người ăn")
+    @Min(value = 1, message = "Số người ăn tối thiểu là 1")
+    @Max(value = 20, message = "Số người ăn tối đa là 20")
     @Builder.Default
     Integer numberOfPeople = 2;
 
-    @DecimalMin(value = "0.0", message = "Target budget must be greater than or equal to 0")
+    @DecimalMin(value = "0.0", message = "Ngân sách mục tiêu phải lớn hơn hoặc bằng 0")
     BigDecimal targetBudget;
 
-    @NotEmpty(message = "Meal types must not be empty")
+    @NotEmpty(message = "Vui lòng chọn ít nhất một bữa ăn trong ngày")
     @com.fasterxml.jackson.annotation.JsonProperty("mealTypes")
     @com.fasterxml.jackson.annotation.JsonAlias({"preferredMealTypes", "mealTypes"})
     @Builder.Default

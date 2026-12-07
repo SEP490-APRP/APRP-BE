@@ -12,9 +12,9 @@ import lombok.experimental.FieldDefaults;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class ReplaceMealItemRequest {
 
-    @NotNull(message = "New combo ID is required")
+    @NotNull(message = "Vui lòng chọn combo thay thế")
     Integer newComboId;
 
-    @Min(value = 1, message = "Quantity must be at least 1")
+    @Min(value = 1, message = "Số lượng tối thiểu là 1")
     Integer quantity; // Optional, defaults to old quantity if null
 }
