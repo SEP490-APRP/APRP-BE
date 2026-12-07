@@ -293,6 +293,7 @@ public enum ErrorCode {
     CAMPAIGN_PUBLISH_IN_PAST(18050, "Ngày giờ đăng bài kêu gọi nhà vườn đã qua, hãy chọn thời điểm sắp tới", HttpStatus.BAD_REQUEST),
     CAMPAIGN_SUPPLEMENT_INVALID(18061, "Chọn shop (hoặc nhập đủ tên shop, chủ shop, số điện thoại, email, địa chỉ) và số kg lớn hơn 0", HttpStatus.BAD_REQUEST),
     CAMPAIGN_TRUCKS_NOT_READY(18071, "Dự toán và gửi thông báo gọi xe rồi mới bắt đầu gom hàng", HttpStatus.BAD_REQUEST),
+    CAMPAIGN_MANAGER_REQUIRED(18086, "Cần phân công nhân sự phụ trách điểm tập kết trước khi bắt đầu gom hàng", HttpStatus.BAD_REQUEST),
     CAMPAIGN_ORDERS_NOT_PACKED(18072, "Còn đơn chưa đóng gói, đóng gói xong mới chốt xe ra hub", HttpStatus.BAD_REQUEST),
     HUB_ORDER_NOT_RECEIVED(18073, "Hub chưa xác nhận đã nhận đơn này, chưa giao cho shipper được", HttpStatus.BAD_REQUEST),
     HUB_PICKUP_BOXES_MISSING(18074, "Chưa kiểm đủ thùng của đơn, đủ rồi mới lấy hàng", HttpStatus.BAD_REQUEST),

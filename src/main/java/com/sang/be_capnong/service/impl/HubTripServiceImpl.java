@@ -70,8 +70,6 @@ public class HubTripServiceImpl implements HubTripService {
     /** Cột notifications.title dài tối đa 50 ký tự */
     private static final int TITLE_MAX = 50;
     private static final String NOTI_TYPE = "HUB_TRIP";
-    /** Tài xế chở hàng ra hub ký quỹ trước 50% giá trị hàng hoá trên chuyến */
-    private static final BigDecimal DRIVER_DEPOSIT_RATE = new BigDecimal("0.50");
 
     HubTripRepository tripRepository;
     CampaignRepository campaignRepository;
@@ -166,7 +164,7 @@ public class HubTripServiceImpl implements HubTripService {
             // Sàn trả cước theo bảng giá xe tải (tính theo cỡ xe được chọn hoặc tải trọng thực tế)
             Integer vehKg = pt.getVehicleKg() != null ? pt.getVehicleKg() : t.getVehicleKg();
             t.setFeeAmount(feeCalculator.fee(km, pt.getTotalKg() == null ? 0 : pt.getTotalKg(), vehKg));
-            if (chosen != null) requireCapacity(chosen, t.getTotalKg());
+            if (chosen != null) requireCapacity(chosen, t.getTotalKg(), vehKg);
             boolean tripConfirm = confirm || Boolean.TRUE.equals(pt.getConfirmed());
             if (tripConfirm) t.setConfirmed(true);
             t.setUpdatedAt(now);
@@ -262,10 +260,10 @@ public class HubTripServiceImpl implements HubTripService {
     public List<HubTripResponse> openTrips() {
         int me = currentUserId();
         int capacity = VehicleType.capacityKgOf(userRepository.findById(me).map(User::getVehicleType).orElse(null));
-        // Chỉ hiện chuyến mà xe của tài xế chở được (xe máy không thấy chuyến chở cả trăm kg)
+        // Chỉ hiện chuyến đúng phân khúc hạng xe của tài xế (tránh xe 5 tấn thấy/nhận chuyến tính giá xe 1 tấn)
         return tripRepository.findByStatusAndCampaign_StatusInOrderByPickupDateAscTripNoAsc(HubTripStatus.OPEN,
                 List.of(CampaignStatus.THRESHOLD_MET, CampaignStatus.FULFILLING)).stream()
-                .filter(t -> t.getTotalKg() != null && capacity >= t.getTotalKg().doubleValue() && capacity >= feeCalculator.getMinVehicleKg())
+                .filter(t -> matchesTier(capacity, t.getTotalKg(), t.getVehicleKg()))
                 .map(t -> {
                     HubTripResponse r = toResponse(t);
                     r.setDeclined(declinedIds(t).contains(me));
@@ -287,7 +285,7 @@ public class HubTripServiceImpl implements HubTripService {
         HubTrip t = lock(tripId);
         if (t.getStatus() != HubTripStatus.OPEN) throw new AppException(ErrorCode.HUB_TRIP_TAKEN);
         shipperTaskGuard.ensureCanAccept(me.getId(), com.sang.be_capnong.service.ShipperTaskGuard.TaskKind.HUB_TRIP);
-        requireCapacity(me, t.getTotalKg());
+        requireCapacity(me, t.getTotalKg(), t.getVehicleKg());
         LocalDateTime now = LocalDateTime.now();
         t.setDriver(me);
         t.setStatus(HubTripStatus.ACCEPTED);
@@ -668,25 +666,14 @@ public class HubTripServiceImpl implements HubTripService {
         t.setStatus(HubTripStatus.DELIVERED);
         if (t.getDeliveredAt() == null) t.setDeliveredAt(now);
         t.setUpdatedAt(now);
-        // Hoàn gỡ phần tiền ký quỹ còn lại (nếu chưa hoàn hết theo từng hub) trước khi giải ngân cước
-        BigDecimal released = BigDecimal.ZERO;
-        if (t.getDepositReleasedAt() == null && t.getDepositAmount() != null && t.getDepositAmount().signum() > 0) {
-            released = escrowService.releaseDriverTripDeposit(t, "toàn bộ hub đã kiểm nhận hàng xong");
-            if (released.signum() > 0) {
-                BigDecimal prev = t.getDepositReleasedAmount() == null ? BigDecimal.ZERO : t.getDepositReleasedAmount();
-                t.setDepositReleasedAmount(prev.add(released));
-            }
-            t.setDepositReleasedAt(now);
-        }
         // Trả cước chuyến cho tài xế từ ví sàn (chỉ một lần)
         if (t.getPaidAt() == null && t.getFeeAmount() != null) {
             BigDecimal net = escrowService.payHubTrip(t.getDriver(), "Xe " + t.getTripNo() + " chiến dịch " + t.getCampaign().getCode(), t.getFeeAmount(), serviceFeeRate);
             t.setPayoutAmount(net);
             t.setPaidAt(now);
-            if (net.signum() > 0 || released.signum() > 0) {
-                String msg = "Chuyến Xe " + t.getTripNo() + " chiến dịch \"" + t.getCampaign().getTitle() + "\" đã được hub kiểm nhận.";
-                if (released.signum() > 0) msg += " Đã hoàn gỡ ký quỹ " + released.setScale(0, RoundingMode.HALF_UP).toPlainString() + "đ.";
-                if (net.signum() > 0) msg += " Tiền cước " + net.setScale(0, RoundingMode.HALF_UP).toPlainString() + "đ đã cộng vào ví.";
+            if (net.signum() > 0) {
+                String msg = "Chuyến Xe " + t.getTripNo() + " chiến dịch \"" + t.getCampaign().getTitle() + "\" đã được hub kiểm nhận. Tiền cước "
+                        + net.setScale(0, RoundingMode.HALF_UP).toPlainString() + "đ đã cộng vào ví.";
                 notify(t.getDriver(), "Đã nhận cước chuyến xe ra hub", msg, t.getCampaign().getCampaignId());
             }
         }
@@ -744,39 +731,9 @@ public class HubTripServiceImpl implements HubTripService {
         tripRepository.save(t);
     }
 
-    /** Số tiền tài xế cần ký quỹ trước khi chở (50% giá trị hàng trên chuyến) */
-    private BigDecimal tripRequiredDeposit(HubTrip t) {
-        return tripGoodsValue(t).multiply(DRIVER_DEPOSIT_RATE).setScale(0, RoundingMode.HALF_UP);
-    }
-
-    /** Tổng giá trị hàng hoá của một danh sách đơn */
-    private BigDecimal goodsValueOfOrders(List<Integer> orderIds) {
-        if (orderIds == null || orderIds.isEmpty()) return BigDecimal.ZERO;
-        return preOrderRepository.findAllById(orderIds).stream()
-                .map(o -> {
-                    if (o.getTotalAmount() != null && o.getTotalAmount().signum() > 0) return o.getTotalAmount();
-                    if (o.getUnitPrice() != null && o.getTotalKg() != null) {
-                        return o.getUnitPrice().multiply(o.getTotalKg()).setScale(0, RoundingMode.HALF_UP);
-                    }
-                    return BigDecimal.ZERO;
-                })
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-    }
-
-    /** Tổng giá trị hàng hoá trên chuyến xe (cơ sở để tài xế ký quỹ trước khi chở) */
-    private BigDecimal tripGoodsValue(HubTrip t) {
-        List<Integer> ids = readStops(t.getStopsJson()).stream()
-                .filter(s -> s.getOrderIds() != null)
-                .flatMap(s -> s.getOrderIds().stream())
-                .distinct()
-                .toList();
-        return goodsValueOfOrders(ids);
-    }
-
     /**
      * Khi Admin tại Hub duyệt nhận hàng (nhận đủ hoặc chốt nhận trừ hư):
-     * 1. Hoàn gỡ ngay phần tiền ký quỹ (50%) tương ứng với các đơn của Hub đó (sau khi trừ hư/thiếu nếu có).
-     * 2. Nếu tất cả các Hub trên chuyến đều đã được duyệt nhận -> Tự động hoàn nốt & giải ngân cước xe cho tài xế!
+     * Nếu tất cả các Hub trên chuyến đều đã được duyệt nhận -> Tự động hoàn tất & giải ngân cước xe cho tài xế!
      */
     @Override
     @Transactional
@@ -806,29 +763,6 @@ public class HubTripServiceImpl implements HubTripService {
                     if (stopOrdersReceived) {
                         if (s.getArrivedAt() == null) {
                             s.setArrivedAt(now.withNano(0).toString());
-                            changed = true;
-                        }
-                        // Hoàn cọc ngay cho từng hub đã kiểm nhận xong (không đợi toàn bộ các hub khác)
-                        if (s.getDepositReleasedAt() == null && t.getDepositReleasedAt() == null
-                                && t.getDepositAmount() != null && t.getDepositAmount().signum() > 0) {
-                            BigDecimal stopShare = s.getDepositShare() != null
-                                    ? BigDecimal.valueOf(s.getDepositShare())
-                                    : goodsValueOfOrders(s.getOrderIds()).multiply(DRIVER_DEPOSIT_RATE).setScale(0, RoundingMode.HALF_UP);
-                            BigDecimal stopPenalty = BigDecimal.valueOf(s.getPenaltyDeducted() != null ? s.getPenaltyDeducted() : 0.0);
-                            BigDecimal targetRelease = stopShare.subtract(stopPenalty).max(BigDecimal.ZERO);
-                            BigDecimal released = escrowService.releaseDriverTripDepositPart(t, targetRelease,
-                                    "Hub " + (s.getHubName() != null ? s.getHubName() : "#" + s.getHubId()) + " đã kiểm nhận xong");
-                            if (released.signum() > 0) {
-                                BigDecimal prev = t.getDepositReleasedAmount() == null ? BigDecimal.ZERO : t.getDepositReleasedAmount();
-                                t.setDepositReleasedAmount(prev.add(released));
-                                if (!allReceived) {
-                                    notify(t.getDriver(), "Hoàn ký quỹ tại " + (s.getHubName() != null ? s.getHubName() : "hub"),
-                                            "Hub " + (s.getHubName() != null ? s.getHubName() : "") + " đã kiểm nhận xong hàng trên Xe " + t.getTripNo()
-                                                    + ". Hệ thống đã hoàn gỡ ký quỹ " + released.setScale(0, RoundingMode.HALF_UP).toPlainString() + "đ vào ví của bạn.",
-                                            campaignId);
-                                }
-                            }
-                            s.setDepositReleasedAt(now.withNano(0).toString());
                             changed = true;
                         }
                     }
@@ -884,10 +818,17 @@ public class HubTripServiceImpl implements HubTripService {
         return v == null ? BigDecimal.ZERO : v;
     }
 
-    /** Xe của tài xế phải chở được tổng kg của chuyến (và không nhỏ hơn mức tối thiểu cho chuyến ra hub) */
-    private void requireCapacity(User driver, BigDecimal totalKg) {
+    /** Xe của tài xế phải đủ tải và đúng phân khúc hạng xe của chuyến (1 tấn / 2,5 tấn / 5 tấn) */
+    private boolean matchesTier(int driverCap, BigDecimal totalKg, Integer vehicleKg) {
+        if (totalKg == null) return false;
+        double kg = totalKg.doubleValue();
+        if (driverCap < feeCalculator.getMinVehicleKg() || driverCap < kg) return false;
+        return feeCalculator.tierFor(driverCap).maxKg() == feeCalculator.tierFor(kg, vehicleKg).maxKg();
+    }
+
+    private void requireCapacity(User driver, BigDecimal totalKg, Integer vehicleKg) {
         int capacity = VehicleType.capacityKgOf(driver.getVehicleType());
-        if (capacity < feeCalculator.getMinVehicleKg() || (totalKg != null && capacity < totalKg.doubleValue())) {
+        if (!matchesTier(capacity, totalKg, vehicleKg)) {
             throw new AppException(ErrorCode.HUB_TRIP_VEHICLE_TOO_SMALL);
         }
     }
