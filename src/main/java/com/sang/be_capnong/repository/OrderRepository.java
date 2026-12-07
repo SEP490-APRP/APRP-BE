@@ -65,10 +65,10 @@ public interface OrderRepository extends JpaRepository<Order, Integer> {
     /** Đơn đã chia tiền vào ví kể từ {from} (dòng tiền của màn Ví Sàn) */
     java.util.List<Order> findBySettledAtGreaterThanEqual(java.time.LocalDateTime from);
 
-    /** Đếm số đơn giao hàng thất bại do lỗi chủ quan của khách (không nghe máy hoặc từ chối nhận) */
-    long countByBuyer_IdAndStatusAndFailReasonIn(
+    /** Đếm số đơn giao hàng thất bại (gồm đơn đang hoàn trả về shop) do lỗi chủ quan của khách */
+    long countByBuyer_IdAndStatusInAndFailReasonIn(
             int buyerId,
-            OrderStatus status,
+            java.util.Collection<OrderStatus> statuses,
             java.util.Collection<com.sang.be_capnong.enums.DeliveryFailReason> failReasons
     );
 
