@@ -13,9 +13,10 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 
 /**
- * Phí giao hàng chiến dịch giải cứu: cố định theo tổng kg của đơn, biết trước khi đặt.
+ * Phí giao hàng chiến dịch giải cứu: cố định theo tổng kg của đơn + phụ phí tuyến xa (> 300 km), biết trước khi đặt.
  * <pre>
- * Đơn từ 50 kg: miễn phí · từ 30 kg tới dưới 50 kg: 50.000đ · dưới 30 kg: 70.000đ · tự đến điểm tập kết lấy: 0đ
+ * Phí theo khối lượng: Từ 50 kg: 0đ · từ 30 kg tới dưới 50 kg: 25.000đ · dưới 30 kg: 35.000đ · tự đến điểm tập kết lấy: 0đ
+ * Phụ phí tuyến xa: <= 300 km: 0đ (sàn chịu) · > 300 km: (km - 300) × totalKg × 2đ (làm tròn 1.000đ, chia 50/50)
  * </pre>
  * Riêng phí gốc theo khoảng cách ({@link #baseFee}) chỉ dùng để tính cước trả shipper giao chặng cuối;
  * xe tải (từ 1 tấn trở lên) được cộng thêm 5.000đ {@link #vehicleSurcharge} mỗi đơn so với xe máy.
@@ -28,12 +29,15 @@ public class CampaignShippingCalculator {
     public static final String DELIVERY = "DELIVERY";
     public static final String PICKUP = "PICKUP";
 
-    /** Từ mốc này miễn phí giao */
+    /** Từ mốc này miễn phí giao theo khối lượng */
     public static final BigDecimal FREE_KG = BigDecimal.valueOf(50);
     /** Từ mốc này (tới dưới FREE_KG) thu MID_FEE, nhẹ hơn thu SMALL_FEE */
     public static final BigDecimal MID_KG = BigDecimal.valueOf(30);
-    public static final BigDecimal MID_FEE = BigDecimal.valueOf(50_000);
-    public static final BigDecimal SMALL_FEE = BigDecimal.valueOf(70_000);
+    public static final BigDecimal MID_FEE = BigDecimal.valueOf(25_000);
+    public static final BigDecimal SMALL_FEE = BigDecimal.valueOf(35_000);
+    /** Ngưỡng km sàn chịu 100% cước xe tải; vượt mốc này chia sẻ 50/50 (2đ/kg/km = 200đ/kg/100km) */
+    public static final double FREE_DISTANCE_KM = 300.0;
+    public static final double LONG_HAUL_PER_KG_KM = 2.0;
 
     private final GoogleMapService googleMapService;
 
@@ -73,11 +77,26 @@ public class CampaignShippingCalculator {
         );
     }
 
-    /** Phí giao người mua trả, cố định theo tổng kg của đơn */
+    /** Phí giao người mua trả theo tổng kg (chưa gồm phụ phí tuyến xa) */
     public BigDecimal fee(BigDecimal totalKg) {
         BigDecimal kg = totalKg == null ? BigDecimal.ZERO : totalKg;
         if (kg.compareTo(FREE_KG) >= 0) return BigDecimal.ZERO;
         return kg.compareTo(MID_KG) >= 0 ? MID_FEE : SMALL_FEE;
+    }
+
+    /** Phụ phí tuyến xa khi khoảng cách > 300 km (2đ/kg/km vượt mốc 300 km, làm tròn 1.000đ) */
+    public BigDecimal longHaulFee(Double km, BigDecimal totalKg) {
+        if (km == null || km <= FREE_DISTANCE_KM || totalKg == null || totalKg.signum() <= 0) {
+            return BigDecimal.ZERO;
+        }
+        double excessKm = km - FREE_DISTANCE_KM;
+        double raw = excessKm * totalKg.doubleValue() * LONG_HAUL_PER_KG_KM;
+        return BigDecimal.valueOf(Math.round(raw / 1000.0) * 1000L);
+    }
+
+    /** Tổng phí giao người mua trả = phí theo kg + phụ phí tuyến xa (> 300 km) */
+    public BigDecimal fee(BigDecimal totalKg, Double km) {
+        return fee(totalKg).add(longHaulFee(km, totalKg));
     }
 
     /** Khoảng cách đường đi từ điểm tập kết tới người mua; null nếu thiếu toạ độ */
@@ -109,27 +128,37 @@ public class CampaignShippingCalculator {
                 .collectionSiteName(c.getCollectionSiteName())
                 .collectionSiteAddress(c.getCollectionSiteAddress());
         if (PICKUP.equalsIgnoreCase(method)) {
-            return b.shippingFee(BigDecimal.ZERO).baseFee(BigDecimal.ZERO).discountPercent(100)
+            return b.shippingFee(BigDecimal.ZERO).baseFee(BigDecimal.ZERO)
+                    .weightFee(BigDecimal.ZERO).longHaulFee(BigDecimal.ZERO).freeDistanceKm(FREE_DISTANCE_KM)
+                    .discountPercent(100)
                     .note("Tự đến điểm tập kết lấy hàng: miễn phí").build();
         }
         BigDecimal kg = totalKg == null ? BigDecimal.ZERO : totalKg;
-        BigDecimal fee = fee(kg);
+        boolean hasAddress = (lat != null && lng != null) || (address != null && !address.isBlank());
+        Double km = hasAddress ? distanceKm(c, lat, lng, address) : null;
+        BigDecimal weightFee = fee(kg);
+        BigDecimal longHaulFee = longHaulFee(km, kg);
+        BigDecimal totalFee = weightFee.add(longHaulFee);
         // Gợi ý mua thêm để được mức phí thấp hơn
         BigDecimal nextKg = null;
         String nextLabel = null;
         if (kg.compareTo(MID_KG) < 0) {
             nextKg = MID_KG.subtract(kg);
-            nextLabel = "phí giao còn 50.000đ";
+            nextLabel = longHaulFee.signum() > 0 ? "phí giao theo kg còn 25.000đ" : "phí giao còn 25.000đ";
         } else if (kg.compareTo(FREE_KG) < 0) {
             nextKg = FREE_KG.subtract(kg);
-            nextLabel = "miễn phí giao hàng";
+            nextLabel = longHaulFee.signum() > 0 ? "miễn phí giao theo kg (chỉ còn phụ phí tuyến xa)" : "miễn phí giao hàng";
         }
-        // Khoảng cách chỉ để tham khảo, không ảnh hưởng phí người mua trả
-        boolean hasAddress = (lat != null && lng != null) || (address != null && !address.isBlank());
-        return b.distanceKm(hasAddress ? distanceKm(c, lat, lng, address) : null)
-                .baseFee(fee).shippingFee(fee).discountPercent(fee.signum() == 0 ? 100 : 0)
+        String note = totalFee.signum() == 0
+                ? "Miễn phí giao hàng"
+                : longHaulFee.signum() > 0
+                        ? "Đã gồm phụ phí tuyến xa (> 300 km, sàn hỗ trợ 50%)"
+                        : null;
+        return b.distanceKm(km)
+                .baseFee(totalFee).weightFee(weightFee).longHaulFee(longHaulFee).freeDistanceKm(FREE_DISTANCE_KM)
+                .shippingFee(totalFee).discountPercent(totalFee.signum() == 0 ? 100 : 0)
                 .nextTierKg(nextKg).nextTierLabel(nextLabel)
-                .note(fee.signum() == 0 ? "Miễn phí giao hàng" : null)
+                .note(note)
                 .build();
     }
 

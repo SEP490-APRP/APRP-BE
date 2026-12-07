@@ -1,8 +1,10 @@
 package com.sang.be_capnong.repository;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -15,6 +17,10 @@ import java.util.Optional;
 
 @Repository
 public interface UserRepository extends JpaRepository<User, Integer> {
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from User u where u.id = :id")
+    Optional<User> findByIdForUpdate(@Param("id") int id);
+
     Optional<User> findByEmail(String email);
     Optional<User> findByGoogleId(String googleId);
     boolean existsByEmail(String email);
@@ -63,10 +69,12 @@ public interface UserRepository extends JpaRepository<User, Integer> {
     Page<User> findByRole_NameAndManagedHubIsNullOrderByIdAsc(@Param("roleName") String roleName, Pageable pageable);
 
     List<User> findByRole_NameAndStatusAndManagedHub_HubId(String roleName, UserStatus status, int hubId);
+    long countByRole_NameAndStatusAndManagedHub_HubIdAndIdNot(String roleName, UserStatus status, int hubId, int id);
     List<User> findByRole_NameAndManagedHubIsNotNullOrderByCreateAtDesc(String roleName);
     List<User> findByRole_NameAndManagedHub_HubIdOrderByCreateAtDesc(String roleName, int hubId);
 
     List<User> findByRole_NameAndStatusAndManagedCampaign_CampaignId(String roleName, UserStatus status, int campaignId);
+    long countByRole_NameAndStatusAndManagedCampaign_CampaignIdAndIdNot(String roleName, UserStatus status, int campaignId, int id);
     List<User> findByRole_NameAndManagedCampaignIsNotNullOrderByCreateAtDesc(String roleName);
     List<User> findByRole_NameAndManagedCampaign_CampaignIdOrderByCreateAtDesc(String roleName, int campaignId);
 

@@ -18,7 +18,13 @@ public class CampaignShippingQuoteResponse {
     Double distanceKm;
     /** Phí gốc theo khoảng cách, chưa giảm */
     BigDecimal baseFee;
-    /** Phí phải trả sau khi giảm theo kg */
+    /** Phí giao theo khối lượng (0đ / 25.000đ / 35.000đ) */
+    BigDecimal weightFee;
+    /** Phụ phí tuyến xa (> 300 km, sàn hỗ trợ 50%) */
+    BigDecimal longHaulFee;
+    /** Ngưỡng km miễn phí tuyến xa (300 km) */
+    Double freeDistanceKm;
+    /** Phí phải trả sau khi giảm theo kg (đã gồm phụ phí tuyến xa nếu có) */
     BigDecimal shippingFee;
     int discountPercent;
     /** Mua thêm bấy nhiêu kg để lên mốc giảm kế tiếp */
