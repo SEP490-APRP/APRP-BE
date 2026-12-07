@@ -25,4 +25,6 @@ public class BuildComboSummaryResponse {
     Integer shopId;
     String shopName;
     Integer remainingStock;
+    java.util.List<String> ingredients;
+    java.util.List<String> allergenNames;
 }

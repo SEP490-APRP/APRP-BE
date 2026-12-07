@@ -114,13 +114,22 @@ public class GeminiMealPlanAiClient implements MealPlanAiClient {
         candidateModels.add("gemini-flash-lite-latest");
         candidateModels.add("gemini-flash-latest");
 
+        // Gioi han tong thoi gian xoay key/model de BE luon phan hoi hoac fallback truoc timeout 60s cua client
+        long deadlineNanos = System.nanoTime() + Duration.ofSeconds(this.timeoutSeconds).toNanos();
+
         for (String targetModel : candidateModels) {
             int attempts = 0;
             while (attempts < totalKeys) {
+                long remainingSeconds = Duration.ofNanos(deadlineNanos - System.nanoTime()).getSeconds();
+                if (remainingSeconds < 4) {
+                    throw new RuntimeException("Gemini total budget exceeded while rotating keys/models");
+                }
+                int perAttemptTimeout = (int) Math.min(25L, remainingSeconds);
+
                 int index = Math.abs(currentKeyIndex.get()) % totalKeys;
                 String currentKey = activeApiKeys.get(index);
                 try {
-                    return executeGeminiRequest(targetModel, currentKey, prompt);
+                    return executeGeminiRequest(targetModel, currentKey, prompt, perAttemptTimeout);
                 } catch (Exception e) {
                     attempts++;
                     log.warn("MealPlan Gemini call failed with model {} and key index {}/{}: {}. Rotating key...",
@@ -132,7 +141,7 @@ public class GeminiMealPlanAiClient implements MealPlanAiClient {
         throw new RuntimeException("All Gemini keys and models failed for MealPlan");
     }
 
-    private String executeGeminiRequest(String modelName, String apiKeyToUse, String prompt) throws Exception {
+    private String executeGeminiRequest(String modelName, String apiKeyToUse, String prompt, int requestTimeoutSeconds) throws Exception {
         String url = String.format("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent", modelName);
 
         Map<String, Object> requestBody = Map.of(
@@ -149,7 +158,7 @@ public class GeminiMealPlanAiClient implements MealPlanAiClient {
                 .uri(URI.create(url))
                 .header("Content-Type", "application/json")
                 .header("x-goog-api-key", apiKeyToUse)
-                .timeout(Duration.ofSeconds(this.timeoutSeconds))
+                .timeout(Duration.ofSeconds(Math.max(5, requestTimeoutSeconds)))
                 .POST(HttpRequest.BodyPublishers.ofString(jsonPayload));
 
         HttpRequest httpRequest = reqBuilder.build();

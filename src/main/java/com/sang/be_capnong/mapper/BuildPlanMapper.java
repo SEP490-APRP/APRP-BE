@@ -248,6 +248,25 @@ public interface BuildPlanMapper {
         String regionDisplay = formatRegionDisplayName(region);
         String cookingSuggestion = resolveCookingSuggestion(combo);
 
+        java.util.List<String> ingredients = new java.util.ArrayList<>();
+        java.util.Set<String> allergenSet = new java.util.LinkedHashSet<>();
+        if (combo.getProductCombos() != null) {
+            for (ProductCombo pc : combo.getProductCombos()) {
+                Product prod = pc.getProduct();
+                if (prod == null) continue;
+                if (prod.getProductName() != null && !prod.getProductName().isBlank()) {
+                    ingredients.add(prod.getProductName());
+                }
+                if (prod.getProductAllergens() != null) {
+                    for (ProductAllergen pa : prod.getProductAllergens()) {
+                        if (pa.getAllergen() != null && pa.getAllergen().getName() != null) {
+                            allergenSet.add(pa.getAllergen().getName());
+                        }
+                    }
+                }
+            }
+        }
+
         return BuildComboSummaryResponse.builder()
                 .comboId(combo.getComboId())
                 .comboName(combo.getComboName())
@@ -262,6 +281,8 @@ public interface BuildPlanMapper {
                 .shopId(combo.getShop() != null ? combo.getShop().getId() : null)
                 .shopName(combo.getShop() != null ? combo.getShop().getShopName() : null)
                 .remainingStock(remaining)
+                .ingredients(ingredients)
+                .allergenNames(new java.util.ArrayList<>(allergenSet))
                 .build();
     }
 

@@ -1350,6 +1350,42 @@ public class BuildPlanServiceImpl implements BuildPlanService {
     public com.sang.be_capnong.dto.response.ShoppingListResponse addPlanToCart(int planId) {
         com.sang.be_capnong.dto.response.ShoppingListResponse shoppingList = getShoppingList(planId);
 
+        java.util.Map<Integer, Integer> inCartByComboId = new java.util.HashMap<>();
+        try {
+            com.sang.be_capnong.dto.response.CartResponse currentCart = cartService.getMyCart();
+            if (currentCart != null && currentCart.getShopCarts() != null) {
+                for (com.sang.be_capnong.dto.response.ShopCartResponse sc : currentCart.getShopCarts()) {
+                    if (sc.getItems() == null) continue;
+                    for (com.sang.be_capnong.dto.response.CartItemResponse ci : sc.getItems()) {
+                        if ("BUILD_COMBO".equalsIgnoreCase(ci.getItemType())
+                                || "COMBO".equalsIgnoreCase(ci.getItemType())) {
+                            inCartByComboId.merge(ci.getItemId(), ci.getQuantity(), Integer::sum);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // Fallback: cartService.addToCart vẫn kiểm tra tồn kho trực tiếp
+        }
+
+        // Kiểm tra trước toàn bộ combo để báo lỗi rõ ràng theo tên combo nếu cộng với giỏ hàng hiện tại vượt tồn kho
+        for (com.sang.be_capnong.dto.response.ShoppingListItemResponse item : shoppingList.getItems()) {
+            int purchasableQty = item.getStockAvailable() > 0
+                    ? Math.min(item.getTotalQuantity(), item.getStockAvailable())
+                    : 0;
+            if (purchasableQty > 0) {
+                int alreadyInCart = inCartByComboId.getOrDefault(item.getComboId(), 0);
+                if (alreadyInCart + purchasableQty > item.getStockAvailable()) {
+                    throw new AppException(
+                            ErrorCode.OUT_OF_STOCK,
+                            "Combo '" + item.getComboName() + "' hiện chỉ còn " + item.getStockAvailable()
+                                    + " suất (trong giỏ hàng của bạn đã có sẵn " + alreadyInCart
+                                    + " suất), chưa đủ để thêm thêm " + purchasableQty + " suất từ thực đơn này."
+                    );
+                }
+            }
+        }
+
         int addedCount = 0;
         for (com.sang.be_capnong.dto.response.ShoppingListItemResponse item : shoppingList.getItems()) {
             int purchasableQty = item.getStockAvailable() > 0
