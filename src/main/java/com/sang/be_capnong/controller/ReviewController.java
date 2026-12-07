@@ -169,7 +169,7 @@ public class ReviewController {
     @PreAuthorize("hasRole('ADMIN')")
     public ApiResponse<PageResponse<ReviewResponse>> getAllReviewsAdmin(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size
+            @RequestParam(defaultValue = "10") int size
     ) {
         return ApiResponse.<PageResponse<ReviewResponse>>builder()
                 .result(reviewService.getAllReviewsAdmin(page, size))
