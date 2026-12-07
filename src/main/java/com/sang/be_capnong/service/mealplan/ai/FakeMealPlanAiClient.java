@@ -134,21 +134,71 @@ public class FakeMealPlanAiClient implements MealPlanAiClient {
                 ? new HashSet<>(in.getBuyer().getRecentComboIds())
                 : Collections.emptySet();
 
+        int servingQuantity = Math.max(1, (int) Math.ceil((double) people / 3.0));
+        int totalSlots = Math.max(1, days * mealTypes.size());
+        java.math.BigDecimal targetBudget = in.getConstraints() != null ? in.getConstraints().getTargetBudget() : null;
+        double maxUnitBudget = (targetBudget != null && targetBudget.compareTo(java.math.BigDecimal.ZERO) > 0)
+                ? targetBudget.doubleValue() / (totalSlots * servingQuantity)
+                : Double.MAX_VALUE;
+        boolean hasTightBudget = maxUnitBudget < Double.MAX_VALUE;
+
+        Map<Integer, Integer> remainingStockByComboId = new HashMap<>();
+        for (CandidateComboDto c : in.getCandidates()) {
+            remainingStockByComboId.put(c.getComboId(), Math.max(0, c.getStockLeft()));
+        }
+
         Set<Integer> usedInThisPlan = new HashSet<>();
         List<GeneratedPlan.GeneratedDay> generatedDays = new ArrayList<>();
 
         for (int d = 1; d <= days; d++) {
             List<GeneratedPlan.GeneratedMeal> meals = new ArrayList<>();
             for (MealType mt : mealTypes) {
-                List<CandidateComboDto> available = byMealType.getOrDefault(mt, Collections.emptyList());
-                if (available.isEmpty() && mt == MealType.DINNER) {
-                    available = byMealType.getOrDefault(MealType.LUNCH, Collections.emptyList());
+                List<CandidateComboDto> available = new ArrayList<>(byMealType.getOrDefault(mt, Collections.emptyList()));
+                if (mt == MealType.DINNER) {
+                    for (CandidateComboDto c : byMealType.getOrDefault(MealType.LUNCH, Collections.emptyList())) {
+                        if (available.stream().noneMatch(x -> Objects.equals(x.getComboId(), c.getComboId()))) {
+                            available.add(c);
+                        }
+                    }
+                } else if (mt == MealType.LUNCH) {
+                    for (CandidateComboDto c : byMealType.getOrDefault(MealType.DINNER, Collections.emptyList())) {
+                        if (available.stream().noneMatch(x -> Objects.equals(x.getComboId(), c.getComboId()))) {
+                            available.add(c);
+                        }
+                    }
                 }
-                if (!available.isEmpty()) {
+
+                // Chỉ chọn combo còn đủ tồn kho cộng dồn trong kế hoạch để tránh phân bổ vượt kho
+                List<CandidateComboDto> stockEligible = available.stream()
+                        .filter(c -> remainingStockByComboId.getOrDefault(c.getComboId(), 0) >= servingQuantity)
+                        .toList();
+                int slotQty = servingQuantity;
+                if (stockEligible.isEmpty()) {
+                    // Fallback nhẹ: nếu không có combo nào đủ trọn servingQuantity nhưng vẫn còn >= 1 suất
+                    stockEligible = available.stream()
+                            .filter(c -> remainingStockByComboId.getOrDefault(c.getComboId(), 0) > 0)
+                            .toList();
+                }
+
+                if (!stockEligible.isEmpty()) {
                     final int currentDay = d;
-                    // Sort options dynamically based on shelf life, weekend feasibility, and non-repetition
-                    List<CandidateComboDto> candidatePool = new ArrayList<>(available);
+                    // Sort options dynamically based on budget fit, shelf life, weekend feasibility, and non-repetition
+                    List<CandidateComboDto> candidatePool = new ArrayList<>(stockEligible);
                     candidatePool.sort((c1, c2) -> {
+                        // 0. Nếu có ngân sách mục tiêu -> ưu tiên combo nằm trong ngân sách/suất (và rẻ hơn nếu vượt)
+                        if (hasTightBudget) {
+                            double p1 = c1.getPrice() != null ? c1.getPrice().doubleValue() : Double.MAX_VALUE;
+                            double p2 = c2.getPrice() != null ? c2.getPrice().doubleValue() : Double.MAX_VALUE;
+                            boolean c1Within = p1 <= maxUnitBudget;
+                            boolean c2Within = p2 <= maxUnitBudget;
+                            if (c1Within && !c2Within) return -1;
+                            if (!c1Within && c2Within) return 1;
+                            if (!c1Within && !c2Within) {
+                                int priceCmp = Double.compare(p1, p2);
+                                if (priceCmp != 0) return priceCmp;
+                            }
+                        }
+
                         // 1. Avoid recent combos from previous plans (Case 16: Non-repetition)
                         boolean c1Recent = recentIds.contains(c1.getComboId());
                         boolean c2Recent = recentIds.contains(c2.getComboId());
@@ -160,6 +210,14 @@ public class FakeMealPlanAiClient implements MealPlanAiClient {
                         boolean c2Used = usedInThisPlan.contains(c2.getComboId());
                         if (c1Used && !c2Used) return 1;
                         if (!c1Used && c2Used) return -1;
+
+                        // Khi có ngân sách mục tiêu, ưu tiên giá thấp hơn trong nhóm đạt tiêu chí
+                        if (hasTightBudget) {
+                            double p1 = c1.getPrice() != null ? c1.getPrice().doubleValue() : Double.MAX_VALUE;
+                            double p2 = c2.getPrice() != null ? c2.getPrice().doubleValue() : Double.MAX_VALUE;
+                            int priceCmp = Double.compare(p1, p2);
+                            if (priceCmp != 0) return priceCmp;
+                        }
 
                         String n1 = (c1.getName() != null ? c1.getName() : "").toLowerCase();
                         String n2 = (c2.getName() != null ? c2.getName() : "").toLowerCase();
@@ -190,15 +248,18 @@ public class FakeMealPlanAiClient implements MealPlanAiClient {
                         return 0;
                     });
 
-                    int offset = (d - 1) * 3 + mt.ordinal();
-                    CandidateComboDto chosen = candidatePool.get(Math.abs(offset) % candidatePool.size());
+                    // Luôn lấy ứng viên tốt nhất sau khi đã sort ưu tiên (tồn kho, ngân sách, chống lặp, độ bền nông sản)
+                    CandidateComboDto chosen = candidatePool.get(0);
+                    int left = remainingStockByComboId.getOrDefault(chosen.getComboId(), 0);
+                    int finalSlotQty = Math.min(slotQty, Math.max(1, left));
+                    remainingStockByComboId.put(chosen.getComboId(), Math.max(0, left - finalSlotQty));
+
                     usedInThisPlan.add(chosen.getComboId());
-                    int servingQuantity = Math.max(1, (int) Math.ceil((double) people / 3.0));
                     meals.add(GeneratedPlan.GeneratedMeal.builder()
                             .mealType(mt.name())
                             .items(List.of(GeneratedPlan.GeneratedItem.builder()
                                     .comboId(chosen.getComboId())
-                                    .quantity(servingQuantity)
+                                    .quantity(finalSlotQty)
                                     .build()))
                             .build());
                 }

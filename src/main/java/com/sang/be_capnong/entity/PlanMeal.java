@@ -34,5 +34,6 @@ public class PlanMeal {
     PlanDay planDay;
 
     @OneToMany(mappedBy = "planMeal", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("position ASC")
     List<PlanMealItem> planMealItems;
 }

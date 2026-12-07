@@ -63,225 +63,159 @@ public class BuildPlanServiceImpl implements BuildPlanService {
         User buyer = userRepository.findById(buyerId)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
 
-        int days = request.getNumberOfDays() != null && request.getNumberOfDays() > 0 ? request.getNumberOfDays() : 7;
-        int people = request.getNumberOfPeople() != null && request.getNumberOfPeople() > 0 ? request.getNumberOfPeople() : 2;
+        int days = request.getNumberOfDays() != null && request.getNumberOfDays() > 0
+                ? Math.min(14, request.getNumberOfDays())
+                : 7;
+        int people = request.getNumberOfPeople() != null && request.getNumberOfPeople() > 0
+                ? Math.min(20, request.getNumberOfPeople())
+                : 2;
         int combosPerMeal = Math.max(1, (int) Math.ceil((double) people / 3.0));
 
-        int mealsPerDay = (request.getMealTypes() != null && !request.getMealTypes().isEmpty())
-                ? request.getMealTypes().size()
-                : 3;
+        List<MealType> requestedMeals = normalizeRequestedMeals(request.getMealTypes());
+        int mealsPerDay = requestedMeals.size();
         int totalMeals = days * mealsPerDay;
         int totalCombosNeeded = totalMeals * combosPerMeal;
 
-        // Fetch active combos
-        List<BuildCombo> allActiveCombos = buildComboRepository.findAll().stream()
-                .filter(c -> "ACTIVE".equalsIgnoreCase(c.getStatus()))
-                .filter(c -> c.getShop() != null && Boolean.TRUE.equals(c.getShop().getShopActive()))
-                .filter(c -> (c.getTotalQuantity() != null ? c.getTotalQuantity() : 0) - (c.getSoldQuantity() != null ? c.getSoldQuantity() : 0) > 0)
+        // 1. Lấy toàn bộ combo đủ điều kiện theo ĐÚNG bộ lọc của CandidateSelector (active, shop active, còn hàng, diet, dị ứng)
+        List<BuildCombo> allCombos = buildComboRepository.findAll();
+        List<Allergen> buyerAllergies = userAllergyRepository.findByBuyer_Id(buyerId).stream()
+                .map(UserAllergy::getAllergen)
+                .filter(java.util.Objects::nonNull)
                 .toList();
 
-        // Filter compatible with diet preference if any
-        if (buyer.getDietPreference() != null) {
-            allActiveCombos = allActiveCombos.stream()
-                    .filter(c -> dietPolicy.isCompatible(c, buyer.getDietPreference()))
-                    .toList();
+        List<com.sang.be_capnong.service.mealplan.CandidateComboDto> eligibleCombos = candidateSelector.selectCandidates(
+                allCombos,
+                buyerAllergies,
+                buyer.getDietPreference(),
+                null,
+                java.util.Collections.emptyMap(),
+                0
+        );
+
+        // Phân nhóm tồn kho & đơn giá theo từng nhóm bữa (BREAKFAST riêng; LUNCH/DINNER dùng chung mâm cơm chính; SNACK riêng)
+        List<com.sang.be_capnong.service.mealplan.CandidateComboDto> breakfastPool = new ArrayList<>();
+        List<com.sang.be_capnong.service.mealplan.CandidateComboDto> mainPool = new ArrayList<>();
+        List<com.sang.be_capnong.service.mealplan.CandidateComboDto> snackPool = new ArrayList<>();
+        for (com.sang.be_capnong.service.mealplan.CandidateComboDto c : eligibleCombos) {
+            if (c.getMealType() == MealType.BREAKFAST) {
+                breakfastPool.add(c);
+            } else if (c.getMealType() == MealType.LUNCH || c.getMealType() == MealType.DINNER) {
+                mainPool.add(c);
+            } else if (c.getMealType() == MealType.SNACK) {
+                snackPool.add(c);
+            }
         }
 
-        double minPrice = 60000.0;
-        double avgPrice = 75000.0;
-        if (!allActiveCombos.isEmpty()) {
-            minPrice = allActiveCombos.stream()
-                    .mapToDouble(c -> c.getPrice() != null ? c.getPrice().doubleValue() : 70000.0)
-                    .min()
-                    .orElse(60000.0);
-            avgPrice = allActiveCombos.stream()
-                    .mapToDouble(c -> c.getPrice() != null ? c.getPrice().doubleValue() : 75000.0)
-                    .average()
-                    .orElse(75000.0);
+        int availableComboTypes = eligibleCombos.size();
+        int availableTotalUnits = eligibleCombos.stream().mapToInt(c -> Math.max(0, c.getStockLeft())).sum();
+        int breakfastUnits = breakfastPool.stream().mapToInt(c -> Math.max(0, c.getStockLeft())).sum();
+        int mainUnits = mainPool.stream().mapToInt(c -> Math.max(0, c.getStockLeft())).sum();
+        int snackUnits = snackPool.stream().mapToInt(c -> Math.max(0, c.getStockLeft())).sum();
+
+        List<String> missingMealTypes = new ArrayList<>();
+        for (MealType mt : requestedMeals) {
+            if (poolForMeal(mt, breakfastPool, mainPool, snackPool).isEmpty()) {
+                missingMealTypes.add(mt.name());
+            }
         }
 
-        BigDecimal estimatedMinCost = BigDecimal.valueOf(Math.round(totalCombosNeeded * minPrice));
-        BigDecimal estimatedStandardCost = BigDecimal.valueOf(Math.round(totalCombosNeeded * avgPrice));
+        double fallbackMinPrice = minPriceOf(eligibleCombos, 60000.0);
+        double fallbackStdPrice = medianPriceOf(eligibleCombos, 75000.0);
+
+        BigDecimal estimatedMinCost = estimateCost(days, requestedMeals, combosPerMeal, breakfastPool, mainPool, snackPool, true, fallbackMinPrice);
+        BigDecimal estimatedStandardCost = estimateCost(days, requestedMeals, combosPerMeal, breakfastPool, mainPool, snackPool, false, fallbackStdPrice);
 
         boolean hasPortionWarning = people <= 2;
         String portionAdvice = hasPortionWarning
-                ? String.format("Các combo nông sản được đóng gói định lượng cho mâm cơm 3–4 người (~1kg rau củ). Với khẩu phần %d người, mỗi combo sẽ dôi dư khoảng 40–50%%. Bạn có thể nấu 1 combo chia làm 2 bữa (ví dụ trưa và tối) hoặc bảo quản tủ lạnh.", people)
+                ? String.format("Các combo nông sản được đóng gói định lượng cho mâm cơm 3–4 người (~1kg rau củ). Với khẩu phần %d người, mỗi combo thường dôi dư khoảng 40–50%% — bạn có thể chia 1 combo nấu thành 2 bữa hoặc bảo quản mát.", people)
                 : null;
-
-        BigDecimal budget = request.getTargetBudget();
-        boolean hasBudgetWarning = false;
-        String budgetAdvice = null;
-        boolean isFeasible = true;
 
         boolean hasStockShortage = false;
         String stockShortageMessage = null;
-        if (allActiveCombos.isEmpty()) {
+        if (eligibleCombos.isEmpty()) {
             hasStockShortage = true;
-            isFeasible = false;
-            stockShortageMessage = "Kho nông sản hiện tại chưa có combo rau củ nào sẵn sàng để lên thực đơn (các nhà vườn đang chuẩn bị vụ thu hoạch mới). Bạn vui lòng quay lại sau ít phút!";
-        } else if (allActiveCombos.size() < totalCombosNeeded) {
+            long rawActiveInStock = allCombos.stream()
+                    .filter(c -> "ACTIVE".equalsIgnoreCase(c.getStatus()))
+                    .filter(c -> c.getShop() != null && Boolean.TRUE.equals(c.getShop().getShopActive()))
+                    .filter(c -> (c.getTotalQuantity() != null ? c.getTotalQuantity() : 0) - (c.getSoldQuantity() != null ? c.getSoldQuantity() : 0) > 0)
+                    .count();
+            if (rawActiveInStock == 0) {
+                stockShortageMessage = "Kho nông sản hiện tại chưa có combo rau củ nào còn hàng để lên thực đơn. Nhà vườn đang chuẩn bị đợt thu hoạch mới, bạn vui lòng quay lại sau nhé!";
+            } else if (!buyerAllergies.isEmpty()) {
+                stockShortageMessage = "Tất cả combo còn hàng hiện tại đều chứa thành phần nằm trong danh sách dị ứng của bạn. Hãy kiểm tra lại Hồ sơ sức khỏe hoặc quay lại khi nhà vườn bổ sung combo mới.";
+            } else if (buyer.getDietPreference() != null) {
+                stockShortageMessage = "Hiện kho chưa có combo còn hàng nào phù hợp với chế độ ăn " + buyer.getDietPreference() + " trong Hồ sơ sức khỏe của bạn.";
+            } else {
+                stockShortageMessage = "Hiện chưa có combo nông sản nào sẵn sàng trong kho để lên thực đơn.";
+            }
+        } else if (!missingMealTypes.isEmpty()) {
             hasStockShortage = true;
-            stockShortageMessage = String.format("Kho nông sản hiện có %d combo còn hàng, trong khi thực đơn %d ngày (%d bữa) cần tối thiểu %d combo. Bạn có thể giảm số ngày hoặc chọn ít bữa hơn để đảm bảo đủ nguyên liệu tươi.",
-                    allActiveCombos.size(), days, totalMeals, totalCombosNeeded);
+            String missingLabels = missingMealTypes.stream().map(this::formatMealLabel).collect(java.util.stream.Collectors.joining(", "));
+            stockShortageMessage = String.format("Hiện kho chưa có combo phù hợp cho %s (sau khi lọc chế độ ăn & dị ứng). Bạn có thể bỏ %s để lên thực đơn với các bữa còn hàng.", missingLabels, missingLabels);
+        } else if (!hasEnoughStockUnits(days, requestedMeals, combosPerMeal, breakfastUnits, mainUnits, snackUnits)) {
+            hasStockShortage = true;
+            int maxPossibleDays = maxFeasibleDaysByStock(requestedMeals, combosPerMeal, breakfastPool, mainPool, snackPool, breakfastUnits, mainUnits, snackUnits);
+            stockShortageMessage = String.format("Tổng số suất tồn kho hiện tại chỉ đáp ứng tối đa %d ngày cho cấu hình %d bữa/ngày (%d suất/bữa). Bạn có thể chọn phương án rút gọn bên dưới.",
+                    maxPossibleDays, mealsPerDay, combosPerMeal);
         }
 
-        if (budget != null && budget.compareTo(BigDecimal.ZERO) > 0) {
-            if (budget.compareTo(estimatedMinCost) < 0) {
-                hasBudgetWarning = true;
-                isFeasible = false;
-                budgetAdvice = String.format("Ngân sách %,dđ cho %d người ăn %d ngày (%d bữa) thấp hơn mức chi phí tối thiểu của nông sản sạch (khoảng %,dđ – %,dđ).",
-                        budget.longValue(), people, days, totalMeals, estimatedMinCost.longValue(), estimatedStandardCost.longValue());
-            }
+        String lowVarietyAdvice = (!hasStockShortage && availableComboTypes > 0 && availableComboTypes < totalMeals)
+                ? String.format("Kho hiện có %d loại combo khác nhau phù hợp cho %d bữa ăn, nên một số combo sẽ được lặp lại hợp lý giữa các ngày.", availableComboTypes, totalMeals)
+                : null;
+
+        BigDecimal budget = request.getTargetBudget();
+        boolean hasBudgetLimit = budget != null && budget.compareTo(BigDecimal.ZERO) > 0;
+        boolean hasBudgetWarning = false;
+        String budgetAdvice = null;
+        if (hasBudgetLimit && !eligibleCombos.isEmpty() && budget.compareTo(estimatedMinCost) < 0) {
+            hasBudgetWarning = true;
+            budgetAdvice = String.format("Ngân sách %,dđ cho %d người ăn %d ngày (%d bữa) đang thấp hơn mức tối thiểu thực tế từ kho (từ %,dđ, mức chuẩn khoảng %,dđ).",
+                    budget.longValue(), people, days, totalMeals, estimatedMinCost.longValue(), estimatedStandardCost.longValue());
         }
+
+        boolean canProceedAsRequested = !hasStockShortage;
+        boolean isFeasible = !hasStockShortage && !hasBudgetWarning;
+        // Chỉ mở màn hình Tư vấn khi thực sự thiếu kho/loại bữa hoặc thiếu ngân sách.
+        // Trường hợp 1-2 người nhưng ĐỦ tiền & ĐỦ kho sẽ tạo thẳng thực đơn (chỉ nhắc khẩu phần ở Form Step 1).
+        boolean shouldShowAdvisory = !isFeasible;
 
         List<com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption> scenarios = new ArrayList<>();
-        if ((!isFeasible || hasPortionWarning || hasStockShortage) && !allActiveCombos.isEmpty()) {
-            List<MealType> requestedMeals = (request.getMealTypes() != null && !request.getMealTypes().isEmpty())
-                    ? request.getMealTypes()
-                    : List.of(MealType.BREAKFAST, MealType.LUNCH, MealType.DINNER);
-            List<String> currentMealTypeNames = requestedMeals.stream().map(Enum::name).toList();
-            String singleMainMeal = requestedMeals.contains(MealType.DINNER)
-                    ? "DINNER"
-                    : requestedMeals.contains(MealType.LUNCH)
-                    ? "LUNCH"
-                    : requestedMeals.get(0).name();
-
-            if (hasBudgetWarning || hasStockShortage) {
-                // Scenario 1: Giảm số bữa/ngày (chỉ gợi ý nếu đang chọn >= 2 bữa)
-                if (mealsPerDay >= 3) {
-                    int optCombos = days * 2 * combosPerMeal;
-                    BigDecimal optCost = BigDecimal.valueOf(Math.round(optCombos * avgPrice));
-                    scenarios.add(com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption.builder()
-                            .scenarioId("OPTIMIZE_MEALS")
-                            .scenarioKey("OPTIMIZE_MEALS")
-                            .title("Tối ưu 2 bữa chính (Trưa & Tối)")
-                            .description("Lên thực đơn cho bữa Trưa và Tối đầy đủ món canh/xào, bữa sáng gia đình tự túc nhẹ nhàng.")
-                            .estimatedCost(optCost)
-                            .adjustedDays(days)
-                            .suggestedDays(days)
-                            .adjustedPeople(people)
-                            .adjustedMealTypes(List.of("LUNCH", "DINNER"))
-                            .suggestedMealTypes(List.of("LUNCH", "DINNER"))
-                            .adjustedBudget(optCost)
-                            .suggestedBudget(optCost)
-                            .build());
-                } else if (mealsPerDay == 2) {
-                    int optCombos = days * combosPerMeal;
-                    BigDecimal optCost = BigDecimal.valueOf(Math.round(optCombos * avgPrice));
-                    String mealLabel = "DINNER".equals(singleMainMeal) ? "Bữa Tối" : "LUNCH".equals(singleMainMeal) ? "Bữa Trưa" : "Bữa Sáng";
-                    scenarios.add(com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption.builder()
-                            .scenarioId("OPTIMIZE_MEALS")
-                            .scenarioKey("OPTIMIZE_MEALS")
-                            .title("Tối ưu còn 1 bữa chính (" + mealLabel + ")")
-                            .description(String.format("Tập trung 1 bữa chính mỗi ngày trong %d ngày để vừa ngân sách và đảm bảo đủ nguyên liệu tươi.", days))
-                            .estimatedCost(optCost)
-                            .adjustedDays(days)
-                            .suggestedDays(days)
-                            .adjustedPeople(people)
-                            .adjustedMealTypes(List.of(singleMainMeal))
-                            .suggestedMealTypes(List.of(singleMainMeal))
-                            .adjustedBudget(optCost)
-                            .suggestedBudget(optCost)
-                            .build());
-                }
-
-                // Scenario 2: Rút ngắn số ngày (chỉ hợp lệ khi days > 1)
-                if (days > 1) {
-                    int reducedDays = days - 1;
-                    if (hasBudgetWarning && budget != null && budget.compareTo(BigDecimal.ZERO) > 0) {
-                        int byBudget = (int) Math.floor(budget.doubleValue() / (mealsPerDay * combosPerMeal * avgPrice));
-                        reducedDays = Math.max(1, Math.min(days - 1, byBudget));
-                    }
-                    if (hasStockShortage) {
-                        int byStock = Math.max(1, allActiveCombos.size() / Math.max(1, mealsPerDay * combosPerMeal));
-                        reducedDays = Math.min(reducedDays, byStock);
-                    }
-                    if (reducedDays >= 1 && reducedDays < days) {
-                        int reducedCombos = reducedDays * mealsPerDay * combosPerMeal;
-                        BigDecimal reducedCost = BigDecimal.valueOf(Math.round(reducedCombos * avgPrice));
-                        scenarios.add(com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption.builder()
-                                .scenarioId("REDUCE_DAYS")
-                                .scenarioKey("REDUCE_DAYS")
-                                .title("Rút ngắn còn " + reducedDays + " ngày trọn vẹn")
-                                .description(String.format("Giữ trọn vẹn %d bữa/ngày trong %d ngày để phù hợp với %s.",
-                                        mealsPerDay, reducedDays, hasBudgetWarning ? "ngân sách hiện tại" : "lượng combo sẵn có trong kho"))
-                                .estimatedCost(reducedCost)
-                                .adjustedDays(reducedDays)
-                                .suggestedDays(reducedDays)
-                                .adjustedPeople(people)
-                                .adjustedMealTypes(currentMealTypeNames)
-                                .suggestedMealTypes(currentMealTypeNames)
-                                .adjustedBudget(reducedCost)
-                                .suggestedBudget(reducedCost)
-                                .build());
-                    }
-                }
-
-                // Scenario 3: Giữ nguyên số ngày và nâng ngân sách lên mức thực tế (chỉ khi thiếu ngân sách và kho đủ)
-                if (hasBudgetWarning && !hasStockShortage) {
-                    scenarios.add(com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption.builder()
-                            .scenarioId("REALISTIC_BUDGET")
-                            .scenarioKey("REALISTIC_BUDGET")
-                            .title(String.format("Giữ đủ %d ngày theo chi phí thực tế", days))
-                            .description(String.format("Điều chỉnh ngân sách lên %,dđ theo giá nông sản thực tế để cả nhà có thực đơn đầy đủ %d bữa/ngày.",
-                                    estimatedStandardCost.longValue(), mealsPerDay))
-                            .estimatedCost(estimatedStandardCost)
-                            .adjustedDays(days)
-                            .suggestedDays(days)
-                            .adjustedPeople(people)
-                            .adjustedMealTypes(currentMealTypeNames)
-                            .suggestedMealTypes(currentMealTypeNames)
-                            .adjustedBudget(estimatedStandardCost)
-                            .suggestedBudget(estimatedStandardCost)
-                            .build());
-                }
-            } else if (hasPortionWarning) {
-                // Chỉ cảnh báo khẩu phần (1–2 người), ngân sách & kho đều đủ
-                if (mealsPerDay >= 2) {
-                    int singleMealCombos = days * combosPerMeal;
-                    BigDecimal singleMealCost = BigDecimal.valueOf(Math.round(singleMealCombos * avgPrice));
-                    scenarios.add(com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption.builder()
-                            .scenarioId("OPTIMIZE_MEALS")
-                            .scenarioKey("OPTIMIZE_MEALS")
-                            .title("Gom 1 combo/ngày (chia nấu 2 bữa Trưa & Tối)")
-                            .description(String.format("Mỗi combo đủ cho 3–4 người. Với %d người, bạn chỉ cần đặt 1 combo/ngày để chia làm 2 bữa, vừa tránh dư thừa vừa tiết kiệm ~50%%.", people))
-                            .estimatedCost(singleMealCost)
-                            .adjustedDays(days)
-                            .suggestedDays(days)
-                            .adjustedPeople(people)
-                            .adjustedMealTypes(List.of(singleMainMeal))
-                            .suggestedMealTypes(List.of(singleMainMeal))
-                            .adjustedBudget(singleMealCost)
-                            .suggestedBudget(singleMealCost)
-                            .build());
-                }
-                if (mealsPerDay >= 3) {
-                    int twoMealCombos = days * 2 * combosPerMeal;
-                    BigDecimal twoMealCost = BigDecimal.valueOf(Math.round(twoMealCombos * avgPrice));
-                    scenarios.add(com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption.builder()
-                            .scenarioId("OPTIMIZE_TWO_MEALS")
-                            .scenarioKey("OPTIMIZE_TWO_MEALS")
-                            .title("Tối ưu 2 bữa chính (Trưa & Tối)")
-                            .description("Lên thực đơn cho bữa Trưa và Tối, bữa sáng gia đình tự túc nhẹ nhàng.")
-                            .estimatedCost(twoMealCost)
-                            .adjustedDays(days)
-                            .suggestedDays(days)
-                            .adjustedPeople(people)
-                            .adjustedMealTypes(List.of("LUNCH", "DINNER"))
-                            .suggestedMealTypes(List.of("LUNCH", "DINNER"))
-                            .adjustedBudget(twoMealCost)
-                            .suggestedBudget(twoMealCost)
-                            .build());
-                }
-            }
+        if (shouldShowAdvisory && !eligibleCombos.isEmpty()) {
+            scenarios = buildContextAwareScenarios(
+                    days,
+                    people,
+                    combosPerMeal,
+                    requestedMeals,
+                    missingMealTypes,
+                    budget,
+                    hasBudgetLimit,
+                    hasBudgetWarning,
+                    hasStockShortage,
+                    estimatedMinCost,
+                    estimatedStandardCost,
+                    breakfastPool,
+                    mainPool,
+                    snackPool,
+                    breakfastUnits,
+                    mainUnits,
+                    snackUnits,
+                    fallbackMinPrice,
+                    fallbackStdPrice
+            );
         }
 
         return com.sang.be_capnong.dto.response.PlanPreCheckResponse.builder()
-                .isFeasible(isFeasible && !hasStockShortage)
+                .isFeasible(isFeasible)
+                .canProceedAsRequested(canProceedAsRequested)
+                .shouldShowAdvisory(shouldShowAdvisory)
                 .hasPortionWarning(hasPortionWarning)
                 .hasBudgetWarning(hasBudgetWarning)
                 .hasStockShortage(hasStockShortage)
                 .stockShortageMessage(stockShortageMessage)
+                .missingMealTypes(missingMealTypes)
+                .availableComboTypes(availableComboTypes)
+                .availableTotalUnits(availableTotalUnits)
+                .lowVarietyAdvice(lowVarietyAdvice)
                 .numberOfDays(days)
                 .numberOfPeople(people)
                 .targetBudget(budget)
@@ -295,6 +229,478 @@ public class BuildPlanServiceImpl implements BuildPlanService {
                 .suggestedScenarios(scenarios)
                 .scenarios(scenarios)
                 .build();
+    }
+
+    private List<MealType> normalizeRequestedMeals(List<MealType> rawMeals) {
+        if (rawMeals == null || rawMeals.isEmpty()) {
+            return List.of(MealType.BREAKFAST, MealType.LUNCH, MealType.DINNER);
+        }
+        List<MealType> unique = new ArrayList<>();
+        for (MealType mt : rawMeals) {
+            if (mt != null && !unique.contains(mt)) {
+                unique.add(mt);
+            }
+        }
+        return unique.isEmpty() ? List.of(MealType.BREAKFAST, MealType.LUNCH, MealType.DINNER) : unique;
+    }
+
+    private List<com.sang.be_capnong.service.mealplan.CandidateComboDto> poolForMeal(
+            MealType mt,
+            List<com.sang.be_capnong.service.mealplan.CandidateComboDto> breakfastPool,
+            List<com.sang.be_capnong.service.mealplan.CandidateComboDto> mainPool,
+            List<com.sang.be_capnong.service.mealplan.CandidateComboDto> snackPool
+    ) {
+        if (mt == MealType.BREAKFAST) return breakfastPool;
+        if (mt == MealType.LUNCH || mt == MealType.DINNER) return mainPool;
+        return snackPool;
+    }
+
+    private double minPriceOf(List<com.sang.be_capnong.service.mealplan.CandidateComboDto> pool, double fallback) {
+        if (pool == null || pool.isEmpty()) return fallback;
+        return pool.stream()
+                .filter(c -> c.getPrice() != null && c.getPrice().doubleValue() > 0)
+                .mapToDouble(c -> c.getPrice().doubleValue())
+                .min()
+                .orElse(fallback);
+    }
+
+    private double medianPriceOf(List<com.sang.be_capnong.service.mealplan.CandidateComboDto> pool, double fallback) {
+        if (pool == null || pool.isEmpty()) return fallback;
+        double[] prices = pool.stream()
+                .filter(c -> c.getPrice() != null && c.getPrice().doubleValue() > 0)
+                .mapToDouble(c -> c.getPrice().doubleValue())
+                .sorted()
+                .toArray();
+        if (prices.length == 0) return fallback;
+        int mid = prices.length / 2;
+        return prices.length % 2 == 1 ? prices[mid] : (prices[mid - 1] + prices[mid]) / 2.0;
+    }
+
+    private BigDecimal estimateCost(
+            int days,
+            List<MealType> meals,
+            int combosPerMeal,
+            List<com.sang.be_capnong.service.mealplan.CandidateComboDto> breakfastPool,
+            List<com.sang.be_capnong.service.mealplan.CandidateComboDto> mainPool,
+            List<com.sang.be_capnong.service.mealplan.CandidateComboDto> snackPool,
+            boolean useMin,
+            double fallbackPrice
+    ) {
+        double perDay = 0.0;
+        for (MealType mt : meals) {
+            List<com.sang.be_capnong.service.mealplan.CandidateComboDto> pool = poolForMeal(mt, breakfastPool, mainPool, snackPool);
+            double unitPrice = useMin ? minPriceOf(pool, fallbackPrice) : medianPriceOf(pool, fallbackPrice);
+            perDay += unitPrice * combosPerMeal;
+        }
+        return BigDecimal.valueOf(Math.round(perDay * days));
+    }
+
+    private boolean hasEnoughStockUnits(
+            int days,
+            List<MealType> meals,
+            int combosPerMeal,
+            int breakfastUnits,
+            int mainUnits,
+            int snackUnits
+    ) {
+        int bNeed = 0;
+        int mNeed = 0;
+        int sNeed = 0;
+        for (MealType mt : meals) {
+            if (mt == MealType.BREAKFAST) bNeed += days * combosPerMeal;
+            else if (mt == MealType.LUNCH || mt == MealType.DINNER) mNeed += days * combosPerMeal;
+            else sNeed += days * combosPerMeal;
+        }
+        return bNeed <= breakfastUnits && mNeed <= mainUnits && sNeed <= snackUnits;
+    }
+
+    private int maxFeasibleDaysByStock(
+            List<MealType> meals,
+            int combosPerMeal,
+            List<com.sang.be_capnong.service.mealplan.CandidateComboDto> breakfastPool,
+            List<com.sang.be_capnong.service.mealplan.CandidateComboDto> mainPool,
+            List<com.sang.be_capnong.service.mealplan.CandidateComboDto> snackPool,
+            int breakfastUnits,
+            int mainUnits,
+            int snackUnits
+    ) {
+        if (meals == null || meals.isEmpty()) return 0;
+        int bCount = 0;
+        int mCount = 0;
+        int sCount = 0;
+        for (MealType mt : meals) {
+            if (poolForMeal(mt, breakfastPool, mainPool, snackPool).isEmpty()) {
+                return 0;
+            }
+            if (mt == MealType.BREAKFAST) bCount++;
+            else if (mt == MealType.LUNCH || mt == MealType.DINNER) mCount++;
+            else sCount++;
+        }
+        int maxDays = 14;
+        if (bCount > 0) maxDays = Math.min(maxDays, breakfastUnits / (bCount * combosPerMeal));
+        if (mCount > 0) maxDays = Math.min(maxDays, mainUnits / (mCount * combosPerMeal));
+        if (sCount > 0) maxDays = Math.min(maxDays, snackUnits / (sCount * combosPerMeal));
+        return Math.max(0, maxDays);
+    }
+
+    private int maxFeasibleDaysByBudget(
+            List<MealType> meals,
+            int combosPerMeal,
+            BigDecimal budget,
+            List<com.sang.be_capnong.service.mealplan.CandidateComboDto> breakfastPool,
+            List<com.sang.be_capnong.service.mealplan.CandidateComboDto> mainPool,
+            List<com.sang.be_capnong.service.mealplan.CandidateComboDto> snackPool,
+            double fallbackMinPrice
+    ) {
+        if (budget == null || budget.compareTo(BigDecimal.ZERO) <= 0 || meals == null || meals.isEmpty()) return 14;
+        BigDecimal dailyMin = estimateCost(1, meals, combosPerMeal, breakfastPool, mainPool, snackPool, true, fallbackMinPrice);
+        if (dailyMin.compareTo(BigDecimal.ZERO) <= 0) return 0;
+        return budget.divideToIntegralValue(dailyMin).intValue();
+    }
+
+    private List<com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption> buildContextAwareScenarios(
+            int days,
+            int people,
+            int combosPerMeal,
+            List<MealType> requestedMeals,
+            List<String> missingMealTypes,
+            BigDecimal budget,
+            boolean hasBudgetLimit,
+            boolean hasBudgetWarning,
+            boolean hasStockShortage,
+            BigDecimal estimatedMinCost,
+            BigDecimal estimatedStandardCost,
+            List<com.sang.be_capnong.service.mealplan.CandidateComboDto> breakfastPool,
+            List<com.sang.be_capnong.service.mealplan.CandidateComboDto> mainPool,
+            List<com.sang.be_capnong.service.mealplan.CandidateComboDto> snackPool,
+            int breakfastUnits,
+            int mainUnits,
+            int snackUnits,
+            double fallbackMinPrice,
+            double fallbackStdPrice
+    ) {
+        List<com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption> result = new ArrayList<>();
+        java.util.Set<String> seenSignatures = new java.util.HashSet<>();
+
+        List<MealType> availableRequestedMeals = requestedMeals.stream()
+                .filter(mt -> !missingMealTypes.contains(mt.name()))
+                .toList();
+
+        // Chọn thứ tự giảm bữa hợp lý từ pool đang còn hàng (ưu tiên giữ Trưa & Tối, rồi 1 bữa chính)
+        List<List<MealType>> reducedMealCandidates = buildReducedMealCandidates(availableRequestedMeals, breakfastPool, mainPool, snackPool);
+
+        // NHÁNH 1: Thiếu hẳn 1 hoặc vài loại bữa trong kho (VD: hết combo Bữa Sáng)
+        if (!missingMealTypes.isEmpty() && !availableRequestedMeals.isEmpty()) {
+            int maxDaysStock = maxFeasibleDaysByStock(availableRequestedMeals, combosPerMeal, breakfastPool, mainPool, snackPool, breakfastUnits, mainUnits, snackUnits);
+            int targetDays = Math.min(days, maxDaysStock);
+            if (targetDays >= 1) {
+                BigDecimal minC = estimateCost(targetDays, availableRequestedMeals, combosPerMeal, breakfastPool, mainPool, snackPool, true, fallbackMinPrice);
+                BigDecimal stdC = estimateCost(targetDays, availableRequestedMeals, combosPerMeal, breakfastPool, mainPool, snackPool, false, fallbackStdPrice);
+                boolean fits = !hasBudgetLimit || budget.compareTo(minC) >= 0;
+                BigDecimal displayCost = resolveDisplayCost(minC, stdC, budget, hasBudgetLimit);
+                String mealsDesc = availableRequestedMeals.stream().map(m -> formatMealLabel(m.name())).collect(java.util.stream.Collectors.joining(" & "));
+                String title = targetDays == days
+                        ? String.format("Giữ đủ %d ngày · Chọn %s", targetDays, mealsDesc)
+                        : String.format("Rút còn %d ngày · Chọn %s", targetDays, mealsDesc);
+                String desc = String.format("Bỏ loại bữa tạm hết hàng và lên thực đơn với %s đang còn sẵn trong kho.", mealsDesc);
+                addUniqueScenario(result, seenSignatures, buildScenario(
+                        "DROP_UNAVAILABLE_MEALS",
+                        fits ? "Khuyên dùng" : "Đủ tồn kho",
+                        title,
+                        desc,
+                        targetDays,
+                        people,
+                        availableRequestedMeals,
+                        displayCost,
+                        budget,
+                        hasBudgetLimit,
+                        fits
+                ));
+            }
+        }
+
+        // NHÁNH 2: Giữ nguyên số ngày, giảm số bữa/ngày (chỉ gợi ý nếu phương án đó ĐỦ KHO và VỪA NGÂN SÁCH)
+        for (List<MealType> candidateMeals : reducedMealCandidates) {
+            if (candidateMeals.size() >= requestedMeals.size()) continue;
+            int maxStock = maxFeasibleDaysByStock(candidateMeals, combosPerMeal, breakfastPool, mainPool, snackPool, breakfastUnits, mainUnits, snackUnits);
+            if (maxStock < days) continue;
+
+            BigDecimal minC = estimateCost(days, candidateMeals, combosPerMeal, breakfastPool, mainPool, snackPool, true, fallbackMinPrice);
+            BigDecimal stdC = estimateCost(days, candidateMeals, combosPerMeal, breakfastPool, mainPool, snackPool, false, fallbackStdPrice);
+            if (hasBudgetLimit && budget.compareTo(minC) < 0) {
+                continue; // Không bao giờ gợi ý option vẫn vượt ngân sách
+            }
+
+            BigDecimal displayCost = resolveDisplayCost(minC, stdC, budget, hasBudgetLimit);
+            String mealsDesc = candidateMeals.stream().map(m -> formatMealLabel(m.name())).collect(java.util.stream.Collectors.joining(" & "));
+            String title = candidateMeals.size() == 2
+                    ? String.format("Giữ đủ %d ngày · Tối ưu 2 bữa chính (%s)", days, mealsDesc)
+                    : String.format("Giữ đủ %d ngày · Tập trung 1 bữa chính (%s)", days, mealsDesc);
+            String desc = candidateMeals.size() == 2
+                    ? String.format("Giữ trọn %d ngày với %s đầy đủ dinh dưỡng, bữa còn lại gia đình tự túc nhẹ để vừa ngân sách.", days, mealsDesc)
+                    : String.format("Tập trung 1 bữa chính mỗi ngày trong %d ngày để khớp ngân sách %s và tránh dư thừa.",
+                        days, hasBudgetLimit ? String.format("%,dđ", budget.longValue()) : "hiện tại");
+
+            addUniqueScenario(result, seenSignatures, buildScenario(
+                    "OPTIMIZE_MEALS",
+                    result.isEmpty() ? "Khuyên dùng" : "Vừa ngân sách",
+                    title,
+                    desc,
+                    days,
+                    people,
+                    candidateMeals,
+                    displayCost,
+                    budget,
+                    hasBudgetLimit,
+                    true
+            ));
+            break; // Chọn phương án giữ nhiều bữa nhất mà vẫn khả thi
+        }
+
+        // NHÁNH 3: Giữ nguyên số bữa/ngày, rút ngắn số ngày (CHỈ khi days > 1 và các bữa gốc đều có hàng)
+        if (days > 1 && missingMealTypes.isEmpty()) {
+            int maxStockDays = maxFeasibleDaysByStock(requestedMeals, combosPerMeal, breakfastPool, mainPool, snackPool, breakfastUnits, mainUnits, snackUnits);
+            int maxBudgetDays = hasBudgetLimit
+                    ? maxFeasibleDaysByBudget(requestedMeals, combosPerMeal, budget, breakfastPool, mainPool, snackPool, fallbackMinPrice)
+                    : days;
+            int reducedDays = Math.min(days - 1, Math.min(maxStockDays, maxBudgetDays));
+            if (reducedDays >= 1 && reducedDays < days) {
+                BigDecimal minC = estimateCost(reducedDays, requestedMeals, combosPerMeal, breakfastPool, mainPool, snackPool, true, fallbackMinPrice);
+                BigDecimal stdC = estimateCost(reducedDays, requestedMeals, combosPerMeal, breakfastPool, mainPool, snackPool, false, fallbackStdPrice);
+                BigDecimal displayCost = resolveDisplayCost(minC, stdC, budget, hasBudgetLimit);
+                String reasonText = hasBudgetWarning && hasStockShortage
+                        ? "ngân sách và tồn kho hiện tại"
+                        : hasBudgetWarning
+                        ? String.format("ngân sách %,dđ", budget.longValue())
+                        : "lượng combo còn hàng trong kho";
+                addUniqueScenario(result, seenSignatures, buildScenario(
+                        "REDUCE_DAYS",
+                        result.isEmpty() ? "Khuyên dùng" : "Giữ đủ bữa",
+                        String.format("Rút ngắn còn %d ngày · Đủ %d bữa/ngày", reducedDays, requestedMeals.size()),
+                        String.format("Giữ trọn vẹn %d bữa mỗi ngày trong %d ngày để vừa khít với %s.", requestedMeals.size(), reducedDays, reasonText),
+                        reducedDays,
+                        people,
+                        requestedMeals,
+                        displayCost,
+                        budget,
+                        hasBudgetLimit,
+                        true
+                ));
+            }
+        }
+
+        // NHÁNH 4: Phương án kết hợp (Hybrid: giảm cả ngày & số bữa)
+        // Bổ sung khi chưa có phương án nào vừa ngân sách HOẶC mới chỉ có 1 phương án rút ngày nhưng vẫn còn lựa chọn nhiều ngày hơn với ít bữa hơn
+        long fittingCount = result.stream().filter(sc -> Boolean.TRUE.equals(sc.getFitsBudget())).count();
+        if (fittingCount < 2) {
+            List<List<MealType>> allHybridMealSets = new ArrayList<>(reducedMealCandidates);
+            if (fittingCount == 0 && !availableRequestedMeals.isEmpty() && allHybridMealSets.stream().noneMatch(l -> l.equals(availableRequestedMeals))) {
+                allHybridMealSets.add(0, availableRequestedMeals);
+            }
+            int hybridAdded = 0;
+            int maxHybridToAdd = fittingCount == 0 ? 2 : 1;
+            for (List<MealType> mealSet : allHybridMealSets) {
+                if (hybridAdded >= maxHybridToAdd) break;
+                int maxStockDays = maxFeasibleDaysByStock(mealSet, combosPerMeal, breakfastPool, mainPool, snackPool, breakfastUnits, mainUnits, snackUnits);
+                int maxBudgetDays = hasBudgetLimit
+                        ? maxFeasibleDaysByBudget(mealSet, combosPerMeal, budget, breakfastPool, mainPool, snackPool, fallbackMinPrice)
+                        : days;
+                int hybridDays = Math.min(days, Math.min(maxStockDays, maxBudgetDays));
+                if (hybridDays >= 1) {
+                    BigDecimal minC = estimateCost(hybridDays, mealSet, combosPerMeal, breakfastPool, mainPool, snackPool, true, fallbackMinPrice);
+                    BigDecimal stdC = estimateCost(hybridDays, mealSet, combosPerMeal, breakfastPool, mainPool, snackPool, false, fallbackStdPrice);
+                    BigDecimal displayCost = resolveDisplayCost(minC, stdC, budget, hasBudgetLimit);
+                    String mealsDesc = mealSet.stream().map(m -> formatMealLabel(m.name())).collect(java.util.stream.Collectors.joining(" & "));
+                    String key = (fittingCount == 0 && hybridAdded == 0) ? "HYBRID_OPTIMIZE" : "HYBRID_EXTEND_DAYS";
+                    String badge = (fittingCount == 0 && hybridAdded == 0) ? "Khuyên dùng" : "Vừa ngân sách";
+                    int beforeSize = result.size();
+                    addUniqueScenario(result, seenSignatures, buildScenario(
+                            key,
+                            badge,
+                            String.format("Tối ưu %d ngày · %d bữa/ngày (%s)", hybridDays, mealSet.size(), mealsDesc),
+                            String.format("Kết hợp rút gọn còn %d ngày với %s để vừa khít ngân sách %,dđ và đủ nguyên liệu trong kho.",
+                                    hybridDays, mealsDesc, hasBudgetLimit ? budget.longValue() : displayCost.longValue()),
+                            hybridDays,
+                            people,
+                            mealSet,
+                            displayCost,
+                            budget,
+                            hasBudgetLimit,
+                            true
+                    ));
+                    if (result.size() > beforeSize) {
+                        hybridAdded++;
+                    }
+                }
+            }
+        }
+
+        // NHÁNH 5: Ngân sách quá thấp (< giá 1 combo rẻ nhất) -> đề xuất gói khởi đầu tối thiểu trung thực (1 ngày · 1 bữa)
+        boolean stillNoBudgetFit = result.stream().noneMatch(sc -> Boolean.TRUE.equals(sc.getFitsBudget()));
+        boolean alreadyMinimalConfig = days == 1 && requestedMeals.size() == 1;
+        if (hasBudgetWarning && stillNoBudgetFit && !alreadyMinimalConfig && !reducedMealCandidates.isEmpty()) {
+            List<MealType> cheapestSingleMeal = reducedMealCandidates.get(reducedMealCandidates.size() - 1);
+            int maxStock = maxFeasibleDaysByStock(cheapestSingleMeal, combosPerMeal, breakfastPool, mainPool, snackPool, breakfastUnits, mainUnits, snackUnits);
+            if (maxStock >= 1) {
+                BigDecimal minC = estimateCost(1, cheapestSingleMeal, combosPerMeal, breakfastPool, mainPool, snackPool, true, fallbackMinPrice);
+                BigDecimal extra = budget != null ? minC.subtract(budget).max(BigDecimal.ZERO) : BigDecimal.ZERO;
+                String mealLabel = formatMealLabel(cheapestSingleMeal.get(0).name());
+                addUniqueScenario(result, seenSignatures, buildScenario(
+                        "MIN_STARTER",
+                        "Tiết kiệm nhất",
+                        String.format("Gói tối thiểu: 1 ngày · 1 bữa (%s)", mealLabel),
+                        String.format("Ngân sách hiện tại thấp hơn giá 1 combo rẻ nhất trong kho. Mức khởi đầu tối thiểu cho 1 ngày (%s) là %,dđ (cần thêm %,dđ).",
+                                mealLabel, minC.longValue(), extra.longValue()),
+                        1,
+                        people,
+                        cheapestSingleMeal,
+                        minC,
+                        budget,
+                        true,
+                        false
+                ));
+            }
+        }
+
+        // NHÁNH 6: Giữ nguyên cấu hình ban đầu, điều chỉnh ngân sách lên mức thực tế (chỉ khi kho ĐỦ cho cấu hình ban đầu)
+        if (hasBudgetWarning && !hasStockShortage) {
+            BigDecimal recommended = estimatedStandardCost.max(estimatedMinCost);
+            BigDecimal extra = budget != null ? recommended.subtract(budget).max(BigDecimal.ZERO) : BigDecimal.ZERO;
+            String desc = estimatedMinCost.compareTo(recommended) < 0
+                    ? String.format("Điều chỉnh ngân sách lên %,dđ (tối thiểu từ %,dđ, thêm +%,dđ) để giữ đủ %d ngày × %d bữa/ngày.",
+                        recommended.longValue(), estimatedMinCost.longValue(), extra.longValue(), days, requestedMeals.size())
+                    : String.format("Điều chỉnh ngân sách lên %,dđ (thêm +%,dđ) để giữ đủ %d ngày × %d bữa/ngày.",
+                        recommended.longValue(), extra.longValue(), days, requestedMeals.size());
+            addUniqueScenario(result, seenSignatures, buildScenario(
+                    "REALISTIC_BUDGET",
+                    "Giữ đủ lịch",
+                    String.format("Giữ đủ %d ngày × %d bữa theo chi phí thực tế", days, requestedMeals.size()),
+                    desc,
+                    days,
+                    people,
+                    requestedMeals,
+                    recommended,
+                    budget,
+                    true,
+                    false
+            ));
+        }
+
+        // Giới hạn tối đa 3 phương án rõ ràng nhất để người dùng không bị ngợp
+        return result.size() > 3 ? new ArrayList<>(result.subList(0, 3)) : result;
+    }
+
+    private List<List<MealType>> buildReducedMealCandidates(
+            List<MealType> availableMeals,
+            List<com.sang.be_capnong.service.mealplan.CandidateComboDto> breakfastPool,
+            List<com.sang.be_capnong.service.mealplan.CandidateComboDto> mainPool,
+            List<com.sang.be_capnong.service.mealplan.CandidateComboDto> snackPool
+    ) {
+        List<List<MealType>> out = new ArrayList<>();
+        // 2 bữa chính (Trưa & Tối) nếu kho có mainPool và user đang chọn >= 3 bữa
+        if (availableMeals.size() >= 3 && !mainPool.isEmpty()) {
+            out.add(List.of(MealType.LUNCH, MealType.DINNER));
+        }
+        // 1 bữa duy nhất (ưu tiên bữa nằm trong lựa chọn của người dùng trước: Tối -> Trưa -> Sáng -> Phụ)
+        MealType single = null;
+        if (availableMeals.contains(MealType.DINNER) && !mainPool.isEmpty()) {
+            single = MealType.DINNER;
+        } else if (availableMeals.contains(MealType.LUNCH) && !mainPool.isEmpty()) {
+            single = MealType.LUNCH;
+        } else if (availableMeals.contains(MealType.BREAKFAST) && !breakfastPool.isEmpty()) {
+            single = MealType.BREAKFAST;
+        } else if (availableMeals.contains(MealType.SNACK) && !snackPool.isEmpty()) {
+            single = MealType.SNACK;
+        } else if (!mainPool.isEmpty()) {
+            single = MealType.DINNER;
+        } else if (!breakfastPool.isEmpty()) {
+            single = MealType.BREAKFAST;
+        } else if (!snackPool.isEmpty()) {
+            single = MealType.SNACK;
+        }
+        if (single != null) {
+            List<MealType> singleList = List.of(single);
+            if (!singleList.equals(availableMeals) || availableMeals.size() == 1) {
+                out.add(singleList);
+            }
+        }
+        return out;
+    }
+
+    private BigDecimal resolveDisplayCost(BigDecimal minCost, BigDecimal stdCost, BigDecimal budget, boolean hasBudgetLimit) {
+        if (!hasBudgetLimit) {
+            return stdCost.max(minCost);
+        }
+        if (budget.compareTo(stdCost) >= 0) {
+            return stdCost.max(minCost);
+        }
+        if (budget.compareTo(minCost) >= 0) {
+            // Ngân sách nằm trong khoảng [minCost, stdCost] -> làm tròn xuống bội 1.000đ nhưng không nhỏ hơn minCost
+            long rounded = Math.max(minCost.longValue(), (budget.longValue() / 1000L) * 1000L);
+            return BigDecimal.valueOf(rounded);
+        }
+        return stdCost.max(minCost);
+    }
+
+    private com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption buildScenario(
+            String key,
+            String badge,
+            String title,
+            String description,
+            int targetDays,
+            int people,
+            List<MealType> meals,
+            BigDecimal estimatedCost,
+            BigDecimal originalBudget,
+            boolean hasBudgetLimit,
+            boolean fitsBudget
+    ) {
+        List<String> mealNames = meals.stream().map(Enum::name).toList();
+        BigDecimal delta = hasBudgetLimit && originalBudget != null
+                ? estimatedCost.subtract(originalBudget)
+                : BigDecimal.ZERO;
+        BigDecimal suggestedBudget = (hasBudgetLimit && fitsBudget && originalBudget != null)
+                ? originalBudget.max(estimatedCost)
+                : estimatedCost;
+
+        return com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption.builder()
+                .scenarioId(key)
+                .scenarioKey(key)
+                .badge(badge)
+                .title(title)
+                .description(description)
+                .fitsBudget(fitsBudget)
+                .budgetDelta(delta)
+                .estimatedCost(estimatedCost)
+                .adjustedDays(targetDays)
+                .suggestedDays(targetDays)
+                .adjustedPeople(people)
+                .adjustedMealTypes(mealNames)
+                .suggestedMealTypes(mealNames)
+                .adjustedBudget(suggestedBudget)
+                .suggestedBudget(suggestedBudget)
+                .build();
+    }
+
+    private void addUniqueScenario(
+            List<com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption> list,
+            java.util.Set<String> seen,
+            com.sang.be_capnong.dto.response.PlanPreCheckResponse.ScenarioOption option
+    ) {
+        String sig = option.getAdjustedDays() + "|" + String.join(",", option.getAdjustedMealTypes());
+        if (seen.add(sig)) {
+            list.add(option);
+        }
+    }
+
+    private String formatMealLabel(String mealType) {
+        return switch (mealType) {
+            case "BREAKFAST" -> "Bữa Sáng";
+            case "LUNCH" -> "Bữa Trưa";
+            case "DINNER" -> "Bữa Tối";
+            case "SNACK" -> "Bữa Phụ";
+            default -> mealType;
+        };
     }
 
     @Override
@@ -413,6 +819,7 @@ public class BuildPlanServiceImpl implements BuildPlanService {
                         .targetBudget(request.getTargetBudget())
                         .mealTypes(request.getMealTypes())
                         .goal(request.getGoal())
+                        .extraNotes(request.getExtraNotes())
                         .startDate(request.getStartDate())
                         .build())
                 .buyer(com.sang.be_capnong.service.mealplan.ai.GenerationInput.BuyerContext.builder()
@@ -443,9 +850,9 @@ public class BuildPlanServiceImpl implements BuildPlanService {
                 buyerAllergies
         );
 
-        // Fail-soft: If AI output fails validation, fallback to deterministic heuristic generator
-        if (!validationResult.isValid()) {
-            log.warn("AI generated plan failed validation: {}, falling back to deterministic heuristic", validationResult.getErrors());
+        // Fail-soft: If AI output fails validation OR yields zero requested meals/items, fallback to deterministic heuristic generator
+        if (!validationResult.isValid() || !hasAtLeastOnePersistableMeal(planOutput, targetMealTypes, comboEntityMap)) {
+            log.warn("AI generated plan failed validation or yielded no persistable meals (errors={}), falling back to deterministic heuristic", validationResult.getErrors());
             planOutput = fallbackAiClient.generatePlan(aiInput);
             validationResult = planValidator.validate(
                     planOutput,
@@ -488,7 +895,10 @@ public class BuildPlanServiceImpl implements BuildPlanService {
                 int sortOrder = 1;
                 if (gDay.getMeals() != null) {
                     for (com.sang.be_capnong.service.mealplan.GeneratedPlan.GeneratedMeal gMeal : gDay.getMeals()) {
-                        MealType mt = MealType.valueOf(gMeal.getMealType().toUpperCase().trim());
+                        MealType mt = parseMealTypeSafely(gMeal.getMealType());
+                        if (mt == null) {
+                            continue;
+                        }
                         if (targetMealTypes != null && !targetMealTypes.isEmpty() && !targetMealTypes.contains(mt)) {
                             continue; // Skip any meal type not requested by buyer
                         }
@@ -556,7 +966,7 @@ public class BuildPlanServiceImpl implements BuildPlanService {
                 .buyer(buyer)
                 .planName(request.getPlanName() != null && !request.getPlanName().isBlank()
                         ? request.getPlanName().trim()
-                        : "Thực đơn tuần " + (request.getStartDate() != null ? request.getStartDate().toString() : ""))
+                        : (request.getStartDate() != null ? "Thực đơn tuần " + request.getStartDate() : "Thực đơn tuần"))
                 .numberOfDays(request.getNumberOfDays())
                 .numberOfPeople(request.getNumberOfPeople())
                 .mealType(request.getMealType())
@@ -624,6 +1034,9 @@ public class BuildPlanServiceImpl implements BuildPlanService {
     @Transactional
     public BuildPlanResponse updatePlanHeader(int planId, PlanHeaderUpdateRequest request) {
         BuildPlan plan = findPlanAndCheckOwnership(planId);
+        if (plan.getStatus() == PlanStatus.ARCHIVED) {
+            throw new AppException(ErrorCode.PLAN_ALREADY_ARCHIVED);
+        }
 
         if (request.getPlanName() != null) {
             plan.setPlanName(request.getPlanName().trim());
@@ -701,6 +1114,7 @@ public class BuildPlanServiceImpl implements BuildPlanService {
     public PlanMealResponse addMealItem(int planId, int mealId, AddMealItemRequest request) {
         PlanMeal meal = findMealInPlanAndCheckOwnership(planId, mealId);
         BuildCombo combo = validatePurchasableCombo(request.getComboId(), meal.getMealType(), request.getQuantity());
+        validateNoAllergenConflictForBuyer(meal.getPlanDay().getBuildPlan().getBuyer(), combo);
 
         int nextPosition = (meal.getPlanMealItems() != null ? meal.getPlanMealItems().size() : 0) + 1;
 
@@ -735,6 +1149,7 @@ public class BuildPlanServiceImpl implements BuildPlanService {
 
         int quantity = request.getQuantity() != null ? request.getQuantity() : existingItem.getQuantity();
         BuildCombo newCombo = validatePurchasableCombo(request.getNewComboId(), meal.getMealType(), quantity);
+        validateNoAllergenConflictForBuyer(meal.getPlanDay().getBuildPlan().getBuyer(), newCombo);
 
         existingItem.setBuildCombo(newCombo);
         existingItem.setQuantity(quantity);
@@ -884,8 +1299,11 @@ public class BuildPlanServiceImpl implements BuildPlanService {
 
             int total = combo.getTotalQuantity() != null ? combo.getTotalQuantity() : 0;
             int sold = combo.getSoldQuantity() != null ? combo.getSoldQuantity() : 0;
-            int stockAvailable = Math.max(0, total - sold);
-            boolean inStock = stockAvailable >= totalQty && "ACTIVE".equalsIgnoreCase(combo.getStatus());
+            boolean comboActive = "ACTIVE".equalsIgnoreCase(combo.getStatus());
+            boolean shopActive = combo.getShop() == null || Boolean.TRUE.equals(combo.getShop().getShopActive());
+            int rawStock = Math.max(0, total - sold);
+            int stockAvailable = (comboActive && shopActive) ? rawStock : 0;
+            boolean inStock = comboActive && shopActive && stockAvailable >= totalQty;
 
             if (!inStock) {
                 allInStock = false;
@@ -932,14 +1350,26 @@ public class BuildPlanServiceImpl implements BuildPlanService {
     public com.sang.be_capnong.dto.response.ShoppingListResponse addPlanToCart(int planId) {
         com.sang.be_capnong.dto.response.ShoppingListResponse shoppingList = getShoppingList(planId);
 
+        int addedCount = 0;
         for (com.sang.be_capnong.dto.response.ShoppingListItemResponse item : shoppingList.getItems()) {
-            if (item.isInStock()) {
+            int purchasableQty = item.getStockAvailable() > 0
+                    ? Math.min(item.getTotalQuantity(), item.getStockAvailable())
+                    : 0;
+            if (purchasableQty > 0) {
                 cartService.addToCart(com.sang.be_capnong.dto.request.CartAddRequest.builder()
                         .itemType("BUILD_COMBO")
                         .itemId(item.getComboId())
-                        .quantity(item.getTotalQuantity())
+                        .quantity(purchasableQty)
                         .build());
+                addedCount++;
             }
+        }
+
+        if (addedCount == 0) {
+            throw new AppException(
+                    ErrorCode.OUT_OF_STOCK,
+                    "Tất cả combo trong thực đơn này hiện đã hết hàng hoặc tạm ngưng bán."
+            );
         }
 
         return shoppingList;
@@ -982,17 +1412,52 @@ public class BuildPlanServiceImpl implements BuildPlanService {
                 30
         );
 
-        // Exclude combo currently in this meal
+        // Exclude combo currently in this meal, prefer combos unused in the same day / whole plan, and randomize to avoid A<->B loops
         java.util.Set<Integer> currentComboIds = meal.getPlanMealItems().stream()
                 .filter(i -> i.getBuildCombo() != null)
                 .map(i -> i.getBuildCombo().getComboId())
                 .collect(java.util.stream.Collectors.toSet());
 
-        List<com.sang.be_capnong.service.mealplan.CandidateComboDto> eligible = candidates.stream()
+        java.util.Set<Integer> sameDayComboIds = new java.util.HashSet<>(currentComboIds);
+        if (meal.getPlanDay() != null && meal.getPlanDay().getPlanMeals() != null) {
+            meal.getPlanDay().getPlanMeals().stream()
+                    .filter(m -> m.getPlanMealItems() != null)
+                    .flatMap(m -> m.getPlanMealItems().stream())
+                    .filter(i -> i.getBuildCombo() != null)
+                    .map(i -> i.getBuildCombo().getComboId())
+                    .forEach(sameDayComboIds::add);
+        }
+
+        java.util.Set<Integer> planComboIds = new java.util.HashSet<>(sameDayComboIds);
+        if (plan.getPlanDays() != null) {
+            plan.getPlanDays().stream()
+                    .filter(d -> d.getPlanMeals() != null)
+                    .flatMap(d -> d.getPlanMeals().stream())
+                    .filter(m -> m.getPlanMealItems() != null)
+                    .flatMap(m -> m.getPlanMealItems().stream())
+                    .filter(i -> i.getBuildCombo() != null)
+                    .map(i -> i.getBuildCombo().getComboId())
+                    .forEach(planComboIds::add);
+        }
+
+        List<com.sang.be_capnong.service.mealplan.CandidateComboDto> unusedInPlan = candidates.stream()
+                .filter(c -> !planComboIds.contains(c.getComboId()))
+                .toList();
+        List<com.sang.be_capnong.service.mealplan.CandidateComboDto> unusedInDay = candidates.stream()
+                .filter(c -> !sameDayComboIds.contains(c.getComboId()))
+                .toList();
+        List<com.sang.be_capnong.service.mealplan.CandidateComboDto> notCurrent = candidates.stream()
                 .filter(c -> !currentComboIds.contains(c.getComboId()))
                 .toList();
 
-        if (eligible.isEmpty()) {
+        List<com.sang.be_capnong.service.mealplan.CandidateComboDto> eligible;
+        if (!unusedInPlan.isEmpty()) {
+            eligible = unusedInPlan;
+        } else if (!unusedInDay.isEmpty()) {
+            eligible = unusedInDay;
+        } else if (!notCurrent.isEmpty()) {
+            eligible = notCurrent;
+        } else {
             eligible = candidates;
         }
 
@@ -1000,7 +1465,8 @@ public class BuildPlanServiceImpl implements BuildPlanService {
             throw new AppException(ErrorCode.NO_SUITABLE_COMBOS);
         }
 
-        com.sang.be_capnong.service.mealplan.CandidateComboDto chosen = eligible.get(0);
+        int pickIdx = eligible.size() == 1 ? 0 : java.util.concurrent.ThreadLocalRandom.current().nextInt(eligible.size());
+        com.sang.be_capnong.service.mealplan.CandidateComboDto chosen = eligible.get(pickIdx);
         BuildCombo chosenEntity = buildComboRepository.findById(chosen.getComboId())
                 .orElseThrow(() -> new AppException(ErrorCode.COMBO_NOT_FOUND));
 
@@ -1025,5 +1491,111 @@ public class BuildPlanServiceImpl implements BuildPlanService {
 
         plan.setUpdatedAt(LocalDateTime.now());
         return buildPlanMapper.toPlanMealResponse(meal);
+    }
+
+    private MealType parseMealTypeSafely(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return MealType.valueOf(raw.toUpperCase().trim());
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    private boolean hasAtLeastOnePersistableMeal(
+            com.sang.be_capnong.service.mealplan.GeneratedPlan planOutput,
+            java.util.Set<MealType> targetMealTypes,
+            java.util.Map<Integer, BuildCombo> comboEntityMap
+    ) {
+        if (planOutput == null || planOutput.getDays() == null || planOutput.getDays().isEmpty()) {
+            return false;
+        }
+        for (com.sang.be_capnong.service.mealplan.GeneratedPlan.GeneratedDay gDay : planOutput.getDays()) {
+            if (gDay.getMeals() == null) continue;
+            for (com.sang.be_capnong.service.mealplan.GeneratedPlan.GeneratedMeal gMeal : gDay.getMeals()) {
+                MealType mt = parseMealTypeSafely(gMeal.getMealType());
+                if (mt == null) continue;
+                if (targetMealTypes != null && !targetMealTypes.isEmpty() && !targetMealTypes.contains(mt)) {
+                    continue;
+                }
+                if (gMeal.getItems() != null) {
+                    for (com.sang.be_capnong.service.mealplan.GeneratedPlan.GeneratedItem gItem : gMeal.getItems()) {
+                        if (gItem.getComboId() != null && comboEntityMap.containsKey(gItem.getComboId())) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private void validateNoAllergenConflictForBuyer(User buyer, BuildCombo combo) {
+        if (buyer == null || combo == null) return;
+        List<UserAllergy> userAllergies = userAllergyRepository.findByBuyer_Id(buyer.getId());
+        if (userAllergies == null || userAllergies.isEmpty()) return;
+
+        java.util.Set<Integer> buyerAllergenIds = new java.util.HashSet<>();
+        java.util.Map<String, String> normalizedToOriginal = new java.util.LinkedHashMap<>();
+        for (UserAllergy ua : userAllergies) {
+            Allergen a = ua.getAllergen();
+            if (a == null) continue;
+            buyerAllergenIds.add(a.getId());
+            if (a.getName() != null) {
+                String fullNorm = normalizeForAllergenMatch(a.getName());
+                if (!fullNorm.isBlank()) normalizedToOriginal.putIfAbsent(fullNorm, a.getName());
+                for (String part : a.getName().split("[,;/\\n]+")) {
+                    String sub = normalizeForAllergenMatch(part);
+                    if (sub.length() >= 2) normalizedToOriginal.putIfAbsent(sub, a.getName());
+                }
+            }
+        }
+
+        java.util.Set<String> matchedAllergens = new java.util.LinkedHashSet<>();
+        if (combo.getProductCombos() != null) {
+            for (ProductCombo pc : combo.getProductCombos()) {
+                Product p = pc.getProduct();
+                if (p == null) continue;
+                if (p.getProductAllergens() != null) {
+                    for (ProductAllergen pa : p.getProductAllergens()) {
+                        Allergen a = pa.getAllergen();
+                        if (a != null && (buyerAllergenIds.contains(a.getId())
+                                || normalizedToOriginal.containsKey(normalizeForAllergenMatch(a.getName())))) {
+                            matchedAllergens.add(a.getName());
+                        }
+                    }
+                }
+                String normProd = normalizeForAllergenMatch(p.getProductName());
+                for (java.util.Map.Entry<String, String> entry : normalizedToOriginal.entrySet()) {
+                    if (normProd.contains(entry.getKey())) {
+                        matchedAllergens.add(entry.getValue());
+                    }
+                }
+            }
+        }
+        String normComboName = normalizeForAllergenMatch(combo.getComboName());
+        for (java.util.Map.Entry<String, String> entry : normalizedToOriginal.entrySet()) {
+            if (normComboName.contains(entry.getKey())) {
+                matchedAllergens.add(entry.getValue());
+            }
+        }
+
+        if (!matchedAllergens.isEmpty()) {
+            throw new AppException(
+                    ErrorCode.ALLERGEN_CONFLICT,
+                    "Combo '" + combo.getComboName() + "' chứa thành phần nằm trong danh sách dị ứng của bạn ("
+                            + String.join(", ", matchedAllergens) + ")."
+            );
+        }
+    }
+
+    private String normalizeForAllergenMatch(String s) {
+        if (s == null) return "";
+        String normalized = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD);
+        return normalized.replaceAll("\\p{InCombiningDiacriticalMarks}+", "")
+                .replace("đ", "d").replace("Đ", "D")
+                .toLowerCase().trim();
     }
 }

@@ -45,6 +45,8 @@ public class PlanGenerateRequest {
 
     String goal;
 
+    String extraNotes;
+
     LocalDate startDate;
 
     @Builder.Default

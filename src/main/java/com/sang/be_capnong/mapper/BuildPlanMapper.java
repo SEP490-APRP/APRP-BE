@@ -15,14 +15,33 @@ public interface BuildPlanMapper {
         if (plan == null) return null;
 
         BigDecimal totalCost = BigDecimal.ZERO;
+        double totalCalories = 0.0;
+        double totalProtein = 0.0;
+        double totalCarbs = 0.0;
+        double totalFat = 0.0;
         List<PlanDayResponse> dayResponses = new ArrayList<>();
 
         if (plan.getPlanDays() != null) {
-            for (PlanDay day : plan.getPlanDays()) {
+            List<PlanDay> sortedDays = new ArrayList<>(plan.getPlanDays());
+            sortedDays.sort(java.util.Comparator.comparingInt(d -> d.getDayIndex() != null ? d.getDayIndex() : Integer.MAX_VALUE));
+            for (PlanDay day : sortedDays) {
                 PlanDayResponse dayResponse = toPlanDayResponse(day);
                 dayResponses.add(dayResponse);
                 if (dayResponse.getDayCost() != null) {
                     totalCost = totalCost.add(dayResponse.getDayCost());
+                }
+                if (dayResponse.getPlanMeals() != null) {
+                    for (PlanMealResponse mealRes : dayResponse.getPlanMeals()) {
+                        if (mealRes.getPlanMealItems() != null) {
+                            for (PlanMealItemResponse itemRes : mealRes.getPlanMealItems()) {
+                                int qty = itemRes.getQuantity() != null && itemRes.getQuantity() > 0 ? itemRes.getQuantity() : 1;
+                                if (itemRes.getCalories() != null) totalCalories += itemRes.getCalories() * qty;
+                                if (itemRes.getProtein() != null) totalProtein += itemRes.getProtein() * qty;
+                                if (itemRes.getCarbs() != null) totalCarbs += itemRes.getCarbs() * qty;
+                                if (itemRes.getFat() != null) totalFat += itemRes.getFat() * qty;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -36,6 +55,11 @@ public interface BuildPlanMapper {
                 .mealType(plan.getMealType())
                 .targetBudget(plan.getTargetBudget())
                 .totalCost(totalCost)
+                .totalEstimatedPrice(totalCost)
+                .totalCalories(Math.round(totalCalories * 10.0) / 10.0)
+                .totalProtein(Math.round(totalProtein * 10.0) / 10.0)
+                .totalCarbs(Math.round(totalCarbs * 10.0) / 10.0)
+                .totalFat(Math.round(totalFat * 10.0) / 10.0)
                 .status(plan.getStatus())
                 .source(plan.getSource())
                 .createdAt(plan.getCreatedAt())
@@ -51,7 +75,11 @@ public interface BuildPlanMapper {
         List<PlanMealResponse> mealResponses = new ArrayList<>();
 
         if (day.getPlanMeals() != null) {
-            for (PlanMeal meal : day.getPlanMeals()) {
+            List<PlanMeal> sortedMeals = new ArrayList<>(day.getPlanMeals());
+            sortedMeals.sort(java.util.Comparator
+                    .comparingInt((PlanMeal m) -> m.getSortOrder() != null ? m.getSortOrder() : (m.getMealType() != null ? m.getMealType().ordinal() : Integer.MAX_VALUE))
+                    .thenComparingInt(PlanMeal::getId));
+            for (PlanMeal meal : sortedMeals) {
                 PlanMealResponse mealResponse = toPlanMealResponse(meal);
                 mealResponses.add(mealResponse);
                 if (mealResponse.getPlanMealItems() != null) {
@@ -78,7 +106,11 @@ public interface BuildPlanMapper {
 
         List<PlanMealItemResponse> itemResponses = new ArrayList<>();
         if (meal.getPlanMealItems() != null) {
-            for (PlanMealItem item : meal.getPlanMealItems()) {
+            List<PlanMealItem> sortedItems = new ArrayList<>(meal.getPlanMealItems());
+            sortedItems.sort(java.util.Comparator
+                    .comparingInt((PlanMealItem i) -> i.getPosition() != null ? i.getPosition() : Integer.MAX_VALUE)
+                    .thenComparingInt(PlanMealItem::getId));
+            for (PlanMealItem item : sortedItems) {
                 itemResponses.add(toPlanMealItemResponse(item));
             }
         }
@@ -169,11 +201,12 @@ public interface BuildPlanMapper {
 
         int total = combo != null && combo.getTotalQuantity() != null ? combo.getTotalQuantity() : 0;
         int sold = combo != null && combo.getSoldQuantity() != null ? combo.getSoldQuantity() : 0;
-        int remaining = Math.max(0, total - sold);
-        boolean inStock = combo != null
-                && remaining >= (item.getQuantity() != null ? item.getQuantity() : 1)
-                && "ACTIVE".equalsIgnoreCase(combo.getStatus())
-                && (combo.getShop() == null || Boolean.TRUE.equals(combo.getShop().getShopActive()));
+        boolean comboActive = combo != null && "ACTIVE".equalsIgnoreCase(combo.getStatus());
+        boolean shopActive = combo != null && (combo.getShop() == null || Boolean.TRUE.equals(combo.getShop().getShopActive()));
+        int rawRemaining = Math.max(0, total - sold);
+        int remaining = (comboActive && shopActive) ? rawRemaining : 0;
+        boolean inStock = comboActive && shopActive
+                && remaining >= (item.getQuantity() != null ? item.getQuantity() : 1);
 
         return PlanMealItemResponse.builder()
                 .id(item.getId())
@@ -207,7 +240,9 @@ public interface BuildPlanMapper {
 
         int total = combo.getTotalQuantity() != null ? combo.getTotalQuantity() : 0;
         int sold = combo.getSoldQuantity() != null ? combo.getSoldQuantity() : 0;
-        int remaining = Math.max(0, total - sold);
+        boolean comboActive = "ACTIVE".equalsIgnoreCase(combo.getStatus());
+        boolean shopActive = combo.getShop() == null || Boolean.TRUE.equals(combo.getShop().getShopActive());
+        int remaining = (comboActive && shopActive) ? Math.max(0, total - sold) : 0;
 
         String region = combo.getRegion();
         String regionDisplay = formatRegionDisplayName(region);

@@ -240,6 +240,7 @@ public class GeminiMealPlanAiClient implements MealPlanAiClient {
                     - People: %d
                     - Target budget: %s VND
                     - Goal / Style: %s
+                    - Extra buyer notes / preferences: %s
                     - Buyer diet preference: %s
                     - Buyer health conditions: %s
                     - Requested meal types per day: %s (STRICT: For each day, you MUST generate ONLY these requested meal types. DO NOT generate unrequested meals!)
@@ -267,7 +268,7 @@ public class GeminiMealPlanAiClient implements MealPlanAiClient {
                       "notes": "short rationale in Vietnamese"
                     }
                     2. Use ONLY combo_ids present in the candidate combos list.
-                    3. Match combo meal_type to slot meal_type.
+                    3. Match combo meal_type to slot meal_type (LUNCH and DINNER combos can be used interchangeably for LUNCH/DINNER slots; BREAKFAST slots MUST strictly use BREAKFAST combos).
                     4. Vary combos across days to avoid repetitive meals.
                     5. Stay within the target budget if specified.
                     6. Note: 1 combo serves a family of 3 people. For %d people, quantity per meal is %d combo(s). Do NOT multiply quantity by %d.
@@ -290,6 +291,9 @@ public class GeminiMealPlanAiClient implements MealPlanAiClient {
                     in.getConstraints().getNumberOfPeople(),
                     in.getConstraints().getTargetBudget(),
                     in.getConstraints().getGoal(),
+                    in.getConstraints().getExtraNotes() != null && !in.getConstraints().getExtraNotes().isBlank()
+                            ? in.getConstraints().getExtraNotes()
+                            : "None",
                     in.getBuyer().getDietPreference(),
                     in.getBuyer().getConditions(),
                     in.getConstraints().getMealTypes() != null && !in.getConstraints().getMealTypes().isEmpty()

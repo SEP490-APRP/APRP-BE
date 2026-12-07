@@ -23,6 +23,11 @@ public class BuildPlanResponse {
     String mealType;
     BigDecimal targetBudget;
     BigDecimal totalCost;
+    BigDecimal totalEstimatedPrice;
+    Double totalCalories;
+    Double totalProtein;
+    Double totalCarbs;
+    Double totalFat;
     PlanStatus status;
     PlanSource source;
     LocalDateTime createdAt;

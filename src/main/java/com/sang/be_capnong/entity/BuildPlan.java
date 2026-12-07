@@ -48,6 +48,7 @@ public class BuildPlan {
     LocalDateTime updatedAt;
 
     @OneToMany(mappedBy = "buildPlan", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("dayIndex ASC")
     List<PlanDay> planDays;
 
     @OneToMany(mappedBy = "buildPlan", cascade = CascadeType.ALL, orphanRemoval = true)

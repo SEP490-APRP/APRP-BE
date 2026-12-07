@@ -116,6 +116,12 @@ public class PlanCopilotServiceImpl implements PlanCopilotService {
         // Xây dựng danh sách quick suggestions phù hợp ngữ cảnh
         List<String> quickSuggestions = buildQuickSuggestions(plan.getStatus());
 
+        Map<Integer, BuildCombo> activeComboMap = activeCombos.stream()
+                .collect(Collectors.toMap(BuildCombo::getComboId, c -> c, (a, b) -> a));
+
+        Map<Integer, CandidateComboDto> safeCandidateMap = candidates.stream()
+                .collect(Collectors.toMap(CandidateComboDto::getComboId, c -> c, (a, b) -> a));
+
         // Thử gọi Gemini AI
         try {
             String prompt = buildCopilotPrompt(plan, buyer, buyerAllergies, candidates, request);
@@ -125,32 +131,84 @@ public class PlanCopilotServiceImpl implements PlanCopilotService {
             String reply = root.has("replyMessage") ? root.get("replyMessage").asText() : "";
             PlanCopilotActionDto action = null;
 
-            if (!isArchived && !isConfirmed && root.has("actionType") && !"NONE".equalsIgnoreCase(root.get("actionType").asText())) {
-                String actionType = root.get("actionType").asText();
+            if (!isArchived && !isConfirmed && root.has("actionType") && !"NONE".equalsIgnoreCase(root.get("actionType").asText().trim())) {
+                String actionType = root.get("actionType").asText().trim().toUpperCase(Locale.ROOT);
                 int dayIndex = root.has("dayIndex") ? root.get("dayIndex").asInt() : 1;
                 String mealTypeStr = root.has("mealType") ? root.get("mealType").asText() : "DINNER";
                 int targetMealId = root.has("targetMealId") ? root.get("targetMealId").asInt() : 0;
                 int targetItemId = root.has("targetItemId") ? root.get("targetItemId").asInt() : 0;
                 int newComboId = root.has("newComboId") ? root.get("newComboId").asInt() : 0;
+                int requestedQty = root.has("quantity") ? root.get("quantity").asInt() : 0;
                 String reason = root.has("reason") ? root.get("reason").asText() : "";
 
-                // Enrich combo metadata
-                Optional<BuildCombo> comboOpt = activeCombos.stream().filter(c -> c.getComboId() == newComboId).findFirst();
-                if (comboOpt.isPresent() && targetItemId > 0) {
-                    BuildCombo c = comboOpt.get();
-                    action = PlanCopilotActionDto.builder()
-                            .actionType(actionType)
-                            .dayIndex(dayIndex)
-                            .mealType(mealTypeStr)
-                            .targetMealId(targetMealId)
-                            .targetItemId(targetItemId)
-                            .newComboId(c.getComboId())
-                            .newComboName(c.getComboName())
-                            .newComboImageUrl(c.getImageUrl())
-                            .newPrice(c.getPrice())
-                            .quantity(1)
-                            .reason(reason)
-                            .build();
+                PlanMeal targetMeal = findTargetMeal(plan, targetMealId, targetItemId);
+                PlanMealItem targetItem = targetMeal != null ? findTargetItem(targetMeal, targetItemId) : null;
+
+                if (targetMeal != null && targetItem != null) {
+                    int resolvedDayIndex = targetMeal.getPlanDay() != null && targetMeal.getPlanDay().getDayIndex() != null
+                            ? targetMeal.getPlanDay().getDayIndex()
+                            : dayIndex;
+                    String resolvedMealType = targetMeal.getMealType() != null
+                            ? targetMeal.getMealType().name()
+                            : mealTypeStr;
+                    int defaultQty = targetItem.getQuantity() != null && targetItem.getQuantity() > 0
+                            ? targetItem.getQuantity()
+                            : Math.max(1, (int) Math.ceil((plan.getNumberOfPeople() != null && plan.getNumberOfPeople() > 0 ? plan.getNumberOfPeople() : 2) / 3.0));
+
+                    if ("REPLACE_COMBO".equals(actionType)) {
+                        // Chỉ chấp nhận combo đã vượt qua CandidateSelector (lọc dị ứng, chế độ ăn, tồn kho, shop active)
+                        CandidateComboDto safeCandidate = safeCandidateMap.get(newComboId);
+                        if (safeCandidate != null
+                                && isMealTypeCompatible(safeCandidate.getMealType(), targetMeal.getMealType())
+                                && safeCandidate.getStockLeft() > 0) {
+                            int qty = requestedQty > 0 ? requestedQty : defaultQty;
+                            if (qty <= safeCandidate.getStockLeft()) {
+                                BuildCombo entity = activeComboMap.get(safeCandidate.getComboId());
+                                action = PlanCopilotActionDto.builder()
+                                        .actionType("REPLACE_COMBO")
+                                        .dayIndex(resolvedDayIndex)
+                                        .mealType(resolvedMealType)
+                                        .targetMealId(targetMeal.getId())
+                                        .targetItemId(targetItem.getId())
+                                        .newComboId(safeCandidate.getComboId())
+                                        .newComboName(safeCandidate.getName())
+                                        .newComboImageUrl(entity != null ? entity.getImageUrl() : null)
+                                        .newPrice(safeCandidate.getPrice())
+                                        .quantity(qty)
+                                        .reason(reason)
+                                        .build();
+                            }
+                        } else if (newComboId > 0) {
+                            log.warn("Copilot rejected unsafe or incompatible comboId={} for planId={}", newComboId, planId);
+                        }
+                    } else if ("UPDATE_QUANTITY".equals(actionType)) {
+                        BuildCombo currentCombo = targetItem.getBuildCombo();
+                        int qty = requestedQty > 0 ? requestedQty : (defaultQty + 1);
+                        if (currentCombo != null && qty >= 1) {
+                            int total = currentCombo.getTotalQuantity() != null ? currentCombo.getTotalQuantity() : 0;
+                            int sold = currentCombo.getSoldQuantity() != null ? currentCombo.getSoldQuantity() : 0;
+                            int stockLeft = Math.max(0, total - sold);
+                            boolean purchasable = "ACTIVE".equalsIgnoreCase(currentCombo.getStatus())
+                                    && currentCombo.getShop() != null
+                                    && Boolean.TRUE.equals(currentCombo.getShop().getShopActive())
+                                    && stockLeft >= qty;
+                            if (purchasable) {
+                                action = PlanCopilotActionDto.builder()
+                                        .actionType("UPDATE_QUANTITY")
+                                        .dayIndex(resolvedDayIndex)
+                                        .mealType(resolvedMealType)
+                                        .targetMealId(targetMeal.getId())
+                                        .targetItemId(targetItem.getId())
+                                        .newComboId(currentCombo.getComboId())
+                                        .newComboName(currentCombo.getComboName())
+                                        .newComboImageUrl(currentCombo.getImageUrl())
+                                        .newPrice(currentCombo.getPrice())
+                                        .quantity(qty)
+                                        .reason(reason)
+                                        .build();
+                            }
+                        }
+                    }
                 }
             }
 
@@ -179,6 +237,12 @@ public class PlanCopilotServiceImpl implements PlanCopilotService {
         if (plan.getStatus() == PlanStatus.ARCHIVED) {
             throw new AppException(ErrorCode.PLAN_ALREADY_ARCHIVED);
         }
+        if (plan.getStatus() == PlanStatus.CONFIRMED) {
+            throw new AppException(
+                    ErrorCode.INVALID_STATUS_TRANSITION,
+                    "Thực đơn đã xác nhận, AI Đồng Hành chỉ hỗ trợ tư vấn và không thể tự ý chỉnh sửa món."
+            );
+        }
 
         if ("REPLACE_COMBO".equalsIgnoreCase(request.getActionType())) {
             int qty = request.getQuantity() != null && request.getQuantity() > 0 ? request.getQuantity() : 1;
@@ -196,6 +260,8 @@ public class PlanCopilotServiceImpl implements PlanCopilotService {
                     request.getTargetItemId(),
                     qty
             );
+        } else {
+            throw new AppException(ErrorCode.INVALID_KEY, "Loại thao tác AI không hợp lệ: " + request.getActionType());
         }
 
         BuildPlan reloaded = findPlanAndCheckOwnership(planId);
@@ -316,15 +382,17 @@ public class PlanCopilotServiceImpl implements PlanCopilotService {
         sb.append("  \"targetMealId\": 12,\n");
         sb.append("  \"targetItemId\": 34,\n");
         sb.append("  \"newComboId\": 15,\n");
+        sb.append("  \"quantity\": 1,\n");
         sb.append("  \"reason\": \"Lý do ngắn gọn...\"\n");
         sb.append("}\n");
         sb.append("HƯỚNG DẪN XỬ LÝ CÁC TÌNH HUỐNG THỰC TẾ (EDGE CASES):\n");
-        sb.append("1. Bù trừ dinh dưỡng: Nếu người dùng nói trưa nay ăn tiệc, dầu mỡ, đồ ngọt -> Đề xuất combo canh thanh nhiệt, rau luộc hoặc salad cho bữa tối và sinh actionType REPLACE_COMBO.\n");
+        sb.append("1. Bù trừ dinh dưỡng: Nếu người dùng nói trưa nay ăn tiệc, dầu mỡ, đồ ngọt -> Đề xuất combo canh thanh nhiệt, rau luộc hoặc salad cho bữa tối và sinh actionType REPLACE_COMBO (giữ nguyên quantity hiện có của bữa).\n");
         sb.append("2. Cân đối ngân sách: Nếu người dùng muốn tiết kiệm chi phí -> Tìm combo có giá thấp hơn và sinh actionType REPLACE_COMBO.\n");
-        sb.append("3. Đổi món an toàn do dị ứng mới -> Quét các bữa ăn có chứa chất gây dị ứng và đề xuất combo an toàn thay thế.\n");
+        sb.append("3. Đổi món an toàn do dị ứng mới -> Quét các bữa ăn có chứa chất gây dị ứng và đề xuất combo an toàn thay thế từ danh sách KHO COMBO KHẢ DỤNG HỢP LỆ.\n");
         sb.append("4. Xử lý combo hết hàng tại nhà vườn: Nếu người dùng hỏi về món hết hàng hoặc cần đổi món thay thế -> Chọn ngay combo tương tự còn hàng trong kho và sinh actionType REPLACE_COMBO.\n");
         sb.append("5. Gom đơn cùng nhà vườn: Nếu người dùng muốn tối ưu phí ship -> Ưu tiên gợi ý combo cùng nhà vườn với các món hiện có trong thực đơn để đóng chung 1 kiện hàng tiết kiệm phí ship.\n");
-        sb.append("LƯU Ý: Chỉ sinh actionType khác NONE khi người dùng có ý định đổi món/tăng giảm số lượng VÀ trạng thái thực đơn là AI_DRAFT hoặc DRAFT.");
+        sb.append("6. Tăng/giảm khẩu phần (có khách, ăn ít hơn): Sinh actionType UPDATE_QUANTITY, điền targetMealId, targetItemId, newComboId bằng comboId hiện tại và quantity là số suất mới (>= 1).\n");
+        sb.append("LƯU Ý: Chỉ sinh actionType khác NONE khi người dùng có ý định đổi món/tăng giảm số lượng VÀ trạng thái thực đơn là AI_DRAFT hoặc DRAFT. Tuyệt đối chỉ chọn newComboId có trong danh sách KHO COMBO KHẢ DỤNG HỢP LỆ.");
 
         return sb.toString();
     }
@@ -346,40 +414,90 @@ public class PlanCopilotServiceImpl implements PlanCopilotService {
 
         if (lower.contains("tại sao") || lower.contains("lý do") || lower.contains("giải thích")) {
             reply = buildFallbackReply(userMsg, plan, buyer, allergies);
-        } else if ((lower.contains("đổi") || lower.contains("thay") || lower.contains("canh") || lower.contains("súp")) && !isArchived && !isConfirmed) {
-            // Tìm 1 slot bữa tối hoặc trưa để đề xuất đổi
-            Optional<PlanMeal> targetMealOpt = plan.getPlanDays().stream()
+        } else if ((lower.contains("tăng khẩu phần") || lower.contains("thêm khách") || lower.contains("tăng số lượng") || lower.contains("thêm suất")) && !isArchived && !isConfirmed) {
+            Optional<PlanMeal> targetMealOpt = plan.getPlanDays() != null
+                    ? plan.getPlanDays().stream()
+                    .filter(d -> d.getPlanMeals() != null)
                     .flatMap(d -> d.getPlanMeals().stream())
                     .filter(m -> m.getMealType() == MealType.DINNER || m.getMealType() == MealType.LUNCH)
-                    .findFirst();
+                    .filter(m -> m.getPlanMealItems() != null && !m.getPlanMealItems().isEmpty())
+                    .findFirst()
+                    : Optional.empty();
 
-            if (targetMealOpt.isPresent() && !targetMealOpt.get().getPlanMealItems().isEmpty()) {
+            if (targetMealOpt.isPresent()) {
                 PlanMeal meal = targetMealOpt.get();
                 PlanMealItem item = meal.getPlanMealItems().get(0);
+                BuildCombo combo = item.getBuildCombo();
+                int currentQty = item.getQuantity() != null && item.getQuantity() > 0 ? item.getQuantity() : 1;
+                int newQty = currentQty + 1;
+                int total = combo != null && combo.getTotalQuantity() != null ? combo.getTotalQuantity() : 0;
+                int sold = combo != null && combo.getSoldQuantity() != null ? combo.getSoldQuantity() : 0;
+                int stockLeft = Math.max(0, total - sold);
 
-                // Tìm combo canh/súp thay thế
+                if (combo != null && stockLeft >= newQty) {
+                    action = PlanCopilotActionDto.builder()
+                            .actionType("UPDATE_QUANTITY")
+                            .dayIndex(meal.getPlanDay() != null && meal.getPlanDay().getDayIndex() != null ? meal.getPlanDay().getDayIndex() : 1)
+                            .mealType(meal.getMealType().name())
+                            .targetMealId(meal.getId())
+                            .targetItemId(item.getId())
+                            .newComboId(combo.getComboId())
+                            .newComboName(combo.getComboName())
+                            .newComboImageUrl(combo.getImageUrl())
+                            .newPrice(combo.getPrice())
+                            .quantity(newQty)
+                            .reason("Tăng thêm 1 suất combo để đủ khẩu phần khi có khách")
+                            .build();
+
+                    reply = "Để chuẩn bị chu đáo khi nhà có thêm khách, tôi đề xuất tăng **" + combo.getComboName()
+                            + "** từ " + currentQty + " suất lên **" + newQty + " suất** (kho còn " + stockLeft + " suất). "
+                            + "Bạn có muốn áp dụng ngay vào thực đơn không?";
+                } else {
+                    reply = "Hiện tồn kho của món này không đủ để tăng thêm suất. Bạn có thể chọn thêm một combo khác cho bữa ăn này nhé!";
+                }
+            } else {
+                reply = "Thực đơn hiện tại chưa có bữa chính nào để tăng khẩu phần. Bạn có thể thêm combo vào bữa ăn trước nhé!";
+            }
+        } else if ((lower.contains("đổi") || lower.contains("thay") || lower.contains("canh") || lower.contains("súp")) && !isArchived && !isConfirmed) {
+            // Tìm 1 slot bữa tối hoặc trưa để đề xuất đổi
+            Optional<PlanMeal> targetMealOpt = plan.getPlanDays() != null
+                    ? plan.getPlanDays().stream()
+                    .filter(d -> d.getPlanMeals() != null)
+                    .flatMap(d -> d.getPlanMeals().stream())
+                    .filter(m -> m.getMealType() == MealType.DINNER || m.getMealType() == MealType.LUNCH)
+                    .findFirst()
+                    : Optional.empty();
+
+            if (targetMealOpt.isPresent() && targetMealOpt.get().getPlanMealItems() != null && !targetMealOpt.get().getPlanMealItems().isEmpty()) {
+                PlanMeal meal = targetMealOpt.get();
+                PlanMealItem item = meal.getPlanMealItems().get(0);
+                int currentQty = item.getQuantity() != null && item.getQuantity() > 0 ? item.getQuantity() : 1;
+
+                // Tìm combo thay thế an toàn, tương thích loại bữa và đủ tồn kho
                 Optional<CandidateComboDto> altComboOpt = candidates.stream()
                         .filter(c -> c.getComboId() != (item.getBuildCombo() != null ? item.getBuildCombo().getComboId() : 0))
-                        .filter(c -> c.getMealType() == meal.getMealType() || (meal.getMealType() == MealType.DINNER && c.getMealType() == MealType.LUNCH))
+                        .filter(c -> isMealTypeCompatible(c.getMealType(), meal.getMealType()))
+                        .filter(c -> c.getStockLeft() >= currentQty)
                         .findFirst();
 
                 if (altComboOpt.isPresent()) {
                     CandidateComboDto chosen = altComboOpt.get();
                     action = PlanCopilotActionDto.builder()
                             .actionType("REPLACE_COMBO")
-                            .dayIndex(meal.getPlanDay() != null ? meal.getPlanDay().getDayIndex() : 1)
+                            .dayIndex(meal.getPlanDay() != null && meal.getPlanDay().getDayIndex() != null ? meal.getPlanDay().getDayIndex() : 1)
                             .mealType(meal.getMealType().name())
                             .targetMealId(meal.getId())
                             .targetItemId(item.getId())
                             .newComboId(chosen.getComboId())
                             .newComboName(chosen.getName())
                             .newPrice(chosen.getPrice())
-                            .quantity(1)
-                            .reason("Combo thanh nhẹ, giàu chất xơ và êm dạ dày buổi tối")
+                            .quantity(currentQty)
+                            .reason("Combo thanh nhẹ, giàu chất xơ và phù hợp hồ sơ dinh dưỡng của bạn")
                             .build();
 
-                    reply = "Tôi đã tìm thấy **" + chosen.getName() + "** rất thích hợp cho bữa tối. " +
-                            "Món này vừa thanh đạm, không cay nóng, vừa tuân thủ tuyệt đối chế độ ăn chay và không chứa chất gây dị ứng của bạn. " +
+                    String dietNote = describeDietCompliance(buyer);
+                    reply = "Tôi đã tìm thấy **" + chosen.getName() + "** rất thích hợp cho bữa ăn này. " +
+                            "Món này vừa thanh đạm, cân bằng dinh dưỡng, vừa " + dietNote + " và không chứa chất gây dị ứng của bạn. " +
                             "Bạn có muốn áp dụng ngay vào thực đơn không?";
                 } else {
                     reply = "Tôi đã kiểm tra danh mục combo khả dụng, hiện tại các món trong thực đơn của bạn đã là phương án tối ưu nhất về dị ứng và dinh dưỡng.";
@@ -416,8 +534,67 @@ public class PlanCopilotServiceImpl implements PlanCopilotService {
                     .append(allergies.stream().map(Allergen::getName).collect(Collectors.joining(", ")))
                     .append("**\n");
         }
-        sb.append("\nAI đã lựa chọn các combo nông sản giải cứu từ các nhà vườn uy tín. Các món ăn giàu đạm thực vật, chất xơ hòa tan tự nhiên và dịu nhẹ cho tiêu hóa dạ dày. ");
+        sb.append("\nAI đã lựa chọn các combo nông sản giải cứu từ các nhà vườn uy tín, cân bằng dưỡng chất và chất xơ tự nhiên, phù hợp với hồ sơ sức khỏe của bạn. ");
         sb.append("Bạn có muốn điều chỉnh hay cần tôi gợi ý thêm về món nào không?");
         return sb.toString();
+    }
+
+    private PlanMeal findTargetMeal(BuildPlan plan, int targetMealId, int targetItemId) {
+        if (plan.getPlanDays() == null) return null;
+        if (targetMealId > 0) {
+            for (PlanDay day : plan.getPlanDays()) {
+                if (day.getPlanMeals() == null) continue;
+                for (PlanMeal meal : day.getPlanMeals()) {
+                    if (meal.getId() == targetMealId) {
+                        return meal;
+                    }
+                }
+            }
+        }
+        if (targetItemId > 0) {
+            for (PlanDay day : plan.getPlanDays()) {
+                if (day.getPlanMeals() == null) continue;
+                for (PlanMeal meal : day.getPlanMeals()) {
+                    if (meal.getPlanMealItems() == null) continue;
+                    for (PlanMealItem item : meal.getPlanMealItems()) {
+                        if (item.getId() == targetItemId) {
+                            return meal;
+                        }
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private PlanMealItem findTargetItem(PlanMeal meal, int targetItemId) {
+        if (meal == null || meal.getPlanMealItems() == null || meal.getPlanMealItems().isEmpty()) {
+            return null;
+        }
+        if (targetItemId > 0) {
+            return meal.getPlanMealItems().stream()
+                    .filter(i -> i.getId() == targetItemId)
+                    .findFirst()
+                    .orElse(null);
+        }
+        return meal.getPlanMealItems().get(0);
+    }
+
+    private boolean isMealTypeCompatible(MealType candidateType, MealType targetMealType) {
+        if (candidateType == null || targetMealType == null) return true;
+        return candidateType == targetMealType
+                || (candidateType == MealType.LUNCH && targetMealType == MealType.DINNER)
+                || (candidateType == MealType.DINNER && targetMealType == MealType.LUNCH);
+    }
+
+    private String describeDietCompliance(User buyer) {
+        if (buyer == null || buyer.getDietPreference() == null) {
+            return "phù hợp khẩu vị gia đình";
+        }
+        return switch (buyer.getDietPreference()) {
+            case VEGAN -> "tuân thủ tuyệt đối chế độ thuần chay (Vegan)";
+            case VEGETARIAN -> "tuân thủ chế độ ăn chay (Vegetarian)";
+            case NON_VEGETARIAN -> "phù hợp với chế độ ăn uống cân bằng của bạn";
+        };
     }
 }

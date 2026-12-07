@@ -159,12 +159,40 @@ public class CandidateSelector {
             candidates.add(dto);
         }
 
-        // Cap to maxCandidates
+        // Cap to maxCandidates using round-robin across MealType buckets so no meal slot is starved
         if (candidates.size() > maxCandidates && maxCandidates > 0) {
-            return candidates.subList(0, maxCandidates);
+            return balanceCandidatesByMealType(candidates, maxCandidates);
         }
 
         return candidates;
+    }
+
+    private List<CandidateComboDto> balanceCandidatesByMealType(List<CandidateComboDto> candidates, int maxCandidates) {
+        Map<String, Deque<CandidateComboDto>> buckets = new LinkedHashMap<>();
+        for (MealType mt : MealType.values()) {
+            buckets.put(mt.name(), new ArrayDeque<>());
+        }
+        buckets.put("OTHER", new ArrayDeque<>());
+
+        for (CandidateComboDto c : candidates) {
+            String key = c.getMealType() != null ? c.getMealType().name() : "OTHER";
+            buckets.computeIfAbsent(key, k -> new ArrayDeque<>()).addLast(c);
+        }
+
+        List<CandidateComboDto> balanced = new ArrayList<>(maxCandidates);
+        while (balanced.size() < maxCandidates) {
+            boolean addedAny = false;
+            for (Deque<CandidateComboDto> queue : buckets.values()) {
+                if (!queue.isEmpty() && balanced.size() < maxCandidates) {
+                    balanced.add(queue.pollFirst());
+                    addedAny = true;
+                }
+            }
+            if (!addedAny) {
+                break;
+            }
+        }
+        return balanced;
     }
 
     private String stripAccents(String s) {

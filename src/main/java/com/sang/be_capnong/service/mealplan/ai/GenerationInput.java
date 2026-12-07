@@ -32,6 +32,7 @@ public class GenerationInput {
         BigDecimal targetBudget;
         List<MealType> mealTypes;
         String goal;
+        String extraNotes;
         LocalDate startDate;
     }
 

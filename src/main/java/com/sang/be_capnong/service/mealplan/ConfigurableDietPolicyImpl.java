@@ -23,6 +23,10 @@ public class ConfigurableDietPolicyImpl implements DietPolicy {
             "trung ga", "trung vit", "trung cut", "sua bo", "sua dac", "pho mai", "bo sua", "mayonnaise"
     );
 
+    private static final List<String> SAFE_PRODUCE_PHRASES = List.of(
+            "ca chua", "ca rot", "ca tim", "ca phao", "cu cai", "bong cai", "trai bo", "qua bo"
+    );
+
     @Override
     public boolean isCompatible(BuildCombo combo, DietPreference preference) {
         if (preference == null || preference == DietPreference.NON_VEGETARIAN) {
@@ -40,6 +44,17 @@ public class ConfigurableDietPolicyImpl implements DietPolicy {
             return true;
         }
 
+        // Check combo name itself (unless explicitly labeled chay/vegan)
+        String comboName = stripAccents(combo.getComboName());
+        if (!comboName.isBlank() && !comboName.contains("chay") && !comboName.contains("vegan")) {
+            if (isMeatOrSeafood(comboName)) {
+                return false;
+            }
+            if (preference == DietPreference.VEGAN && containsAnyWord(maskSafeProduce(comboName), DAIRY_EGG_KEYWORDS)) {
+                return false;
+            }
+        }
+
         if (combo.getProductCombos() == null || combo.getProductCombos().isEmpty()) {
             return true;
         }
@@ -48,15 +63,18 @@ public class ConfigurableDietPolicyImpl implements DietPolicy {
             if (pc.getProduct() == null) continue;
 
             String productName = stripAccents(pc.getProduct().getProductName());
+            if (productName.contains("chay") || productName.contains("vegan")) {
+                continue;
+            }
 
-            // Check if product is explicitly meat or seafood
+            // Check if product contains meat or seafood (even when mixed with vegetables)
             if (isMeatOrSeafood(productName)) {
                 return false;
             }
 
             // VEGAN also excludes eggs and dairy
             if (preference == DietPreference.VEGAN) {
-                if (containsAnyWord(productName, DAIRY_EGG_KEYWORDS)) {
+                if (containsAnyWord(maskSafeProduce(productName), DAIRY_EGG_KEYWORDS)) {
                     return false;
                 }
             }
@@ -65,18 +83,17 @@ public class ConfigurableDietPolicyImpl implements DietPolicy {
         return true;
     }
 
-    private boolean isMeatOrSeafood(String productName) {
-        // Safe produce that often contains overlapping letters ("ca chua", "ca rot", "ca tim", "cai", "bong cai", "trai bo")
-        if (productName.contains("ca chua") || productName.contains("ca rot") ||
-                productName.contains("ca tim") || productName.contains("cai ") ||
-                productName.contains("cai") || productName.contains("cu cai") ||
-                productName.contains("trai bo") || productName.contains("qua bo") ||
-                productName.contains("bong cai") || productName.contains("rau ")) {
-            // Still check if it explicitly contains meat keywords like "thit", "hai san"
-            return productName.contains("thit") || productName.contains("hai san");
+    private String maskSafeProduce(String normalizedText) {
+        String masked = normalizedText;
+        for (String safe : SAFE_PRODUCE_PHRASES) {
+            masked = masked.replace(safe, " ");
         }
+        return masked.replaceAll("\\s+", " ").trim();
+    }
 
-        return containsAnyWord(productName, MEAT_SEAFOOD_KEYWORDS);
+    private boolean isMeatOrSeafood(String productName) {
+        String masked = maskSafeProduce(productName);
+        return containsAnyWord(masked, MEAT_SEAFOOD_KEYWORDS);
     }
 
     private boolean containsAnyWord(String text, List<String> keywords) {
