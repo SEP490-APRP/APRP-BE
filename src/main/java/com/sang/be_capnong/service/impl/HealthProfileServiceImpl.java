@@ -66,8 +66,9 @@ public class HealthProfileServiceImpl implements HealthProfileService {
 
         if (request.getAllergenIds() != null) {
             userAllergyRepository.deleteByBuyer_Id(buyerId);
+            userAllergyRepository.flush();
             List<UserAllergy> newAllergies = new ArrayList<>();
-            for (Integer allergenId : request.getAllergenIds()) {
+            for (Integer allergenId : sanitizePositiveIds(request.getAllergenIds())) {
                 Allergen allergen = allergenRepository.findById(allergenId)
                         .orElseThrow(() -> new AppException(ErrorCode.ALLERGEN_NOT_FOUND));
                 newAllergies.add(UserAllergy.builder()
@@ -82,8 +83,9 @@ public class HealthProfileServiceImpl implements HealthProfileService {
 
         if (request.getConditionIds() != null) {
             userHealthConditionRepository.deleteByBuyer_Id(buyerId);
+            userHealthConditionRepository.flush();
             List<UserHealthCondition> newConditions = new ArrayList<>();
-            for (Integer conditionId : request.getConditionIds()) {
+            for (Integer conditionId : sanitizePositiveIds(request.getConditionIds())) {
                 HealthCondition condition = healthConditionRepository.findById(conditionId)
                         .orElseThrow(() -> new AppException(ErrorCode.HEALTH_CONDITION_NOT_FOUND));
                 newConditions.add(UserHealthCondition.builder()
@@ -97,6 +99,13 @@ public class HealthProfileServiceImpl implements HealthProfileService {
         }
 
         return buildProfileResponse(user);
+    }
+
+    private List<Integer> sanitizePositiveIds(List<Integer> rawIds) {
+        return rawIds.stream()
+                .filter(id -> id != null && id > 0)
+                .distinct()
+                .toList();
     }
 
     private UserHealthProfileResponse buildProfileResponse(User user) {
