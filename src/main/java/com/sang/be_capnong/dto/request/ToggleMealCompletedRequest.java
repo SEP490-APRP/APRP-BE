@@ -11,6 +11,6 @@ import lombok.experimental.FieldDefaults;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class ToggleMealCompletedRequest {
 
-    @NotNull(message = "Completed status is required")
+    @NotNull(message = "Vui lòng truyền trạng thái hoàn thành bữa ăn")
     Boolean completed;
 }

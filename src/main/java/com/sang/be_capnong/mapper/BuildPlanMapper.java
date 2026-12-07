@@ -15,14 +15,33 @@ public interface BuildPlanMapper {
         if (plan == null) return null;
 
         BigDecimal totalCost = BigDecimal.ZERO;
+        double totalCalories = 0.0;
+        double totalProtein = 0.0;
+        double totalCarbs = 0.0;
+        double totalFat = 0.0;
         List<PlanDayResponse> dayResponses = new ArrayList<>();
 
         if (plan.getPlanDays() != null) {
-            for (PlanDay day : plan.getPlanDays()) {
+            List<PlanDay> sortedDays = new ArrayList<>(plan.getPlanDays());
+            sortedDays.sort(java.util.Comparator.comparingInt(d -> d.getDayIndex() != null ? d.getDayIndex() : Integer.MAX_VALUE));
+            for (PlanDay day : sortedDays) {
                 PlanDayResponse dayResponse = toPlanDayResponse(day);
                 dayResponses.add(dayResponse);
                 if (dayResponse.getDayCost() != null) {
                     totalCost = totalCost.add(dayResponse.getDayCost());
+                }
+                if (dayResponse.getPlanMeals() != null) {
+                    for (PlanMealResponse mealRes : dayResponse.getPlanMeals()) {
+                        if (mealRes.getPlanMealItems() != null) {
+                            for (PlanMealItemResponse itemRes : mealRes.getPlanMealItems()) {
+                                int qty = itemRes.getQuantity() != null && itemRes.getQuantity() > 0 ? itemRes.getQuantity() : 1;
+                                if (itemRes.getCalories() != null) totalCalories += itemRes.getCalories() * qty;
+                                if (itemRes.getProtein() != null) totalProtein += itemRes.getProtein() * qty;
+                                if (itemRes.getCarbs() != null) totalCarbs += itemRes.getCarbs() * qty;
+                                if (itemRes.getFat() != null) totalFat += itemRes.getFat() * qty;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -30,12 +49,17 @@ public interface BuildPlanMapper {
         return BuildPlanResponse.builder()
                 .planId(plan.getPlanId())
                 .buyerId(plan.getBuyer() != null ? plan.getBuyer().getId() : null)
-                .planName(plan.getPlanName())
+                .planName(formatPlanNameDisplay(plan.getPlanName()))
                 .numberOfDays(plan.getNumberOfDays())
                 .numberOfPeople(plan.getNumberOfPeople())
                 .mealType(plan.getMealType())
                 .targetBudget(plan.getTargetBudget())
                 .totalCost(totalCost)
+                .totalEstimatedPrice(totalCost)
+                .totalCalories(Math.round(totalCalories * 10.0) / 10.0)
+                .totalProtein(Math.round(totalProtein * 10.0) / 10.0)
+                .totalCarbs(Math.round(totalCarbs * 10.0) / 10.0)
+                .totalFat(Math.round(totalFat * 10.0) / 10.0)
                 .status(plan.getStatus())
                 .source(plan.getSource())
                 .createdAt(plan.getCreatedAt())
@@ -51,7 +75,11 @@ public interface BuildPlanMapper {
         List<PlanMealResponse> mealResponses = new ArrayList<>();
 
         if (day.getPlanMeals() != null) {
-            for (PlanMeal meal : day.getPlanMeals()) {
+            List<PlanMeal> sortedMeals = new ArrayList<>(day.getPlanMeals());
+            sortedMeals.sort(java.util.Comparator
+                    .comparingInt((PlanMeal m) -> m.getSortOrder() != null ? m.getSortOrder() : (m.getMealType() != null ? m.getMealType().ordinal() : Integer.MAX_VALUE))
+                    .thenComparingInt(PlanMeal::getId));
+            for (PlanMeal meal : sortedMeals) {
                 PlanMealResponse mealResponse = toPlanMealResponse(meal);
                 mealResponses.add(mealResponse);
                 if (mealResponse.getPlanMealItems() != null) {
@@ -78,7 +106,11 @@ public interface BuildPlanMapper {
 
         List<PlanMealItemResponse> itemResponses = new ArrayList<>();
         if (meal.getPlanMealItems() != null) {
-            for (PlanMealItem item : meal.getPlanMealItems()) {
+            List<PlanMealItem> sortedItems = new ArrayList<>(meal.getPlanMealItems());
+            sortedItems.sort(java.util.Comparator
+                    .comparingInt((PlanMealItem i) -> i.getPosition() != null ? i.getPosition() : Integer.MAX_VALUE)
+                    .thenComparingInt(PlanMealItem::getId));
+            for (PlanMealItem item : sortedItems) {
                 itemResponses.add(toPlanMealItemResponse(item));
             }
         }
@@ -137,7 +169,7 @@ public interface BuildPlanMapper {
         }
 
         String reasonTag = "🛡️ An toàn dị ứng";
-        String reasonDesc = "Combo được AI chọn lọc kỹ từ DB, đảm bảo an toàn với hồ sơ sức khỏe và loại trừ chất gây dị ứng.";
+        String reasonDesc = "Combo được AI chọn lọc kỹ từ kho nông sản, đảm bảo an toàn với hồ sơ sức khỏe và loại trừ chất gây dị ứng.";
         String cName = combo != null && combo.getComboName() != null ? combo.getComboName().toLowerCase() : "";
 
         if (dayIndex != null && dayIndex >= 6 && (cName.contains("lẩu") || cName.contains("hầm") || cName.contains("tiệc") || cName.contains("thịt") || cName.contains("nướng"))) {
@@ -154,7 +186,7 @@ public interface BuildPlanMapper {
             reasonDesc = "Nguồn chất xơ tự nhiên từ rau củ tươi, êm dịu cho hệ tiêu hóa và người có tiền sử đau dạ dày.";
         } else if (pro.doubleValue() >= 10.0) {
             reasonTag = "💪 Giàu đạm thực vật";
-            reasonDesc = "Bổ sung lượng protein thực vật lành mạnh, giúp no lâu và cân bằng chuyển hóa.";
+            reasonDesc = "Bổ sung lượng chất đạm thực vật lành mạnh, giúp no lâu và cân bằng chuyển hóa.";
         } else if (cal.intValue() >= 300) {
             reasonTag = "⚡ Năng lượng bữa chính";
             reasonDesc = "Cung cấp năng lượng sạch từ nông sản tuyển chọn, giúp no lâu mà không bị dư thừa chất béo xấu.";
@@ -169,11 +201,12 @@ public interface BuildPlanMapper {
 
         int total = combo != null && combo.getTotalQuantity() != null ? combo.getTotalQuantity() : 0;
         int sold = combo != null && combo.getSoldQuantity() != null ? combo.getSoldQuantity() : 0;
-        int remaining = Math.max(0, total - sold);
-        boolean inStock = combo != null
-                && remaining >= (item.getQuantity() != null ? item.getQuantity() : 1)
-                && "ACTIVE".equalsIgnoreCase(combo.getStatus())
-                && (combo.getShop() == null || Boolean.TRUE.equals(combo.getShop().getShopActive()));
+        boolean comboActive = combo != null && "ACTIVE".equalsIgnoreCase(combo.getStatus());
+        boolean shopActive = combo != null && (combo.getShop() == null || Boolean.TRUE.equals(combo.getShop().getShopActive()));
+        int rawRemaining = Math.max(0, total - sold);
+        int remaining = (comboActive && shopActive) ? rawRemaining : 0;
+        boolean inStock = comboActive && shopActive
+                && remaining >= (item.getQuantity() != null ? item.getQuantity() : 1);
 
         return PlanMealItemResponse.builder()
                 .id(item.getId())
@@ -207,18 +240,39 @@ public interface BuildPlanMapper {
 
         int total = combo.getTotalQuantity() != null ? combo.getTotalQuantity() : 0;
         int sold = combo.getSoldQuantity() != null ? combo.getSoldQuantity() : 0;
-        int remaining = Math.max(0, total - sold);
+        boolean comboActive = "ACTIVE".equalsIgnoreCase(combo.getStatus());
+        boolean shopActive = combo.getShop() == null || Boolean.TRUE.equals(combo.getShop().getShopActive());
+        int remaining = (comboActive && shopActive) ? Math.max(0, total - sold) : 0;
 
         String region = combo.getRegion();
         String regionDisplay = formatRegionDisplayName(region);
         String cookingSuggestion = resolveCookingSuggestion(combo);
+
+        java.util.List<String> ingredients = new java.util.ArrayList<>();
+        java.util.Set<String> allergenSet = new java.util.LinkedHashSet<>();
+        if (combo.getProductCombos() != null) {
+            for (ProductCombo pc : combo.getProductCombos()) {
+                Product prod = pc.getProduct();
+                if (prod == null) continue;
+                if (prod.getProductName() != null && !prod.getProductName().isBlank()) {
+                    ingredients.add(prod.getProductName());
+                }
+                if (prod.getProductAllergens() != null) {
+                    for (ProductAllergen pa : prod.getProductAllergens()) {
+                        if (pa.getAllergen() != null && pa.getAllergen().getName() != null) {
+                            allergenSet.add(pa.getAllergen().getName());
+                        }
+                    }
+                }
+            }
+        }
 
         return BuildComboSummaryResponse.builder()
                 .comboId(combo.getComboId())
                 .comboName(combo.getComboName())
                 .price(combo.getPrice())
                 .mealType(combo.getMealType())
-                .type(combo.getType() != null ? combo.getType() : "Rau củ quả tươi")
+                .type(formatComboTypeDisplay(combo.getType()))
                 .region(region)
                 .regionDisplayName(regionDisplay)
                 .cookingSuggestion(cookingSuggestion)
@@ -227,6 +281,8 @@ public interface BuildPlanMapper {
                 .shopId(combo.getShop() != null ? combo.getShop().getId() : null)
                 .shopName(combo.getShop() != null ? combo.getShop().getShopName() : null)
                 .remainingStock(remaining)
+                .ingredients(ingredients)
+                .allergenNames(new java.util.ArrayList<>(allergenSet))
                 .build();
     }
 
@@ -251,7 +307,7 @@ public interface BuildPlanMapper {
         if (name.contains("canh chua")) {
             return "Rất hợp nấu cùng cá lóc hoặc tôm sông; hoặc nấu canh chua chay với đậu hũ non.";
         } else if (name.contains("lẩu")) {
-            return "Set lẩu sum vầy ngọt nước từ củ quả; có thể nhúng thêm bò cuộn nấm, tôm mực hoặc chả chay.";
+            return "Gói lẩu sum vầy ngọt nước từ củ quả; có thể nhúng thêm bò cuộn nấm, tôm mực hoặc chả chay.";
         } else if (name.contains("súp") || name.contains("hầm")) {
             return "Hầm lấy vị ngọt tự nhiên; rất hợp ninh cùng sườn heo, bắp bò hoặc hầm chay thanh tịnh.";
         } else if (name.contains("salad") || name.contains("detox")) {
@@ -262,5 +318,24 @@ public interface BuildPlanMapper {
             return "Trái cây tươi ăn liền hoặc ép nước giải nhiệt, không cần thêm nguyên liệu bên ngoài.";
         }
         return "Rau củ tươi sạch từ nhà vườn, dễ dàng chế biến món canh, xào hoặc luộc chấm kho quẹt.";
+    }
+
+    default String formatPlanNameDisplay(String rawName) {
+        if (rawName == null || rawName.isBlank()) return rawName;
+        return rawName
+                .replaceAll("(?i)\\(AI\\s*_?\\s*Draft\\)", "(Bản nháp AI)")
+                .replaceAll("(?i)Eat\\s+Clean", "Ăn Sạch");
+    }
+
+    default String formatComboTypeDisplay(String rawType) {
+        if (rawType == null || rawType.isBlank()) return "Rau củ quả tươi";
+        String trimmed = rawType.trim();
+        if ("BULK".equalsIgnoreCase(trimmed)) {
+            return "Gói Gia Đình";
+        }
+        if (trimmed.toLowerCase().contains("eat clean")) {
+            return "Rau Trộn Ăn Sạch";
+        }
+        return trimmed;
     }
 }

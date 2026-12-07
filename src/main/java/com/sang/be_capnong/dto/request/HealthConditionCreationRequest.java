@@ -11,7 +11,7 @@ import lombok.experimental.FieldDefaults;
 @AllArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class HealthConditionCreationRequest {
-    @NotBlank(message = "Health condition name is required")
-    @Size(max = 100, message = "Health condition name must not exceed 100 characters")
+    @NotBlank(message = "Vui lòng nhập tên tình trạng sức khỏe")
+    @Size(max = 100, message = "Tên tình trạng sức khỏe không được vượt quá 100 ký tự")
     String name;
 }

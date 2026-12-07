@@ -29,7 +29,7 @@ public class PlanValidator {
         }
 
         if (plan.getDays().size() != expectedDays) {
-            result.addWarning(String.format("Expected %d days but plan has %d days", expectedDays, plan.getDays().size()));
+            result.addError(String.format("Expected %d days but plan has %d days", expectedDays, plan.getDays().size()));
         }
 
         Set<String> buyerAllergenNames = new HashSet<>();
@@ -43,6 +43,7 @@ public class PlanValidator {
 
         BigDecimal totalCost = BigDecimal.ZERO;
         Set<Integer> distinctCombos = new HashSet<>();
+        Map<Integer, Integer> allocatedByComboId = new HashMap<>();
         int totalItemsCount = 0;
 
         for (GeneratedPlan.GeneratedDay day : plan.getDays()) {
@@ -58,6 +59,16 @@ public class PlanValidator {
                 }
 
                 String slotMealType = meal.getMealType() != null ? meal.getMealType().toUpperCase().trim() : "";
+                if (slotMealType.isEmpty()) {
+                    result.addError(String.format("Day %s has a meal with missing mealType", day.getDayIndex()));
+                    continue;
+                }
+                try {
+                    com.sang.be_capnong.enums.MealType.valueOf(slotMealType);
+                } catch (IllegalArgumentException ex) {
+                    result.addError(String.format("Day %s has invalid mealType '%s'", day.getDayIndex(), meal.getMealType()));
+                    continue;
+                }
 
                 for (GeneratedPlan.GeneratedItem item : meal.getItems()) {
                     totalItemsCount++;
@@ -77,11 +88,16 @@ public class PlanValidator {
 
                     distinctCombos.add(comboId);
 
-                    // Validate mealType match
+                    // Validate mealType match (LUNCH và DINNER có thể dùng chung mâm cơm chính; BREAKFAST tách riêng)
                     if (candidate.getMealType() != null && !slotMealType.isEmpty()) {
-                        if (!candidate.getMealType().name().equalsIgnoreCase(slotMealType)) {
+                        String candidateType = candidate.getMealType().name();
+                        boolean exactMatch = candidateType.equalsIgnoreCase(slotMealType);
+                        boolean mainMealCompatible =
+                                ("LUNCH".equalsIgnoreCase(candidateType) && "DINNER".equalsIgnoreCase(slotMealType)) ||
+                                ("DINNER".equalsIgnoreCase(candidateType) && "LUNCH".equalsIgnoreCase(slotMealType));
+                        if (!exactMatch && !mainMealCompatible) {
                             result.addError(String.format("Combo %s (%s) does not match meal slot %s",
-                                    candidate.getName(), candidate.getMealType().name(), slotMealType));
+                                    candidate.getName(), candidateType, slotMealType));
                         }
                     }
 
@@ -94,6 +110,12 @@ public class PlanValidator {
                     if (quantity > candidate.getStockLeft()) {
                         result.addError(String.format("Quantity %d for combo %s exceeds remaining stock (%d)",
                                 quantity, candidate.getName(), candidate.getStockLeft()));
+                    }
+                    int cumulativeAllocated = allocatedByComboId.getOrDefault(comboId, 0) + quantity;
+                    allocatedByComboId.put(comboId, cumulativeAllocated);
+                    if (cumulativeAllocated > candidate.getStockLeft()) {
+                        result.addError(String.format("Cumulative quantity %d for combo %s across plan exceeds remaining stock (%d)",
+                                cumulativeAllocated, candidate.getName(), candidate.getStockLeft()));
                     }
 
                     // Re-check allergen conflict (Rule 1)
@@ -118,14 +140,14 @@ public class PlanValidator {
         // Rule 5: Budget check
         if (targetBudget != null && targetBudget.compareTo(BigDecimal.ZERO) > 0) {
             if (totalCost.compareTo(targetBudget) > 0) {
-                result.addWarning(String.format("Total plan cost (%s đ) exceeds target budget (%s đ)",
-                        totalCost.toPlainString(), targetBudget.toPlainString()));
+                result.addWarning(String.format("Tổng chi phí thực đơn (%,dđ) đang vượt ngân sách mục tiêu (%,dđ)",
+                        totalCost.longValue(), targetBudget.longValue()));
             }
         }
 
         // Diversity warning
         if (distinctCombos.size() < 2 && totalItemsCount > 3) {
-            result.addWarning("Plan has very low variety (only 1 combo repeated across all meals)");
+            result.addWarning("Thực đơn có độ đa dạng thấp (chỉ có 1 combo lặp lại qua nhiều bữa)");
         }
 
         return result;

@@ -114,13 +114,22 @@ public class GeminiMealPlanAiClient implements MealPlanAiClient {
         candidateModels.add("gemini-flash-lite-latest");
         candidateModels.add("gemini-flash-latest");
 
+        // Gioi han tong thoi gian xoay key/model de BE luon phan hoi hoac fallback truoc timeout 60s cua client
+        long deadlineNanos = System.nanoTime() + Duration.ofSeconds(this.timeoutSeconds).toNanos();
+
         for (String targetModel : candidateModels) {
             int attempts = 0;
             while (attempts < totalKeys) {
+                long remainingSeconds = Duration.ofNanos(deadlineNanos - System.nanoTime()).getSeconds();
+                if (remainingSeconds < 4) {
+                    throw new RuntimeException("Gemini total budget exceeded while rotating keys/models");
+                }
+                int perAttemptTimeout = (int) Math.min(25L, remainingSeconds);
+
                 int index = Math.abs(currentKeyIndex.get()) % totalKeys;
                 String currentKey = activeApiKeys.get(index);
                 try {
-                    return executeGeminiRequest(targetModel, currentKey, prompt);
+                    return executeGeminiRequest(targetModel, currentKey, prompt, perAttemptTimeout);
                 } catch (Exception e) {
                     attempts++;
                     log.warn("MealPlan Gemini call failed with model {} and key index {}/{}: {}. Rotating key...",
@@ -132,7 +141,7 @@ public class GeminiMealPlanAiClient implements MealPlanAiClient {
         throw new RuntimeException("All Gemini keys and models failed for MealPlan");
     }
 
-    private String executeGeminiRequest(String modelName, String apiKeyToUse, String prompt) throws Exception {
+    private String executeGeminiRequest(String modelName, String apiKeyToUse, String prompt, int requestTimeoutSeconds) throws Exception {
         String url = String.format("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent", modelName);
 
         Map<String, Object> requestBody = Map.of(
@@ -149,7 +158,7 @@ public class GeminiMealPlanAiClient implements MealPlanAiClient {
                 .uri(URI.create(url))
                 .header("Content-Type", "application/json")
                 .header("x-goog-api-key", apiKeyToUse)
-                .timeout(Duration.ofSeconds(this.timeoutSeconds))
+                .timeout(Duration.ofSeconds(Math.max(5, requestTimeoutSeconds)))
                 .POST(HttpRequest.BodyPublishers.ofString(jsonPayload));
 
         HttpRequest httpRequest = reqBuilder.build();
@@ -240,6 +249,7 @@ public class GeminiMealPlanAiClient implements MealPlanAiClient {
                     - People: %d
                     - Target budget: %s VND
                     - Goal / Style: %s
+                    - Extra buyer notes / preferences: %s
                     - Buyer diet preference: %s
                     - Buyer health conditions: %s
                     - Requested meal types per day: %s (STRICT: For each day, you MUST generate ONLY these requested meal types. DO NOT generate unrequested meals!)
@@ -267,7 +277,7 @@ public class GeminiMealPlanAiClient implements MealPlanAiClient {
                       "notes": "short rationale in Vietnamese"
                     }
                     2. Use ONLY combo_ids present in the candidate combos list.
-                    3. Match combo meal_type to slot meal_type.
+                    3. Match combo meal_type to slot meal_type (LUNCH and DINNER combos can be used interchangeably for LUNCH/DINNER slots; BREAKFAST slots MUST strictly use BREAKFAST combos).
                     4. Vary combos across days to avoid repetitive meals.
                     5. Stay within the target budget if specified.
                     6. Note: 1 combo serves a family of 3 people. For %d people, quantity per meal is %d combo(s). Do NOT multiply quantity by %d.
@@ -290,6 +300,9 @@ public class GeminiMealPlanAiClient implements MealPlanAiClient {
                     in.getConstraints().getNumberOfPeople(),
                     in.getConstraints().getTargetBudget(),
                     in.getConstraints().getGoal(),
+                    in.getConstraints().getExtraNotes() != null && !in.getConstraints().getExtraNotes().isBlank()
+                            ? in.getConstraints().getExtraNotes()
+                            : "None",
                     in.getBuyer().getDietPreference(),
                     in.getBuyer().getConditions(),
                     in.getConstraints().getMealTypes() != null && !in.getConstraints().getMealTypes().isEmpty()

@@ -21,17 +21,17 @@ public class ManualPlanCreateRequest {
 
     String planName;
 
-    @NotNull(message = "Number of days is required")
-    @Min(value = 1, message = "Number of days must be at least 1")
-    @Max(value = 14, message = "Number of days must not exceed 14")
+    @NotNull(message = "Vui lòng chọn số ngày lên kế hoạch")
+    @Min(value = 1, message = "Số ngày tối thiểu là 1")
+    @Max(value = 14, message = "Số ngày tối đa là 14")
     Integer numberOfDays;
 
-    @NotNull(message = "Number of people is required")
-    @Min(value = 1, message = "Number of people must be at least 1")
-    @Max(value = 20, message = "Number of people must not exceed 20")
+    @NotNull(message = "Vui lòng chọn số người ăn")
+    @Min(value = 1, message = "Số người ăn tối thiểu là 1")
+    @Max(value = 20, message = "Số người ăn tối đa là 20")
     Integer numberOfPeople;
 
-    @NotEmpty(message = "At least one meal type is required")
+    @NotEmpty(message = "Vui lòng chọn ít nhất một bữa ăn trong ngày")
     List<MealType> mealTypes;
 
     BigDecimal targetBudget;

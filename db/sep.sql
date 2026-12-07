@@ -1336,8 +1336,8 @@
     -- ==============================================================================
 
     INSERT INTO build_plans (plan_id, buyer_id, plan_name, number_of_days, number_of_people, meal_type, target_budget, status, source, created_at, updated_at) VALUES
-    (1, 2, 'Thực Đơn Ăn Chay Thanh Lọc 3 Ngày (AI Draft)', 3, 2, 'BREAKFAST,LUNCH,DINNER', 750000, 'AI_DRAFT', 'AI', NOW(), NOW()),
-    (2, 2, 'Kế Hoạch Dinh Dưỡng Eat Clean 7 Ngày (Đã Xác Nhận)', 7, 3, 'LUNCH,DINNER', 1150000, 'CONFIRMED', 'AI', DATE_SUB(NOW(), INTERVAL 2 DAY), NOW()),
+    (1, 2, 'Thực Đơn Ăn Chay Thanh Lọc 3 Ngày (Bản nháp AI)', 3, 2, 'BREAKFAST,LUNCH,DINNER', 750000, 'AI_DRAFT', 'AI', NOW(), NOW()),
+    (2, 2, 'Kế Hoạch Dinh Dưỡng Ăn Sạch 7 Ngày (Đã Xác Nhận)', 7, 3, 'LUNCH,DINNER', 1150000, 'CONFIRMED', 'AI', DATE_SUB(NOW(), INTERVAL 2 DAY), NOW()),
     (3, 3, 'Thực Đơn Giảm Cân Tuần Trước (Lưu Trữ)', 5, 1, 'LUNCH,DINNER', 650000, 'ARCHIVED', 'AI', DATE_SUB(NOW(), INTERVAL 10 DAY), DATE_SUB(NOW(), INTERVAL 3 DAY))
     ON DUPLICATE KEY UPDATE plan_name=VALUES(plan_name), status=VALUES(status);
 

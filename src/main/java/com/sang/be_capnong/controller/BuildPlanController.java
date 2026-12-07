@@ -100,7 +100,7 @@ public class BuildPlanController {
         log.info("REST request to delete build plan id: {}", id);
         buildPlanService.deletePlan(id);
         return ApiResponse.<String>builder()
-                .result("Build plan deleted successfully")
+                .result("Đã xóa kế hoạch bữa ăn thành công")
                 .build();
     }
 
