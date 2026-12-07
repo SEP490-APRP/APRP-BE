@@ -420,6 +420,10 @@ public class CampaignServiceImpl implements CampaignService {
             throw new AppException(ErrorCode.CAMPAIGN_NOT_STARTED, null,
                     java.util.Map.of("startDate", c.getStartDate().toString()));
         }
+        // Phải có nhân sự phụ trách điểm tập kết (ACTIVE) trước khi bắt đầu gom hàng
+        if (userRepository.findByRole_NameAndStatusAndManagedCampaign_CampaignId("ADMIN", UserStatus.ACTIVE, campaignId).isEmpty()) {
+            throw new AppException(ErrorCode.CAMPAIGN_MANAGER_REQUIRED);
+        }
         // Dự toán và gọi xe trước rồi mới gom hàng; xe chưa nhận đủ vẫn gom được (chỉ lấy tại điểm tập kết thì không cần xe)
         boolean needsTrucks = preOrderRepository.findByCampaign_CampaignIdAndStatusIn(campaignId, List.of(PreOrderStatus.DEPOSIT_PAID))
                 .stream().anyMatch(p -> !isPickup(p));
@@ -2091,10 +2095,10 @@ public class CampaignServiceImpl implements CampaignService {
             BigDecimal deducted = deductDriverDamage(c, p, removedKg);
             User driver = hubTripService.driverOf(c.getCampaignId(), preOrderId);
             if (driver != null) {
-                notify(driver, "Trừ tiền thiếu/hư hàng tại hub",
+                notify(driver, "Bồi thường thiếu/hư hàng tại hub",
                         "Đơn " + p.getCode() + " tại hub " + hub.getName() + " đã huỷ do thiếu/hư toàn bộ " + issueCrates + " thùng ("
                                 + plain(removedKg) + " kg × " + plain(p.getUnitPrice()) + "đ/kg)" + noteSuffix(p.getHubIssueNote())
-                                + (deducted.signum() > 0 ? ". Hệ thống đã trừ " + plain(deducted) + "đ từ tiền ký quỹ/ví của bạn." : "."));
+                                + (deducted.signum() > 0 ? ". Số tiền cần bồi thường: " + plain(deducted) + "đ. Vui lòng quét mã QR tại Hub hoặc trong mục Chuyến ra Hub để thanh toán." : "."));
             }
             if (p.getShipper() != null) {
                 if (p.getCodReservedAmount() != null) {
@@ -2149,11 +2153,11 @@ public class CampaignServiceImpl implements CampaignService {
         BigDecimal deducted = deductDriverDamage(c, p, removedKg);
         User driver = hubTripService.driverOf(c.getCampaignId(), preOrderId);
         if (driver != null) {
-            notify(driver, "Trừ tiền thiếu/hư hàng tại hub",
+            notify(driver, "Bồi thường thiếu/hư hàng tại hub",
                     "Đơn " + p.getCode() + " tại hub " + hub.getName() + " chốt nhận " + canServe + "/" + oldQty + " thùng (thiếu/hư "
                             + issueCrates + " thùng = " + plain(removedKg) + " kg × " + plain(p.getUnitPrice()) + "đ/kg)"
                             + noteSuffix(p.getHubIssueNote())
-                            + (deducted.signum() > 0 ? ". Hệ thống đã trừ " + plain(deducted) + "đ từ tiền ký quỹ/ví của bạn." : "."));
+                            + (deducted.signum() > 0 ? ". Số tiền cần bồi thường: " + plain(deducted) + "đ. Vui lòng quét mã QR tại Hub hoặc trong mục Chuyến ra Hub để thanh toán." : "."));
         }
         if (p.getShipper() != null) {
             notify(p.getShipper(), "Hub đã nhận hàng, mời bạn tới lấy",
@@ -2492,29 +2496,77 @@ public class CampaignServiceImpl implements CampaignService {
 
     // ═════════════════════════════ HELPERS ═════════════════════════════
 
-    /** Chia số kg đã đặt cho các nhà vườn được duyệt theo tỷ lệ kg dư đã khai, không vượt kg dư */
+    /**
+     * Chia số kg đã đặt cho các nhà vườn được duyệt theo tỷ lệ % kg dư đã khai (Pro-rata),
+     * làm tròn theo bội số 5 kg (cỡ thùng nhỏ nhất) bằng phương pháp phần dư lớn nhất (Largest Remainder),
+     * đảm bảo không vượt kg dư và tổng phân bổ khớp chính xác số kg đã đặt.
+     */
     private void allocateToFarms(Campaign c) {
         List<CampaignFarmRegistration> regs = registrationRepository
                 .findByCampaign_CampaignIdAndStatusOrderByCreatedAtAsc(c.getCampaignId(), FarmRegistrationStatus.APPROVED);
         BigDecimal totalSurplus = regs.stream().map(CampaignFarmRegistration::getSurplusVolumeKg)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        if (totalSurplus.signum() <= 0) return;
+        if (totalSurplus.signum() <= 0 || regs.isEmpty()) return;
         BigDecimal toAllocate = nz(c.getBookedVolumeKg()).min(totalSurplus);
+        if (toAllocate.signum() <= 0) return;
+
+        int n = regs.size();
+        BigDecimal five = BigDecimal.valueOf(5);
+        BigDecimal step = toAllocate.remainder(five).signum() == 0 ? five : BigDecimal.ONE;
+
+        BigDecimal[] exact = new BigDecimal[n];
+        BigDecimal[] shares = new BigDecimal[n];
         BigDecimal allocated = BigDecimal.ZERO;
+
+        for (int i = 0; i < n; i++) {
+            BigDecimal surplus = nz(regs.get(i).getSurplusVolumeKg());
+            exact[i] = toAllocate.multiply(surplus).divide(totalSurplus, 6, RoundingMode.HALF_UP);
+            BigDecimal units = exact[i].divide(step, 0, RoundingMode.DOWN);
+            BigDecimal base = units.multiply(step).min(surplus).max(BigDecimal.ZERO);
+            shares[i] = base;
+            allocated = allocated.add(base);
+        }
+
+        BigDecimal remaining = toAllocate.subtract(allocated);
+        if (remaining.signum() > 0) {
+            List<Integer> order = new java.util.ArrayList<>(n);
+            for (int i = 0; i < n; i++) order.add(i);
+            order.sort((a, b) -> {
+                BigDecimal remA = exact[a].subtract(shares[a]);
+                BigDecimal remB = exact[b].subtract(shares[b]);
+                int cmp = remB.compareTo(remA);
+                return cmp != 0 ? cmp : Integer.compare(a, b);
+            });
+            boolean progressed = true;
+            while (remaining.signum() > 0 && progressed) {
+                progressed = false;
+                for (int idx : order) {
+                    if (remaining.signum() <= 0) break;
+                    BigDecimal cap = nz(regs.get(idx).getSurplusVolumeKg()).subtract(shares[idx]);
+                    if (cap.signum() <= 0) continue;
+                    BigDecimal add = remaining.min(step).min(cap);
+                    shares[idx] = shares[idx].add(add);
+                    remaining = remaining.subtract(add);
+                    progressed = true;
+                }
+            }
+        }
+
         LocalDateTime now = LocalDateTime.now();
-        for (int i = 0; i < regs.size(); i++) {
+        for (int i = 0; i < n; i++) {
             CampaignFarmRegistration r = regs.get(i);
-            BigDecimal share = i == regs.size() - 1
-                    ? toAllocate.subtract(allocated)
-                    : toAllocate.multiply(r.getSurplusVolumeKg()).divide(totalSurplus, 2, RoundingMode.DOWN);
-            share = scale2(share.max(BigDecimal.ZERO).min(r.getSurplusVolumeKg()));
-            allocated = allocated.add(share);
+            BigDecimal share = scale2(shares[i]);
+            BigDecimal pct = nz(r.getSurplusVolumeKg())
+                    .multiply(BigDecimal.valueOf(100))
+                    .divide(totalSurplus, 1, RoundingMode.HALF_UP)
+                    .stripTrailingZeros();
             r.setAllocatedVolumeKg(share);
             r.setUpdatedAt(now);
             registrationRepository.save(r);
             notify(r.getShop(), "Chiến dịch đủ ngưỡng - sản lượng của bạn",
-                    "Chiến dịch \"" + c.getTitle() + "\" đã đủ ngưỡng. Bạn được phân bổ " + plain(share)
-                            + " kg. CapNong sẽ báo lịch mang hàng tới điểm tập kết.");
+                    "Chiến dịch \"" + c.getTitle() + "\" đã đủ ngưỡng (" + plain(toAllocate) + " kg). "
+                            + "Với tỷ lệ đóng góp " + pct.toPlainString() + "% (" + plain(r.getSurplusVolumeKg()) + "/" + plain(totalSurplus) + " kg), "
+                            + "bạn được phân bổ " + plain(share) + " kg. CapNong sẽ báo lịch mang hàng tới điểm tập kết.");
         }
     }
 
@@ -3026,7 +3078,7 @@ public class CampaignServiceImpl implements CampaignService {
         return CampaignResponse.builder()
                 .deliveredKg(done ? nz(preOrderRepository.sumKgByStatuses(c.getCampaignId(), delivered)) : null)
                 .deliveredOrderCount(done ? preOrderRepository.countByCampaign_CampaignIdAndStatusIn(c.getCampaignId(), delivered) : null)
-                .totalOrderCount(done ? preOrderRepository.countByCampaign_CampaignIdAndStatusIn(c.getCampaignId(), PAID_STATUSES) : null)
+                .totalOrderCount(preOrderRepository.countByCampaign_CampaignIdAndStatusIn(c.getCampaignId(), PAID_STATUSES))
                 .buyerCount(done ? preOrderRepository.countBuyersByStatuses(c.getCampaignId(), delivered) : null)
                 .campaignId(c.getCampaignId())
                 .code(c.getCode())

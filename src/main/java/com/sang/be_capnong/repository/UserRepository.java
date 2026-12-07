@@ -65,7 +65,7 @@ public interface UserRepository extends JpaRepository<User, Integer> {
     @Query("select u from User u where u.role.name = :roleName and u.status = :status and u.managedHub is null and u.managedCampaign is null order by u.id asc")
     Page<User> findByRole_NameAndStatusAndManagedHubIsNullOrderByIdAsc(@Param("roleName") String roleName, @Param("status") UserStatus status, Pageable pageable);
 
-    @Query("select u from User u where u.role.name = :roleName and u.managedHub is null and u.managedCampaign is null order by u.id asc")
+    @Query("select u from User u where u.role.name = :roleName and u.managedHub is null and u.managedCampaign is null and u.status = com.sang.be_capnong.enums.UserStatus.ACTIVE order by u.id asc")
     Page<User> findByRole_NameAndManagedHubIsNullOrderByIdAsc(@Param("roleName") String roleName, Pageable pageable);
 
     List<User> findByRole_NameAndStatusAndManagedHub_HubId(String roleName, UserStatus status, int hubId);
@@ -75,9 +75,10 @@ public interface UserRepository extends JpaRepository<User, Integer> {
 
     List<User> findByRole_NameAndStatusAndManagedCampaign_CampaignId(String roleName, UserStatus status, int campaignId);
     long countByRole_NameAndStatusAndManagedCampaign_CampaignIdAndIdNot(String roleName, UserStatus status, int campaignId, int id);
-    List<User> findByRole_NameAndManagedCampaignIsNotNullOrderByCreateAtDesc(String roleName);
+    @Query("select u from User u where u.role.name = :roleName and u.managedHub is null and (u.managedCampaign is not null or u.status = com.sang.be_capnong.enums.UserStatus.LOCKED) order by u.createAt desc")
+    List<User> findByRole_NameAndManagedCampaignIsNotNullOrderByCreateAtDesc(@Param("roleName") String roleName);
     List<User> findByRole_NameAndManagedCampaign_CampaignIdOrderByCreateAtDesc(String roleName, int campaignId);
 
-    @Query("select u from User u where u.role.name = :roleName and (u.managedHub is not null or u.managedCampaign is not null) order by u.createAt desc")
+    @Query("select u from User u where u.role.name = :roleName and (u.managedHub is not null or u.managedCampaign is not null or u.status = com.sang.be_capnong.enums.UserStatus.LOCKED) order by u.createAt desc")
     List<User> findAllSubAdmins(@Param("roleName") String roleName);
 }

@@ -203,7 +203,7 @@ public class HubManagerServiceImpl implements HubManagerService {
         return userRepository.findById(userId)
                 .filter(u -> u.getRole() != null
                         && "ADMIN".equalsIgnoreCase(u.getRole().getName())
-                        && (u.getManagedHub() != null || u.getManagedCampaign() != null))
+                        && (u.getManagedHub() != null || u.getManagedCampaign() != null || u.getStatus() == UserStatus.LOCKED))
                 .orElseThrow(() -> new AppException(ErrorCode.HUB_MANAGER_NOT_FOUND));
     }
 
