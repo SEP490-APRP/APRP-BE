@@ -13,17 +13,18 @@ COPY src ./src
 RUN mvn clean package -DskipTests -B
 
 # ============================================================
-# Stage 2: Runtime JRE 21 gọn nhẹ, non-root, đúng timezone VN
+# Stage 2: Runtime JRE 21 (Ubuntu Jammy / glibc — tương thích gRPC netty-tcnative của Google Cloud Vision)
 # ============================================================
-FROM eclipse-temurin:21-jre-alpine AS runtime
+FROM eclipse-temurin:21-jre-jammy AS runtime
 WORKDIR /app
 
 # Cài tzdata (cho Asia/Ho_Chi_Minh) và curl (cho Docker healthcheck)
-RUN apk add --no-cache tzdata curl \
-    && cp /usr/share/zoneinfo/Asia/Ho_Chi_Minh /etc/localtime \
+RUN apt-get update && apt-get install -y --no-install-recommends tzdata curl \
+    && ln -snf /usr/share/zoneinfo/Asia/Ho_Chi_Minh /etc/localtime \
     && echo "Asia/Ho_Chi_Minh" > /etc/timezone \
-    && addgroup -S appgroup \
-    && adduser -S appuser -G appgroup
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system appgroup \
+    && useradd --system --gid appgroup appuser
 
 COPY --from=builder /build/target/*.jar /app/app.jar
 
