@@ -169,6 +169,12 @@ public class HubManagerServiceImpl implements HubManagerService {
             if (request.getStatus() != UserStatus.ACTIVE && request.getStatus() != UserStatus.LOCKED) {
                 throw new AppException(ErrorCode.CAMPAIGN_INVALID_DATA);
             }
+            // Không cho mở khoá Admin con khi chưa gắn Hub hoặc Chiến dịch (tránh biến thành Admin tổng và biến mất khỏi danh sách nhân sự)
+            if (request.getStatus() == UserStatus.ACTIVE
+                    && manager.getManagedHub() == null
+                    && manager.getManagedCampaign() == null) {
+                throw new AppException(ErrorCode.SUB_ADMIN_SCOPE_REQUIRED);
+            }
             manager.setStatus(request.getStatus());
             // Khoá nhân sự vận hành là khoá hành chính vô thời hạn, không dùng lockedAt (cơ chế phạt 7 ngày của Buyer)
             manager.setLockedAt(null);
