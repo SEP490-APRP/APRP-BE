@@ -1,5 +1,6 @@
 package com.sang.be_capnong.service;
 
+import com.sang.be_capnong.entity.HubTrip;
 import com.sang.be_capnong.entity.PreOrder;
 import com.sang.be_capnong.enums.HubTripStatus;
 import com.sang.be_capnong.enums.OrderStatus;
@@ -11,10 +12,12 @@ import com.sang.be_capnong.repository.HubTripRepository;
 import com.sang.be_capnong.repository.OrderRepository;
 import com.sang.be_capnong.repository.PreOrderRepository;
 import com.sang.be_capnong.repository.ReturnRequestRepository;
+import com.sang.be_capnong.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
 
@@ -22,6 +25,8 @@ import java.util.Objects;
  * Ràng buộc mỗi tài xế chỉ thực hiện 1 loại nhiệm vụ giao nhận tại 1 thời điểm:
  * 1 đơn thường, 1 đơn hoàn trả, 1 đợt giao đơn chiến dịch từ cùng 1 Hub (cho phép gom nhiều PreOrder cùng Hub),
  * hoặc 1 chuyến xe tải chở hàng ra Hub.
+ * Riêng chuyến xe tải đặt lịch trước (ACCEPTED nhưng chưa chốt hoặc chưa tới ngày chạy): tài xế vẫn chạy đơn thường bình thường,
+ * chỉ không nhận 2 chuyến xe tải trùng ngày.
  */
 @Service
 @RequiredArgsConstructor
@@ -37,36 +42,107 @@ public class ShipperTaskGuard {
     private static final List<PreOrderStatus> ACTIVE_PRE_ORDER_STATUSES =
             List.of(PreOrderStatus.READY, PreOrderStatus.SHIPPING);
     private static final List<HubTripStatus> ACTIVE_HUB_TRIP_STATUSES =
-            List.of(HubTripStatus.ACCEPTED, HubTripStatus.IN_TRANSIT);
+            List.of(HubTripStatus.ACCEPTED, HubTripStatus.ARRIVED_AT_SITE, HubTripStatus.IN_TRANSIT);
 
     private final OrderRepository orderRepository;
     private final ReturnRequestRepository returnRequestRepository;
     private final PreOrderRepository preOrderRepository;
     private final HubTripRepository hubTripRepository;
+    private final UserRepository userRepository;
+
+    public static boolean isExecutingHubTrip(HubTrip trip, LocalDate today) {
+        if (trip == null || trip.getStatus() == null) {
+            return false;
+        }
+        if (trip.getStatus() == HubTripStatus.ARRIVED_AT_SITE || trip.getStatus() == HubTripStatus.IN_TRANSIT) {
+            return true;
+        }
+        if (trip.getStatus() == HubTripStatus.ACCEPTED) {
+            LocalDate refDate = today != null ? today : LocalDate.now(com.sang.be_capnong.BE_CapNong.VN_ZONE);
+            return trip.isConfirmed() && (trip.getPickupDate() == null || !refDate.isBefore(trip.getPickupDate()));
+        }
+        return false;
+    }
+
+    public void ensureCanAcceptHubTrip(int shipperId, LocalDate targetPickupDate) {
+        ensureCanAccept(shipperId, TaskKind.HUB_TRIP, null, targetPickupDate, null);
+    }
+
+    public void ensureCanAcceptHubTrip(int shipperId, LocalDate targetPickupDate, Integer excludeTripId) {
+        ensureCanAccept(shipperId, TaskKind.HUB_TRIP, null, targetPickupDate, excludeTripId);
+    }
+
+    /** Kiểm tra trước khi bắt đầu check-in / xuất phát chuyến xe tải: không đang giữ nhiệm vụ khác chưa xong */
+    public void ensureCanExecuteHubTrip(int shipperId) {
+        ensureCanExecuteHubTrip(shipperId, null);
+    }
+
+    public void ensureCanExecuteHubTrip(int shipperId, Integer currentTripId) {
+        if (userRepository != null) {
+            userRepository.findByIdForUpdate(shipperId);
+        }
+        boolean hasOrder = orderRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_ORDER_STATUSES);
+        boolean hasReturn = returnRequestRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_RETURN_STATUSES);
+        boolean hasPreOrder = preOrderRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_PRE_ORDER_STATUSES);
+        boolean hasOtherExecutingTrip = hubTripRepository
+                .findByDriver_IdAndStatusIn(shipperId, List.of(HubTripStatus.ARRIVED_AT_SITE, HubTripStatus.IN_TRANSIT))
+                .stream()
+                .anyMatch(t -> currentTripId == null || t.getTripId() != currentTripId);
+        if (hasOrder || hasReturn || hasPreOrder || hasOtherExecutingTrip) {
+            throwBusy(shipperId, TaskKind.HUB_TRIP, describeBusy(hasOrder, hasReturn, hasOtherExecutingTrip, hasPreOrder));
+        }
+    }
 
     public void ensureCanAccept(int shipperId, TaskKind target) {
-        ensureCanAccept(shipperId, target, null);
+        ensureCanAccept(shipperId, target, null, null, null);
     }
 
     public void ensureCanAcceptPreOrder(int shipperId, Integer targetHubId) {
-        ensureCanAccept(shipperId, TaskKind.CAMPAIGN_PRE_ORDER, targetHubId);
+        ensureCanAccept(shipperId, TaskKind.CAMPAIGN_PRE_ORDER, targetHubId, null, null);
     }
 
-    private void ensureCanAccept(int shipperId, TaskKind target, Integer targetHubId) {
+    private void ensureCanAccept(int shipperId, TaskKind target, Integer targetHubId, LocalDate targetPickupDate, Integer excludeTripId) {
+        if (userRepository != null) {
+            userRepository.findByIdForUpdate(shipperId);
+        }
+        LocalDate today = LocalDate.now(com.sang.be_capnong.BE_CapNong.VN_ZONE);
         boolean hasOrder = orderRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_ORDER_STATUSES);
         boolean hasReturn = returnRequestRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_RETURN_STATUSES);
-        boolean hasHubTrip = hubTripRepository.existsByDriver_IdAndStatusIn(shipperId, ACTIVE_HUB_TRIP_STATUSES);
+        List<HubTrip> heldTrips = hubTripRepository.findByDriver_IdAndStatusIn(shipperId, ACTIVE_HUB_TRIP_STATUSES).stream()
+                .filter(t -> excludeTripId == null || t.getTripId() != excludeTripId)
+                .toList();
+        boolean hasExecutingHubTrip = heldTrips.stream().anyMatch(t -> isExecutingHubTrip(t, today));
 
-        if (target != TaskKind.CAMPAIGN_PRE_ORDER) {
-            boolean hasPreOrder = preOrderRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_PRE_ORDER_STATUSES);
-            if (hasOrder || hasReturn || hasHubTrip || hasPreOrder) {
-                throwBusy(shipperId, target, describeBusy(hasOrder, hasReturn, hasHubTrip, hasPreOrder));
+        if (target == TaskKind.HUB_TRIP) {
+            if (hasExecutingHubTrip) {
+                throwBusy(shipperId, target, "chuyến xe chở hàng ra hub đang thực hiện");
+            }
+            boolean sameDayConflict = heldTrips.stream().anyMatch(t ->
+                    t.getPickupDate() == null || targetPickupDate == null || Objects.equals(t.getPickupDate(), targetPickupDate)
+            );
+            if (sameDayConflict) {
+                throwBusy(shipperId, target, "chuyến xe chở hàng ra hub trùng ngày lấy hàng");
+            }
+            boolean isFutureScheduled = targetPickupDate != null && targetPickupDate.isAfter(today);
+            if (!isFutureScheduled) {
+                boolean hasPreOrder = preOrderRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_PRE_ORDER_STATUSES);
+                if (hasOrder || hasReturn || hasPreOrder) {
+                    throwBusy(shipperId, target, describeBusy(hasOrder, hasReturn, false, hasPreOrder));
+                }
             }
             return;
         }
 
-        if (hasOrder || hasReturn || hasHubTrip) {
-            throwBusy(shipperId, target, describeBusy(hasOrder, hasReturn, hasHubTrip, false));
+        if (target != TaskKind.CAMPAIGN_PRE_ORDER) {
+            boolean hasPreOrder = preOrderRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_PRE_ORDER_STATUSES);
+            if (hasOrder || hasReturn || hasExecutingHubTrip || hasPreOrder) {
+                throwBusy(shipperId, target, describeBusy(hasOrder, hasReturn, hasExecutingHubTrip, hasPreOrder));
+            }
+            return;
+        }
+
+        if (hasOrder || hasReturn || hasExecutingHubTrip) {
+            throwBusy(shipperId, target, describeBusy(hasOrder, hasReturn, hasExecutingHubTrip, false));
         }
 
         List<PreOrder> held = preOrderRepository.findByShipper_IdAndStatusIn(shipperId, ACTIVE_PRE_ORDER_STATUSES);

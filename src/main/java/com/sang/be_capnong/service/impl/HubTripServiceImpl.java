@@ -3,32 +3,36 @@ package com.sang.be_capnong.service.impl;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashSet;
-import com.sang.be_capnong.dto.response.hub.HubTripBox;
+import com.sang.be_capnong.dto.request.hub.HubPhotoRequest;
 import com.sang.be_capnong.dto.request.hub.HubTripBoxRequest;
+import com.sang.be_capnong.dto.request.hub.HubTripLocationActionRequest;
 import com.sang.be_capnong.dto.request.hub.HubTripShortageRequest;
-import com.sang.be_capnong.enums.CampaignDepositStatus;
-import com.sang.be_capnong.enums.PreOrderStatus;
 import com.sang.be_capnong.dto.request.hub.HubTripStop;
 import com.sang.be_capnong.dto.request.hub.HubTripSyncRequest;
+import com.sang.be_capnong.dto.response.hub.HubTripBox;
 import com.sang.be_capnong.dto.response.hub.HubTripResponse;
 import com.sang.be_capnong.entity.Campaign;
 import com.sang.be_capnong.entity.CampaignDeposit;
 import com.sang.be_capnong.entity.HubTrip;
+import com.sang.be_capnong.entity.PreOrder;
+import com.sang.be_capnong.entity.ShipperLocation;
 import com.sang.be_capnong.entity.User;
+import com.sang.be_capnong.enums.CampaignDepositStatus;
 import com.sang.be_capnong.enums.CampaignStatus;
 import com.sang.be_capnong.enums.HubTripStatus;
+import com.sang.be_capnong.enums.PreOrderStatus;
 import com.sang.be_capnong.enums.UserStatus;
+import com.sang.be_capnong.enums.VehicleType;
 import com.sang.be_capnong.exception.AppException;
 import com.sang.be_capnong.exception.ErrorCode;
 import com.sang.be_capnong.repository.CampaignDepositRepository;
 import com.sang.be_capnong.repository.CampaignRepository;
 import com.sang.be_capnong.repository.HubTripRepository;
 import com.sang.be_capnong.repository.PreOrderRepository;
-import com.sang.be_capnong.entity.PreOrder;
+import com.sang.be_capnong.repository.ShipperLocationRepository;
+import com.sang.be_capnong.repository.UserRepository;
 import com.sang.be_capnong.util.GeoUtils;
 import java.util.LinkedHashMap;
-import com.sang.be_capnong.repository.UserRepository;
-import com.sang.be_capnong.enums.VehicleType;
 import com.sang.be_capnong.service.AdminScopeService;
 import com.sang.be_capnong.service.NotificationService;
 import com.sang.be_capnong.service.campaign.CampaignEscrowService;
@@ -43,6 +47,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -70,6 +76,10 @@ public class HubTripServiceImpl implements HubTripService {
     /** Cột notifications.title dài tối đa 50 ký tự */
     private static final int TITLE_MAX = 50;
     private static final String NOTI_TYPE = "HUB_TRIP";
+    public static final String NOTI_ARRIVED_SITE = "HUB_TRIP_ARRIVED_SITE";
+    public static final String NOTI_IN_TRANSIT = "HUB_TRIP_IN_TRANSIT";
+    public static final String NOTI_NEXT_LEG = "HUB_TRIP_NEXT_LEG";
+    public static final String NOTI_ARRIVED_HUB = "HUB_TRIP_ARRIVED_HUB";
 
     HubTripRepository tripRepository;
     CampaignRepository campaignRepository;
@@ -84,11 +94,20 @@ public class HubTripServiceImpl implements HubTripService {
     com.sang.be_capnong.repository.DeliveryHubRepository hubRepository;
     AdminScopeService adminScopeService;
     com.sang.be_capnong.service.ShipperTaskGuard shipperTaskGuard;
+    ShipperLocationRepository shipperLocationRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    @lombok.experimental.NonFinal
+    com.sang.be_capnong.service.campaign.HubTripTrackingService hubTripTrackingService;
 
     /** Phí dịch vụ trên cước xe ra hub: mặc định 0, tài xế nhận đủ cước theo bảng giá xe tải */
     @Value("${capnong.campaign.hubtrip.fee-rate:0}")
     @lombok.experimental.NonFinal
     BigDecimal serviceFeeRate = BigDecimal.ZERO;
+
+    @Value("${capnong.order.geofence-radius-meters:500}")
+    @lombok.experimental.NonFinal
+    double geofenceRadiusMeters = 500;
 
     // ═════════════════════════════ ADMIN ═════════════════════════════
 
@@ -108,33 +127,56 @@ public class HubTripServiceImpl implements HubTripService {
     @Transactional
     public List<HubTripResponse> sync(int campaignId, HubTripSyncRequest request) {
         adminScopeService.requireCanAccessCampaign(campaignId);
-        Campaign c = campaignRepository.findById(campaignId).orElseThrow(() -> new AppException(ErrorCode.CAMPAIGN_NOT_FOUND));
+        Campaign c = campaignRepository.findByIdForUpdate(campaignId)
+                .orElseThrow(() -> new AppException(ErrorCode.CAMPAIGN_NOT_FOUND));
         if (request == null) throw new AppException(ErrorCode.CAMPAIGN_INVALID_DATA);
         boolean confirm = Boolean.TRUE.equals(request.getConfirmed());
-        // Đóng gói hết đơn trên các chuyến đang chốt rồi mới chốt xe: tài xế tới là có thùng để nhận
+        // Đóng gói và phân phối hết đơn trên các chuyến đang chốt rồi mới chốt xe: tài xế tới là có thùng để nhận
         if (request.getTrips() != null) {
             List<Integer> ids = request.getTrips().stream()
                     .filter(pt -> confirm || Boolean.TRUE.equals(pt.getConfirmed()))
                     .filter(t -> t.getStops() != null).flatMap(t -> t.getStops().stream())
                     .filter(s -> s.getOrderIds() != null).flatMap(s -> s.getOrderIds().stream()).toList();
-            if (!ids.isEmpty() && preOrderRepository.findAllById(ids).stream().anyMatch(p -> p.getStatus() == PreOrderStatus.DEPOSIT_PAID)) {
+            if (!ids.isEmpty() && preOrderRepository.findAllById(ids).stream()
+                    .anyMatch(p -> p.getStatus() == PreOrderStatus.DEPOSIT_PAID || p.getStatus() == PreOrderStatus.PROCESSING)) {
                 throw new AppException(ErrorCode.CAMPAIGN_ORDERS_NOT_PACKED);
             }
         }
         LocalDate pickup = parseDate(request.getPickupDate());
         LocalDateTime now = LocalDateTime.now();
-        List<HubTrip> existing = tripRepository.findByCampaign_CampaignIdAndStatusNotOrderByTripNoAsc(campaignId, HubTripStatus.CANCELLED);
-        Map<Integer, HubTrip> byNo = existing.stream().collect(Collectors.toMap(HubTrip::getTripNo, t -> t, (a, b) -> a));
-        Set<Integer> planned = new HashSet<>();
-        // Cước chặng cuối (hub -> địa chỉ) của các đơn trên những chuyến chưa lấy hàng
-        List<HubTripSyncRequest.Trip> unlocked = (request.getTrips() == null ? List.<HubTripSyncRequest.Trip>of() : request.getTrips()).stream()
-                .filter(pt -> pt.getTripNo() != null && pt.getTripNo() >= 1)
-                .filter(pt -> {
-                    HubTrip cur = byNo.get(pt.getTripNo());
-                    return cur == null || (cur.getStatus() != HubTripStatus.IN_TRANSIT && cur.getStatus() != HubTripStatus.DELIVERED);
-                }).toList();
-        setLastMilePay(c, unlocked);
+        List<HubTrip> existingRaw = tripRepository.findByCampaign_CampaignIdAndStatusNotOrderByTripNoAsc(campaignId, HubTripStatus.CANCELLED);
+        List<HubTrip> existing = new ArrayList<>();
+        Map<Integer, HubTrip> byNo = new LinkedHashMap<>();
+        Set<Integer> seenOrderIds = new HashSet<>();
+        for (HubTrip raw : existingRaw) {
+            HubTrip locked = lock(raw.getTripId());
+            existing.add(locked);
+            byNo.put(locked.getTripNo(), locked);
+            if (isTripLockedForSync(locked) && locked.getStopsJson() != null) {
+                for (HubTripStop existingStop : readStops(locked.getStopsJson())) {
+                    if (existingStop.getOrderIds() != null) {
+                        seenOrderIds.addAll(existingStop.getOrderIds());
+                    }
+                }
+            }
+        }
 
+        // Chuẩn bị kiểm tra đơn hợp lệ thuộc chiến dịch trước khi lưu
+        List<Integer> requestedOrderIds = (request.getTrips() == null ? List.<HubTripSyncRequest.Trip>of() : request.getTrips()).stream()
+                .filter(pt -> pt.getTripNo() != null && pt.getTripNo() >= 1)
+                .filter(pt -> pt.getStops() != null)
+                .flatMap(pt -> pt.getStops().stream())
+                .filter(s -> s.getOrderIds() != null)
+                .flatMap(s -> s.getOrderIds().stream())
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Integer, PreOrder> validOrders = requestedOrderIds.isEmpty() ? Map.of()
+                : preOrderRepository.findAllById(requestedOrderIds).stream()
+                        .collect(Collectors.toMap(PreOrder::getPreOrderId, o -> o, (a, b) -> a));
+
+        Set<Integer> planned = new HashSet<>();
+        List<HubTripSyncRequest.Trip> unlockedForLastMilePay = new ArrayList<>();
         for (HubTripSyncRequest.Trip pt : request.getTrips() == null ? List.<HubTripSyncRequest.Trip>of() : request.getTrips()) {
             if (pt.getTripNo() == null || pt.getTripNo() < 1) continue;
             planned.add(pt.getTripNo());
@@ -142,57 +184,120 @@ public class HubTripServiceImpl implements HubTripService {
             User chosen = pt.getDriverId() == null ? null : findDriver(pt.getDriverId());
             if (t == null) {
                 t = HubTrip.builder().campaign(c).tripNo(pt.getTripNo()).status(HubTripStatus.OPEN).createdAt(now).build();
-            } else if (t.getStatus() == HubTripStatus.IN_TRANSIT || t.getStatus() == HubTripStatus.DELIVERED) {
-                continue; // đã lấy hàng, giữ nguyên
+            } else if (isTripLockedForSync(t)) {
+                continue; // đã có mặt tại điểm tập kết / đang chạy / đã giao: giữ nguyên
+            }
+            List<HubTripStop> cleanStops = new ArrayList<>();
+            if (pt.getStops() != null) {
+                for (HubTripStop s : pt.getStops()) {
+                    if (s == null) continue;
+                    List<Integer> cleanOrderIds = new ArrayList<>();
+                    if (s.getOrderIds() != null) {
+                        for (Integer oid : s.getOrderIds()) {
+                            if (oid == null) continue;
+                            if (!seenOrderIds.add(oid)) {
+                                throw new AppException(ErrorCode.CAMPAIGN_INVALID_DATA);
+                            }
+                            PreOrder po = validOrders.get(oid);
+                            if (po == null || po.getCampaign() == null || po.getCampaign().getCampaignId() != campaignId) {
+                                throw new AppException(ErrorCode.CAMPAIGN_INVALID_DATA);
+                            }
+                            if (s.getHubId() != null && po.getHub() != null && !Objects.equals(s.getHubId(), po.getHub().getHubId())) {
+                                throw new AppException(ErrorCode.CAMPAIGN_INVALID_DATA);
+                            }
+                            cleanOrderIds.add(oid);
+                        }
+                    }
+                    HubTripStop clean = HubTripStop.builder()
+                            .hubId(s.getHubId())
+                            .hubName(s.getHubName())
+                            .hubAddress(s.getHubAddress())
+                            .hubLatitude(s.getHubLatitude())
+                            .hubLongitude(s.getHubLongitude())
+                            .kg(s.getKg())
+                            .orderCount(s.getOrderCount() != null ? s.getOrderCount() : cleanOrderIds.size())
+                            .orderIds(cleanOrderIds)
+                            .build();
+                    if (clean.getHubId() != null && (clean.getHubLatitude() == null || clean.getHubLongitude() == null
+                            || clean.getHubName() == null || clean.getHubName().isBlank())) {
+                        hubRepository.findById(clean.getHubId()).ifPresent(hub -> {
+                            if (clean.getHubLatitude() == null) clean.setHubLatitude(hub.getLatitude());
+                            if (clean.getHubLongitude() == null) clean.setHubLongitude(hub.getLongitude());
+                            if (clean.getHubAddress() == null || clean.getHubAddress().isBlank()) clean.setHubAddress(hub.getAddress());
+                            if (clean.getHubName() == null || clean.getHubName().isBlank()) clean.setHubName(hub.getName());
+                        });
+                    }
+                    cleanStops.add(clean);
+                }
             }
             // Tài xế vừa nhận trong lúc admin đang xếp lại xe: không đổi lộ trình của chuyến đã có người nhận
-            // (bớt hub vì đơn bị huỷ do thiếu hàng thì được, thêm hub mới thì không)
-            if (t.getDriver() != null && !hubIds(readStops(t.getStopsJson())).containsAll(hubIds(pt.getStops()))) {
+            if (t.getDriver() != null && !hubIds(readStops(t.getStopsJson())).containsAll(hubIds(cleanStops))) {
                 throw new AppException(ErrorCode.HUB_TRIP_TAKEN);
             }
-            // Lộ trình đổi sang hub khác thì coi như chuyến mới: tài xế đã từ chối được xem lại
-            if (!hubIds(readStops(t.getStopsJson())).equals(hubIds(pt.getStops()))) t.setDeclinedDriverIds(null);
+            if (!hubIds(readStops(t.getStopsJson())).equals(hubIds(cleanStops))) t.setDeclinedDriverIds(null);
             if (chosen != null) setDeclined(t, chosen.getId(), false);
             if (pt.getVehicleKg() != null) t.setVehicleKg(pt.getVehicleKg());
             BigDecimal oldKg = t.getTotalKg();
             LocalDate tripPickup = pt.getPickupDate() != null && !pt.getPickupDate().isBlank() ? parseDate(pt.getPickupDate()) : pickup;
-            t.setPickupDate(tripPickup != null ? tripPickup : t.getPickupDate());
+            LocalDate effectivePickup = tripPickup != null ? tripPickup : t.getPickupDate();
+            t.setPickupDate(effectivePickup);
             t.setTotalKg(BigDecimal.valueOf(pt.getTotalKg() == null ? 0 : pt.getTotalKg()).setScale(2, RoundingMode.HALF_UP));
-            t.setStopsJson(writeStops(pt.getStops()));
-            Double km = feeCalculator.routeKm(c.getCollectionSiteLatitude(), c.getCollectionSiteLongitude(), pt.getStops());
+            t.setStopsJson(writeStops(cleanStops));
+            Double km = feeCalculator.routeKm(c.getCollectionSiteLatitude(), c.getCollectionSiteLongitude(), cleanStops);
             t.setRouteKm(km);
-            // Sàn trả cước theo bảng giá xe tải (tính theo cỡ xe được chọn hoặc tải trọng thực tế)
             Integer vehKg = pt.getVehicleKg() != null ? pt.getVehicleKg() : t.getVehicleKg();
             t.setFeeAmount(feeCalculator.fee(km, pt.getTotalKg() == null ? 0 : pt.getTotalKg(), vehKg));
-            if (chosen != null) requireCapacity(chosen, t.getTotalKg(), vehKg);
+
+            User effectiveDriver = chosen != null ? chosen : t.getDriver();
+            if (effectiveDriver != null) {
+                requireCapacity(effectiveDriver, t.getTotalKg(), vehKg);
+                shipperTaskGuard.ensureCanAcceptHubTrip(effectiveDriver.getId(), effectivePickup, t.getTripId() > 0 ? t.getTripId() : null);
+            }
+
+            boolean wasConfirmed = t.isConfirmed();
             boolean tripConfirm = confirm || Boolean.TRUE.equals(pt.getConfirmed());
             if (tripConfirm) t.setConfirmed(true);
             t.setUpdatedAt(now);
-            if (chosen != null && (t.getDriver() == null || t.getDriver().getId() != chosen.getId())) {
+            boolean driverChanged = chosen != null && (t.getDriver() == null || t.getDriver().getId() != chosen.getId());
+            if (driverChanged) {
                 User old = t.getDriver();
                 t.setDriver(chosen);
                 t.setStatus(HubTripStatus.ACCEPTED);
                 t.setAcceptedAt(now);
-                if (old != null) notify(old, "Xe chở hàng ra hub đã đổi tài xế", "Chuyến Xe " + t.getTripNo() + " của chiến dịch \"" + c.getTitle() + "\" đã được giao cho tài xế khác.", c.getCampaignId());
+                tripRepository.save(t);
+                if (old != null) {
+                    detachTripFromShipperLocation(t.getTripId());
+                    broadcastState(t);
+                    notify(old, "Xe chở hàng ra hub đã đổi tài xế", "Chuyến Xe " + t.getTripNo() + " của chiến dịch \"" + c.getTitle() + "\" đã được giao cho tài xế khác.", c.getCampaignId());
+                }
                 notify(chosen, "Bạn được giao xe chở hàng ra hub",
                         tripText(c, t) + (t.isConfirmed() ? " Bạn có thể tới điểm tập kết lấy hàng." : " Kế hoạch dự kiến, CapNong xác nhận sau khi cân hàng."), c.getCampaignId());
-            } else if (t.getDriver() != null && tripConfirm) {
-                notify(t.getDriver(), "Chốt xe chở hàng ra hub", tripText(c, t) + " Kế hoạch đã chốt, bạn có thể tới điểm tập kết lấy hàng.", c.getCampaignId());
-            } else if (t.getDriver() != null && oldKg != null && oldKg.compareTo(t.getTotalKg()) != 0) {
-                notify(t.getDriver(), "Xe ra hub đổi khối lượng", tripText(c, t) + " Trước đó " + Math.round(oldKg.doubleValue())
-                        + " kg; cước mới " + t.getFeeAmount().setScale(0, RoundingMode.HALF_UP).toPlainString() + "đ.", c.getCampaignId());
+            } else {
+                tripRepository.save(t);
+                if (t.getDriver() != null && !wasConfirmed && tripConfirm) {
+                    notify(t.getDriver(), "Chốt xe chở hàng ra hub", tripText(c, t) + " Kế hoạch đã chốt, bạn có thể tới điểm tập kết lấy hàng.", c.getCampaignId());
+                } else if (t.getDriver() != null && oldKg != null && oldKg.compareTo(t.getTotalKg()) != 0) {
+                    notify(t.getDriver(), "Xe ra hub đổi khối lượng", tripText(c, t) + " Trước đó " + Math.round(oldKg.doubleValue())
+                            + " kg; cước mới " + t.getFeeAmount().setScale(0, RoundingMode.HALF_UP).toPlainString() + "đ.", c.getCampaignId());
+                }
             }
-            tripRepository.save(t);
+            HubTripSyncRequest.Trip payTrip = new HubTripSyncRequest.Trip();
+            payTrip.setTripNo(pt.getTripNo());
+            payTrip.setStops(cleanStops);
+            unlockedForLastMilePay.add(payTrip);
         }
+        setLastMilePay(c, unlockedForLastMilePay);
         // Chuyến không còn trong kế hoạch: huỷ
         for (HubTrip t : existing) {
-            if (planned.contains(t.getTripNo()) || t.getStatus() == HubTripStatus.IN_TRANSIT || t.getStatus() == HubTripStatus.DELIVERED) continue;
+            if (planned.contains(t.getTripNo()) || isTripLockedForSync(t)) continue;
             if (t.getDriver() != null) {
                 notify(t.getDriver(), "Chuyến xe chở hàng ra hub đã huỷ", "Kế hoạch xe của chiến dịch \"" + c.getTitle() + "\" đã thay đổi, chuyến Xe " + t.getTripNo() + " không còn.", c.getCampaignId());
             }
             t.setStatus(HubTripStatus.CANCELLED);
             t.setUpdatedAt(now);
             tripRepository.save(t);
+            detachTripFromShipperLocation(t.getTripId());
+            broadcastState(t);
         }
         return listForCampaign(campaignId);
     }
@@ -204,12 +309,33 @@ public class HubTripServiceImpl implements HubTripService {
         return !tripRepository.findByCampaign_CampaignIdAndStatusNotOrderByTripNoAsc(campaignId, HubTripStatus.CANCELLED).isEmpty();
     }
 
-    /** Đơn đã đóng gói đang ở đâu theo chuyến xe ra hub; đơn không đi theo chuyến nào coi như đã ở hub */
+    @Override
+    @Transactional(readOnly = true)
+    public Map<Integer, String> hubStagesByOrderId(int campaignId) {
+        Map<Integer, String> map = new java.util.HashMap<>();
+        for (HubTrip t : tripRepository.findByCampaign_CampaignIdAndStatusNotOrderByTripNoAsc(campaignId, HubTripStatus.CANCELLED)) {
+            for (HubTripStop s : readStops(t.getStopsJson())) {
+                if (s.getOrderIds() == null) continue;
+                String stage = arrived(t, s) ? "AT_HUB" : (t.getStatus() == HubTripStatus.IN_TRANSIT ? "ON_THE_WAY" : "AT_SITE");
+                for (Integer oid : s.getOrderIds()) {
+                    if (oid == null) continue;
+                    String existing = map.get(oid);
+                    if (!"AT_HUB".equals(existing)) {
+                        map.put(oid, stage);
+                    }
+                }
+            }
+        }
+        return map;
+    }
+
+    /** Đơn đã đóng gói đang ở đâu theo chuyến xe ra hub */
     @Override
     @Transactional(readOnly = true)
     public String hubStageOf(int campaignId, int orderId) {
-        String stage = "AT_HUB";
-        for (HubTrip t : tripRepository.findByCampaign_CampaignIdAndStatusNotOrderByTripNoAsc(campaignId, HubTripStatus.CANCELLED)) {
+        List<HubTrip> trips = tripRepository.findByCampaign_CampaignIdAndStatusNotOrderByTripNoAsc(campaignId, HubTripStatus.CANCELLED);
+        String stage = trips.isEmpty() ? "AT_HUB" : "AT_SITE";
+        for (HubTrip t : trips) {
             HubTripStop stop = readStops(t.getStopsJson()).stream()
                     .filter(s -> s.getOrderIds() != null && s.getOrderIds().contains(orderId)).findFirst().orElse(null);
             if (stop == null) continue;
@@ -284,7 +410,11 @@ public class HubTripServiceImpl implements HubTripService {
         User me = findDriver(currentUserId());
         HubTrip t = lock(tripId);
         if (t.getStatus() != HubTripStatus.OPEN) throw new AppException(ErrorCode.HUB_TRIP_TAKEN);
-        shipperTaskGuard.ensureCanAccept(me.getId(), com.sang.be_capnong.service.ShipperTaskGuard.TaskKind.HUB_TRIP);
+        CampaignStatus cs = t.getCampaign().getStatus();
+        if (cs != CampaignStatus.THRESHOLD_MET && cs != CampaignStatus.FULFILLING) {
+            throw new AppException(ErrorCode.CAMPAIGN_INVALID_STATUS);
+        }
+        shipperTaskGuard.ensureCanAcceptHubTrip(me.getId(), t.getPickupDate());
         requireCapacity(me, t.getTotalKg(), t.getVehicleKg());
         LocalDateTime now = LocalDateTime.now();
         t.setDriver(me);
@@ -315,20 +445,74 @@ public class HubTripServiceImpl implements HubTripService {
         return r;
     }
 
-    /** Trả chuyến lại để người khác nhận (chỉ khi chưa lấy hàng) */
+    /** Trả lịch chuyến lại để người khác nhận: chỉ được phép khi chưa chốt hoặc chưa tới ngày lấy hàng */
     @Override
     @Transactional
     public HubTripResponse release(int tripId) {
         HubTrip t = lockMine(tripId);
+        findDriver(currentUserId());
         if (t.getStatus() != HubTripStatus.ACCEPTED) throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
+        if (t.getArrivedAtSiteAt() != null || !loadedKeys(t).isEmpty() || t.getShortageReportedAt() != null) {
+            throw new AppException(ErrorCode.HUB_TRIP_RELEASE_LOCKED);
+        }
+        boolean lockedBySchedule = t.isConfirmed() && (t.getPickupDate() == null
+                || !LocalDate.now(com.sang.be_capnong.BE_CapNong.VN_ZONE).isBefore(t.getPickupDate()));
+        if (lockedBySchedule) {
+            throw new AppException(ErrorCode.HUB_TRIP_RELEASE_LOCKED);
+        }
         User me = t.getDriver();
         t.setDriver(null);
         t.setStatus(HubTripStatus.OPEN);
         t.setAcceptedAt(null);
+        t.setArrivedAtSiteAt(null);
+        t.setLoadedBoxes(null);
+        t.setShortageNote(null);
+        t.setShortagePhotoUrl(null);
+        t.setShortageReportedAt(null);
+        t.setShortageResolution(null);
         setDeclined(t, me.getId(), true);
         t.setUpdatedAt(LocalDateTime.now());
         tripRepository.save(t);
-        notifyAdmins("Tài xế trả chuyến xe chở hàng ra hub", nameOf(me) + " trả Xe " + t.getTripNo() + " của chiến dịch \"" + t.getCampaign().getTitle() + "\", chuyến đang chờ tài xế khác.", t.getCampaign().getCampaignId());
+        detachTripFromShipperLocation(t.getTripId());
+        broadcastState(t);
+        notifyAdmins("Tài xế trả lịch chuyến ra hub", nameOf(me) + " trả lịch Xe " + t.getTripNo() + " của chiến dịch \"" + t.getCampaign().getTitle() + "\", chuyến đang chờ tài xế khác.", t.getCampaign().getCampaignId());
+        return toResponse(t);
+    }
+
+    /** Tài xế xác nhận đã có mặt tại điểm tập kết (trong phạm vi geofence 500m) để mở khóa kiểm & bốc hàng */
+    @Override
+    @Transactional
+    public HubTripResponse arriveSite(int tripId, HubTripLocationActionRequest request) {
+        HubTrip t = lockMine(tripId);
+        User me = findDriver(currentUserId());
+        if (t.getStatus() != HubTripStatus.ACCEPTED) throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
+        if (!t.isConfirmed()) throw new AppException(ErrorCode.HUB_TRIP_NOT_CONFIRMED);
+        Campaign c = t.getCampaign();
+        if (c.getStatus() != CampaignStatus.FULFILLING) throw new AppException(ErrorCode.CAMPAIGN_INVALID_STATUS);
+        if (t.getPickupDate() != null && LocalDate.now(com.sang.be_capnong.BE_CapNong.VN_ZONE).isBefore(t.getPickupDate())) {
+            throw new AppException(ErrorCode.HUB_TRIP_TOO_EARLY);
+        }
+        shipperTaskGuard.ensureCanExecuteHubTrip(me.getId(), t.getTripId());
+        requireStopOrdersReady(t);
+        Double reqLat = request != null ? request.getLatitude() : null;
+        Double reqLng = request != null ? request.getLongitude() : null;
+        validateTripGeofence(t, me, reqLat, reqLng, c.getCollectionSiteLatitude(), c.getCollectionSiteLongitude(), c.getCollectionSiteAddress());
+        LocalDateTime now = LocalDateTime.now();
+        t.setStatus(HubTripStatus.ARRIVED_AT_SITE);
+        t.setArrivedAtSiteAt(now);
+        t.setUpdatedAt(now);
+        tripRepository.save(t);
+        upsertTripLocation(me, t, reqLat, reqLng, "AT_SITE");
+        broadcastState(t);
+        String siteName = c.getCollectionSiteName() != null ? c.getCollectionSiteName() : "điểm tập kết";
+        notifyCampaignAdminsWithType(NOTI_ARRIVED_SITE,
+                "Xe " + t.getTripNo() + " đã tới điểm tập kết",
+                nameOf(me) + " đã có mặt tại " + siteName + " để nhận hàng chiến dịch \"" + c.getTitle() + "\".",
+                t.getTripId(), c.getCampaignId());
+        notifySystemAdminsOnly(
+                "Xe " + t.getTripNo() + " đã tới điểm tập kết",
+                nameOf(me) + " đã có mặt tại " + siteName + " để nhận hàng chiến dịch \"" + c.getTitle() + "\".",
+                c.getCampaignId());
         return toResponse(t);
     }
 
@@ -337,9 +521,13 @@ public class HubTripServiceImpl implements HubTripService {
     @Transactional
     public HubTripResponse loadBoxes(int tripId, HubTripBoxRequest request) {
         HubTrip t = lockMine(tripId);
-        if (t.getStatus() != HubTripStatus.ACCEPTED) throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
+        findDriver(currentUserId());
+        if (t.getStatus() == HubTripStatus.ACCEPTED) throw new AppException(ErrorCode.HUB_TRIP_NOT_ARRIVED_SITE);
+        if (t.getStatus() != HubTripStatus.ARRIVED_AT_SITE) throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
         if (!t.isConfirmed()) throw new AppException(ErrorCode.HUB_TRIP_NOT_CONFIRMED);
-        if (t.getPickupDate() != null && LocalDate.now().isBefore(t.getPickupDate())) throw new AppException(ErrorCode.HUB_TRIP_TOO_EARLY);
+        if (t.getCampaign().getStatus() != CampaignStatus.FULFILLING) throw new AppException(ErrorCode.CAMPAIGN_INVALID_STATUS);
+        if (t.getPickupDate() != null && LocalDate.now(com.sang.be_capnong.BE_CapNong.VN_ZONE).isBefore(t.getPickupDate())) throw new AppException(ErrorCode.HUB_TRIP_TOO_EARLY);
+        if (t.getShortageReportedAt() != null) throw new AppException(ErrorCode.HUB_TRIP_SHORTAGE_PENDING);
         HubTripBox box = request == null || request.getOrderId() == null ? null
                 : boxesOf(t).stream().filter(b -> b.getOrderId() == request.getOrderId()).findFirst().orElse(null);
         if (box == null) throw new AppException(ErrorCode.CAMPAIGN_INVALID_DATA);
@@ -362,8 +550,13 @@ public class HubTripServiceImpl implements HubTripService {
     @Transactional
     public HubTripResponse reportShortage(int tripId, HubTripShortageRequest request) {
         HubTrip t = lockMine(tripId);
-        if (t.getStatus() != HubTripStatus.ACCEPTED) throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
+        findDriver(currentUserId());
+        if (t.getStatus() == HubTripStatus.ACCEPTED) throw new AppException(ErrorCode.HUB_TRIP_NOT_ARRIVED_SITE);
+        if (t.getStatus() != HubTripStatus.ARRIVED_AT_SITE) throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
         if (!t.isConfirmed()) throw new AppException(ErrorCode.HUB_TRIP_NOT_CONFIRMED);
+        if (t.getCampaign().getStatus() != CampaignStatus.FULFILLING) throw new AppException(ErrorCode.CAMPAIGN_INVALID_STATUS);
+        if (t.getShortageReportedAt() != null) throw new AppException(ErrorCode.HUB_TRIP_SHORTAGE_PENDING);
+        if (t.getPickupDate() != null && LocalDate.now(com.sang.be_capnong.BE_CapNong.VN_ZONE).isBefore(t.getPickupDate())) throw new AppException(ErrorCode.HUB_TRIP_TOO_EARLY);
         if (request == null || request.getNote() == null || request.getNote().isBlank() || request.getNote().trim().length() > 500) {
             throw new AppException(ErrorCode.CAMPAIGN_INVALID_DATA);
         }
@@ -398,7 +591,7 @@ public class HubTripServiceImpl implements HubTripService {
     public HubTripResponse resolveShortageRestocked(int tripId) {
         HubTrip t = lock(tripId);
         adminScopeService.requireCanAccessCampaign(t.getCampaign().getCampaignId());
-        if (t.getStatus() != HubTripStatus.ACCEPTED || t.getShortageReportedAt() == null) {
+        if ((t.getStatus() != HubTripStatus.ARRIVED_AT_SITE && t.getStatus() != HubTripStatus.ACCEPTED) || t.getShortageReportedAt() == null) {
             throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
         }
         LocalDateTime now = LocalDateTime.now();
@@ -424,15 +617,12 @@ public class HubTripServiceImpl implements HubTripService {
     public HubTripResponse resolveShortageDepartPartial(int tripId) {
         HubTrip t = lock(tripId);
         adminScopeService.requireCanAccessCampaign(t.getCampaign().getCampaignId());
-        if (t.getStatus() != HubTripStatus.ACCEPTED || t.getShortageReportedAt() == null) {
+        if ((t.getStatus() != HubTripStatus.ARRIVED_AT_SITE && t.getStatus() != HubTripStatus.ACCEPTED) || t.getShortageReportedAt() == null) {
             throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
         }
         List<HubTripBox> boxes = boxesOf(t);
         int totalLoaded = boxes.stream().mapToInt(b -> b.getLoaded().size()).sum();
-        if (totalLoaded <= 0) {
-            throw new AppException(ErrorCode.HUB_TRIP_BOXES_MISSING);
-        }
-        Campaign c = t.getCampaign();
+        Campaign c = campaignRepository.findByIdForUpdate(t.getCampaign().getCampaignId()).orElse(t.getCampaign());
         LocalDateTime now = LocalDateTime.now();
         Set<String> newLoadedKeys = new LinkedHashSet<>();
         java.util.Set<Integer> cancelledOrderIds = new java.util.HashSet<>();
@@ -480,7 +670,7 @@ public class HubTripServiceImpl implements HubTripService {
                 preOrderRepository.save(p);
                 cancelledOrderIds.add(p.getPreOrderId());
                 if (p.getBuyer() != null) {
-                    notify(p.getBuyer(), "Đơn đặt trước bị huỷ do thiếu hàng tại điểm tập kết",
+                    notify(p.getBuyer(), "Đơn bị huỷ do thiếu hàng tại điểm tập kết",
                             "Đơn " + p.getCode() + " bị huỷ do điểm tập kết không đủ hàng giao lên xe. "
                                     + refund.setScale(0, RoundingMode.HALF_UP).toPlainString() + "đ tiền cọc đã được hoàn vào ví CapNong của bạn.",
                             c.getCampaignId());
@@ -514,7 +704,7 @@ public class HubTripServiceImpl implements HubTripService {
                 updatedOrderKg.put(p.getPreOrderId(), newKg);
                 for (int n = 1; n <= loadedCount; n++) newLoadedKeys.add(b.getOrderId() + "-" + n);
                 if (p.getBuyer() != null) {
-                    notify(p.getBuyer(), "Đơn đặt trước điều chỉnh do thiếu hàng tại điểm tập kết",
+                    notify(p.getBuyer(), "Đơn điều chỉnh do thiếu hàng tại điểm tập kết",
                             "Đơn " + p.getCode() + " được điều chỉnh còn " + loadedCount + "/" + oldQty + " thùng ("
                                     + newKg.stripTrailingZeros().toPlainString() + " kg) do điểm tập kết thiếu hàng. "
                                     + refund.setScale(0, RoundingMode.HALF_UP).toPlainString()
@@ -532,14 +722,48 @@ public class HubTripServiceImpl implements HubTripService {
             campaignRepository.save(c);
         }
 
-        // Cập nhật lại lộ trình và tổng kg thực tế trên xe
         List<HubTripStop> stops = readStops(t.getStopsJson());
+        Set<Integer> droppedHubIds = new LinkedHashSet<>();
+
+        if (totalLoaded <= 0) {
+            for (HubTripStop s : stops) {
+                if (s.getHubId() != null) droppedHubIds.add(s.getHubId());
+            }
+            t.setStopsJson(writeStops(List.of()));
+            t.setTotalKg(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
+            t.setLoadedBoxes(null);
+            t.setShortageReportedAt(null);
+            t.setShortageResolution("CANCELLED_EMPTY");
+            t.setStatus(HubTripStatus.CANCELLED);
+            t.setUpdatedAt(now);
+            tripRepository.save(t);
+            detachTripFromShipperLocation(t.getTripId());
+            broadcastState(t);
+            broadcastDroppedHubs(t.getTripId(), droppedHubIds);
+            if (t.getDriver() != null) {
+                notify(t.getDriver(), "Chuyến xe bị huỷ do hết hàng tại điểm tập kết",
+                        "Admin đã xác nhận Xe " + t.getTripNo() + " chiến dịch \"" + c.getTitle()
+                                + "\" không còn thùng nào hợp lệ và đã huỷ chuyến để giải phóng lịch của bạn.",
+                        c.getCampaignId());
+            }
+            for (Integer hubId : droppedHubIds) {
+                notifyHubAdminsOnly(hubId, NOTI_TYPE, "Chuyến xe ra hub bị huỷ do thiếu hàng",
+                        "Xe " + t.getTripNo() + " chiến dịch \"" + c.getTitle() + "\" đã bị huỷ do điểm tập kết không còn hàng giao.",
+                        c.getCampaignId());
+            }
+            return toResponse(t);
+        }
+
+        // Cập nhật lại lộ trình và tổng kg thực tế trên xe
         List<HubTripStop> updatedStops = new ArrayList<>();
         BigDecimal tripTotalKg = BigDecimal.ZERO;
         for (HubTripStop s : stops) {
             List<Integer> keptIds = s.getOrderIds() == null ? List.of()
                     : s.getOrderIds().stream().filter(id -> !cancelledOrderIds.contains(id)).toList();
-            if (keptIds.isEmpty()) continue;
+            if (keptIds.isEmpty()) {
+                if (s.getHubId() != null) droppedHubIds.add(s.getHubId());
+                continue;
+            }
             BigDecimal stopKg = keptIds.stream()
                     .map(id -> updatedOrderKg.getOrDefault(id, BigDecimal.ZERO))
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -551,11 +775,16 @@ public class HubTripServiceImpl implements HubTripService {
         }
         t.setStopsJson(writeStops(updatedStops));
         t.setTotalKg(tripTotalKg.setScale(2, RoundingMode.HALF_UP));
+        Double recalcKm = feeCalculator.routeKm(c.getCollectionSiteLatitude(), c.getCollectionSiteLongitude(), updatedStops);
+        t.setRouteKm(recalcKm);
+        t.setFeeAmount(feeCalculator.fee(recalcKm, tripTotalKg.doubleValue(), t.getVehicleKg()));
         t.setLoadedBoxes(newLoadedKeys.isEmpty() ? null : String.join(",", newLoadedKeys));
         t.setShortageReportedAt(null);
         t.setShortageResolution("PARTIAL_DEPARTED");
         t.setUpdatedAt(now);
         tripRepository.save(t);
+        broadcastState(t);
+        broadcastDroppedHubs(t.getTripId(), droppedHubIds);
 
         if (t.getDriver() != null) {
             notify(t.getDriver(), "Đã chốt chạy theo số thùng thực nhận",
@@ -570,35 +799,87 @@ public class HubTripServiceImpl implements HubTripService {
     /** Đã lấy hàng tại điểm tập kết, bắt đầu chở ra hub */
     @Override
     @Transactional
-    public HubTripResponse start(int tripId, String photoUrl) {
+    public HubTripResponse start(int tripId, HubPhotoRequest request) {
         HubTrip t = lockMine(tripId);
-        if (t.getStatus() != HubTripStatus.ACCEPTED) throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
+        User me = findDriver(currentUserId());
+        if (t.getStatus() == HubTripStatus.ACCEPTED) throw new AppException(ErrorCode.HUB_TRIP_NOT_ARRIVED_SITE);
+        if (t.getStatus() != HubTripStatus.ARRIVED_AT_SITE) throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
         if (!t.isConfirmed()) throw new AppException(ErrorCode.HUB_TRIP_NOT_CONFIRMED);
+        Campaign c = t.getCampaign();
+        if (c.getStatus() != CampaignStatus.FULFILLING) throw new AppException(ErrorCode.CAMPAIGN_INVALID_STATUS);
         // Điểm tập kết còn mở thì hàng chưa được rời đi
-        if (t.getPickupDate() != null && LocalDate.now().isBefore(t.getPickupDate())) {
+        if (t.getPickupDate() != null && LocalDate.now(com.sang.be_capnong.BE_CapNong.VN_ZONE).isBefore(t.getPickupDate())) {
             throw new AppException(ErrorCode.HUB_TRIP_TOO_EARLY);
         }
+        if (t.getShortageReportedAt() != null) {
+            throw new AppException(ErrorCode.HUB_TRIP_SHORTAGE_PENDING);
+        }
+        shipperTaskGuard.ensureCanExecuteHubTrip(me.getId(), t.getTripId());
+        requireStopOrdersReady(t);
+        List<HubTripBox> boxes = boxesOf(t);
         // Nhận đủ từng thùng lên xe rồi mới chạy
-        if (boxesOf(t).stream().anyMatch(b -> b.getLoaded().size() < b.getCrates())) {
+        if (boxes.isEmpty() || boxes.stream().anyMatch(b -> b.getLoaded().size() < b.getCrates())) {
             throw new AppException(ErrorCode.HUB_TRIP_BOXES_MISSING);
         }
-        String photo = requirePhoto(photoUrl);
+        String photo = requirePhoto(request != null ? request.getPhotoUrl() : null);
+        Double reqLat = request != null ? request.getLatitude() : null;
+        Double reqLng = request != null ? request.getLongitude() : null;
+        validateTripGeofence(t, me, reqLat, reqLng, c.getCollectionSiteLatitude(), c.getCollectionSiteLongitude(), c.getCollectionSiteAddress());
         LocalDateTime now = LocalDateTime.now();
         t.setLoadPhotoUrl(photo);
         t.setStatus(HubTripStatus.IN_TRANSIT);
         t.setStartedAt(now);
         t.setUpdatedAt(now);
         tripRepository.save(t);
-        notifyAdmins("Xe chở hàng đã rời điểm tập kết", nameOf(t.getDriver()) + " đã lấy hàng Xe " + t.getTripNo() + " của chiến dịch \"" + t.getCampaign().getTitle() + "\", đang chở ra hub.", t.getCampaign().getCampaignId());
+        upsertTripLocation(me, t, reqLat, reqLng, "TO_HUB_1");
+        broadcastState(t);
+
+        // Thông báo Admin Chiến dịch (có map tracking) + Admin tổng (chỉ nắm tình hình, không mở map)
+        int boxTotal = boxes.stream().mapToInt(HubTripBox::getCrates).sum();
+        String departTitle = "Xe " + t.getTripNo() + " đã lấy hàng, bắt đầu ra Hub";
+        String departMsg = nameOf(me) + " đã bốc đủ " + boxTotal + " thùng (" + Math.round(t.getTotalKg().doubleValue())
+                + " kg) và rời điểm tập kết chiến dịch \"" + c.getTitle() + "\".";
+        notifyCampaignAdminsWithType(NOTI_IN_TRANSIT, departTitle, departMsg, t.getTripId(), c.getCampaignId());
+        notifySystemAdminsOnly(departTitle, departMsg, c.getCampaignId());
+
+        // Thông báo từng Admin Hub trên lộ trình để chủ động chuẩn bị & mở bản đồ theo dõi xe
+        List<HubTripStop> stops = readStops(t.getStopsJson());
+        for (int i = 0; i < stops.size(); i++) {
+            HubTripStop s = stops.get(i);
+            if (s.getHubId() == null) continue;
+            String hubDisplay = hubDisplayName(s.getHubName());
+            String hubTitle = "Xe " + t.getTripNo() + " đang chở hàng tới " + hubDisplay;
+            String hubMsg = nameOf(me) + " đã lấy hàng tại điểm tập kết, đang chở "
+                    + (s.getKg() != null ? Math.round(s.getKg()) + " kg" : "")
+                    + (s.getOrderCount() != null ? " (" + s.getOrderCount() + " đơn)" : "")
+                    + " tới " + hubDisplay + " (chặng " + (i + 1) + "/" + stops.size() + "). Nhấn để xem vị trí xe trên bản đồ.";
+            notifyHubAdminsOnly(s.getHubId(), NOTI_IN_TRANSIT, hubTitle, hubMsg, t.getTripId());
+        }
+
+        // Thông báo Người mua đơn trên chuyến rằng hàng đang được vận chuyển ra Hub
+        List<Integer> orderIds = stops.stream()
+                .filter(s -> s.getOrderIds() != null)
+                .flatMap(s -> s.getOrderIds().stream())
+                .distinct().toList();
+        if (!orderIds.isEmpty()) {
+            for (PreOrder o : preOrderRepository.findAllById(orderIds)) {
+                if (o.getStatus() != PreOrderStatus.READY || o.getBuyer() == null) continue;
+                String hubDisplay = o.getHub() != null ? hubDisplayName(o.getHub().getName()) : "Hub khu vực";
+                notify(o.getBuyer(), "Đơn đặt trước đang được chở ra hub",
+                        "Đơn " + o.getCode() + " đã lên xe tải rời điểm tập kết, đang vận chuyển tới " + hubDisplay + ".",
+                        c.getCampaignId());
+            }
+        }
         return toResponse(t);
     }
 
     /** Đã giao hàng của một hub; chỉ giải ngân & hoàn cọc sau khi Admin tại hub kiểm nhận đủ hàng */
     @Override
     @Transactional
-    public HubTripResponse arriveStop(int tripId, int hubId, String photoUrl) {
-        String photo = requirePhoto(photoUrl);
+    public HubTripResponse arriveStop(int tripId, int hubId, HubPhotoRequest request) {
+        String photo = requirePhoto(request != null ? request.getPhotoUrl() : null);
         HubTrip t = lockMine(tripId);
+        User me = findDriver(currentUserId());
         if (t.getStatus() != HubTripStatus.IN_TRANSIT) throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
         List<HubTripStop> stops = readStops(t.getStopsJson());
         int stopIdx = -1;
@@ -610,22 +891,37 @@ public class HubTripServiceImpl implements HubTripService {
             }
         }
         if (stopIdx < 0) throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
-        for (int i = 0; i < stops.size(); i++) {
+        for (int i = 0; i < stopIdx; i++) {
             HubTripStop prev = stops.get(i);
-            if (i < stopIdx && (prev.getArrivedAt() == null || !isStopConfirmed(prev))) {
-                throw new AppException(ErrorCode.HUB_PREVIOUS_STOP_NOT_CONFIRMED);
-            }
-            if (prev.getArrivedAt() != null && !isStopConfirmed(prev)) {
+            if (prev.getArrivedAt() == null) {
                 throw new AppException(ErrorCode.HUB_PREVIOUS_STOP_NOT_CONFIRMED);
             }
         }
         HubTripStop stop = stops.get(stopIdx);
+        Double reqLat = request != null ? request.getLatitude() : null;
+        Double reqLng = request != null ? request.getLongitude() : null;
+        validateTripGeofence(t, me, reqLat, reqLng, stop.getHubLatitude(), stop.getHubLongitude(), stop.getHubAddress());
         LocalDateTime now = LocalDateTime.now();
         stop.setArrivedAt(now.withNano(0).toString());
         stop.setPhotoUrl(photo);
         t.setStopsJson(writeStops(stops));
         t.setUpdatedAt(now);
+        upsertTripLocation(me, t, reqLat, reqLng, "AT_HUB_" + (stopIdx + 1));
         announceArrival(t, stop);
+        if (stopIdx + 1 < stops.size()) {
+            HubTripStop next = stops.get(stopIdx + 1);
+            if (next.getHubId() != null && next.getArrivedAt() == null) {
+                String nextHubDisplay = hubDisplayName(next.getHubName());
+                String nextTitle = "Xe " + t.getTripNo() + " đang tiến tới " + nextHubDisplay;
+                String nextMsg = "Xe " + t.getTripNo() + " đã giao xong chặng trước và đang trên đường tới "
+                        + nextHubDisplay + ". Nhấn để theo dõi vị trí xe trên bản đồ.";
+                notifyHubAdminsOnly(next.getHubId(), NOTI_NEXT_LEG, nextTitle, nextMsg, t.getTripId());
+                notifyCampaignAdminsWithType(NOTI_NEXT_LEG, nextTitle, nextMsg, t.getTripId(), t.getCampaign().getCampaignId());
+                notifySystemAdminsOnly(nextTitle,
+                        "Xe " + t.getTripNo() + " đã giao xong chặng trước và đang trên đường tới " + nextHubDisplay + ".",
+                        t.getCampaign().getCampaignId());
+            }
+        }
         if (stops.stream().allMatch(s -> s.getArrivedAt() != null)) {
             if (allOrdersReceivedAtHub(stops)) {
                 finish(t, now);
@@ -633,9 +929,17 @@ public class HubTripServiceImpl implements HubTripService {
                 t.setStatus(HubTripStatus.DELIVERED);
                 t.setDeliveredAt(now);
                 tripRepository.save(t);
+                detachTripFromShipperLocation(t.getTripId());
+                broadcastState(t);
+                notify(me, "Đã hoàn tất giao chuyến Xe " + t.getTripNo(),
+                        "Bạn đã giao đủ hàng tới tất cả " + stops.size() + " Hub của chiến dịch \""
+                                + t.getCampaign().getTitle()
+                                + "\". Tiền cước sẽ tự động cộng vào ví sau khi Hub kiểm nhận.",
+                        t.getCampaign().getCampaignId());
             }
         } else {
             tripRepository.save(t);
+            broadcastState(t);
         }
         return toResponse(t);
     }
@@ -657,7 +961,9 @@ public class HubTripServiceImpl implements HubTripService {
     }
 
     private boolean isStopConfirmed(HubTripStop stop) {
-        if (stop == null || stop.getOrderIds() == null || stop.getOrderIds().isEmpty()) return true;
+        if (stop == null) return true;
+        if (Boolean.TRUE.equals(stop.getConfirmed())) return true;
+        if (stop.getOrderIds() == null || stop.getOrderIds().isEmpty()) return true;
         return preOrderRepository.findAllById(stop.getOrderIds()).stream()
                 .allMatch(p -> p.getHubReceivedAt() != null || p.getStatus() == PreOrderStatus.CANCELLED);
     }
@@ -678,20 +984,31 @@ public class HubTripServiceImpl implements HubTripService {
             }
         }
         tripRepository.save(t);
+        detachTripFromShipperLocation(t.getTripId());
+        broadcastState(t);
     }
 
-    /** Xe tới một hub: nhắc admin xác nhận nhận hàng, báo người mua đơn đã tới nơi */
+    /** Xe tới một hub: nhắc admin Hub xác nhận nhận hàng, báo Admin chiến dịch/tổng nắm tình hình, báo người mua đơn đã tới nơi */
     private void announceArrival(HubTrip t, HubTripStop s) {
         int campaignId = t.getCampaign().getCampaignId();
+        String hubDisplay = hubDisplayName(s.getHubName());
         if (s.getOrderIds() != null) {
             for (PreOrder o : preOrderRepository.findAllById(s.getOrderIds())) {
                 if (o.getStatus() != PreOrderStatus.READY || o.getBuyer() == null) continue;
                 notify(o.getBuyer(), "Đơn đặt trước đã tới hub",
-                        "Đơn " + o.getCode() + " đã tới hub " + s.getHubName() + " và đang chờ shipper giao tới bạn.", campaignId);
+                        "Đơn " + o.getCode() + " đã tới " + hubDisplay + " và đang chờ kiểm nhận.", campaignId);
             }
         }
-        notifyHubAndSystemAdmins(s.getHubId(), "Hàng tới hub, chờ xác nhận", nameOf(t.getDriver()) + " (Xe " + t.getTripNo() + ") đã giao hàng tới hub "
-                + s.getHubName() + ". Mở Điểm trung chuyển để xác nhận đã nhận hàng.", campaignId);
+        notifyHubAdminsOnly(s.getHubId(), NOTI_ARRIVED_HUB, "Hàng tới hub, chờ xác nhận",
+                nameOf(t.getDriver()) + " (Xe " + t.getTripNo() + ") đã giao hàng tới " + hubDisplay
+                        + ". Mở Điểm trung chuyển để xác nhận đã nhận hàng.",
+                t.getTripId());
+        notifyCampaignAdminsWithType(NOTI_TYPE, "Xe " + t.getTripNo() + " đã tới " + hubDisplay,
+                nameOf(t.getDriver()) + " đã giao hàng tới " + hubDisplay + ", đang chờ Admin Hub kiểm nhận.",
+                campaignId, campaignId);
+        notifySystemAdminsOnly("Xe " + t.getTripNo() + " đã tới " + hubDisplay,
+                nameOf(t.getDriver()) + " đã giao hàng tới " + hubDisplay + ", đang chờ Admin Hub kiểm nhận.",
+                campaignId);
     }
 
     /** Tài xế đã chở đơn này (để báo khi hub thấy thiếu / hư) */
@@ -731,17 +1048,25 @@ public class HubTripServiceImpl implements HubTripService {
         tripRepository.save(t);
     }
 
+    @Override
+    @Transactional
+    public void tryFinishTripOnHubReceived(int campaignId, int hubId) {
+        tryFinishTripOnHubReceived(campaignId, hubId, null);
+    }
+
     /**
      * Khi Admin tại Hub duyệt nhận hàng (nhận đủ hoặc chốt nhận trừ hư):
      * Nếu tất cả các Hub trên chuyến đều đã được duyệt nhận -> Tự động hoàn tất & giải ngân cước xe cho tài xế!
      */
     @Override
     @Transactional
-    public void tryFinishTripOnHubReceived(int campaignId, int hubId) {
-        List<HubTrip> trips = tripRepository.findByCampaign_CampaignIdAndStatusNotOrderByTripNoAsc(campaignId, HubTripStatus.CANCELLED);
+    public void tryFinishTripOnHubReceived(int campaignId, int hubId, java.util.Collection<Integer> confirmedOrderIds) {
+        List<HubTrip> candidates = tripRepository.findByCampaign_CampaignIdAndStatusNotOrderByTripNoAsc(campaignId, HubTripStatus.CANCELLED);
         LocalDateTime now = LocalDateTime.now();
-        for (HubTrip t : trips) {
-            if (t.getPaidAt() != null || t.getDriver() == null) continue;
+        for (HubTrip raw : candidates) {
+            HubTrip t = lock(raw.getTripId());
+            if ((t.getStatus() != HubTripStatus.IN_TRANSIT && t.getStatus() != HubTripStatus.DELIVERED)
+                    || t.getPaidAt() != null || t.getDriver() == null) continue;
             List<HubTripStop> stops = readStops(t.getStopsJson());
             boolean hasThisHub = stops.stream().anyMatch(s -> s.getHubId() != null && s.getHubId() == hubId);
             if (!hasThisHub) continue;
@@ -756,13 +1081,30 @@ public class HubTripServiceImpl implements HubTripService {
             boolean allReceived = allOrders.stream().allMatch(p -> p.getHubReceivedAt() != null || p.getStatus() == PreOrderStatus.CANCELLED);
 
             boolean changed = false;
+            boolean hubStopConfirmedNow = false;
+            boolean stopArrivedByAdminNow = false;
+            boolean touchesConfirmedBatch = confirmedOrderIds == null;
             for (HubTripStop s : stops) {
                 if (s.getOrderIds() != null && !s.getOrderIds().isEmpty()) {
+                    if (confirmedOrderIds != null && s.getHubId() != null && s.getHubId() == hubId
+                            && s.getOrderIds().stream().anyMatch(confirmedOrderIds::contains)) {
+                        touchesConfirmedBatch = true;
+                    }
                     List<PreOrder> orders = preOrderRepository.findAllById(s.getOrderIds());
                     boolean stopOrdersReceived = orders.stream().allMatch(p -> p.getHubReceivedAt() != null || p.getStatus() == PreOrderStatus.CANCELLED);
                     if (stopOrdersReceived) {
+                        if (s.getHubId() != null && s.getHubId() == hubId) {
+                            hubStopConfirmedNow = true;
+                        }
                         if (s.getArrivedAt() == null) {
                             s.setArrivedAt(now.withNano(0).toString());
+                            if (s.getHubId() != null && s.getHubId() == hubId) {
+                                stopArrivedByAdminNow = true;
+                            }
+                            changed = true;
+                        }
+                        if (!Boolean.TRUE.equals(s.getConfirmed())) {
+                            s.setConfirmed(true);
                             changed = true;
                         }
                     }
@@ -772,15 +1114,61 @@ public class HubTripServiceImpl implements HubTripService {
             if (allReceived) {
                 stops.forEach(s -> {
                     if (s.getArrivedAt() == null) s.setArrivedAt(now.withNano(0).toString());
+                    if (!Boolean.TRUE.equals(s.getConfirmed())) s.setConfirmed(true);
                 });
                 t.setStopsJson(writeStops(stops));
                 finish(t, now);
                 log.info("[HubTrip] Trip #{} automatically finished & driver #{} paid because Admin verified goods at Hub",
                         t.getTripId(), t.getDriver().getId());
-            } else if (changed) {
-                t.setStopsJson(writeStops(stops));
-                tripRepository.save(t);
+            } else if (changed || hubStopConfirmedNow) {
+                if (changed) {
+                    t.setStopsJson(writeStops(stops));
+                    tripRepository.save(t);
+                }
+                broadcastState(t);
             }
+            if (!allReceived && t.getStatus() == HubTripStatus.IN_TRANSIT && touchesConfirmedBatch && stopArrivedByAdminNow) {
+                // Nếu stop vừa xác nhận xong nằm trước một stop chưa tới -> báo cho Hub kế tiếp & Admin chiến dịch đón xe
+                for (int i = 0; i < stops.size() - 1; i++) {
+                    HubTripStop cur = stops.get(i);
+                    if (cur.getHubId() != null && cur.getHubId() == hubId && isStopConfirmed(cur)) {
+                        HubTripStop next = stops.get(i + 1);
+                        if (next.getHubId() != null && next.getArrivedAt() == null) {
+                            String nextHubDisplay = hubDisplayName(next.getHubName());
+                            String nextTitle = "Xe " + t.getTripNo() + " đang tiến tới " + nextHubDisplay;
+                            String nextMsg = "Xe " + t.getTripNo() + " đã bàn giao xong chặng trước và đang trên đường tới "
+                                    + nextHubDisplay + ". Nhấn để theo dõi vị trí xe trên bản đồ.";
+                            notifyHubAdminsOnly(next.getHubId(), NOTI_NEXT_LEG, nextTitle, nextMsg, t.getTripId());
+                            notifyCampaignAdminsWithType(NOTI_NEXT_LEG, nextTitle, nextMsg, t.getTripId(), campaignId);
+                            notifySystemAdminsOnly(nextTitle,
+                                    "Xe " + t.getTripNo() + " đã bàn giao xong chặng trước và đang trên đường tới " + nextHubDisplay + ".",
+                                    campaignId);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    @Override
+    @Transactional
+    public void cancelTripsForCampaign(int campaignId, String reason) {
+        LocalDateTime now = LocalDateTime.now();
+        List<HubTrip> trips = tripRepository.findByCampaign_CampaignIdAndStatusNotOrderByTripNoAsc(campaignId, HubTripStatus.CANCELLED);
+        for (HubTrip raw : trips) {
+            HubTrip t = lock(raw.getTripId());
+            if (t.getStatus() == HubTripStatus.DELIVERED || t.getStatus() == HubTripStatus.CANCELLED) continue;
+            if (t.getDriver() != null) {
+                notify(t.getDriver(), "Chuyến xe chở hàng ra hub đã huỷ",
+                        "Chiến dịch \"" + t.getCampaign().getTitle() + "\" đã bị huỷ (" + reason + "), chuyến Xe " + t.getTripNo() + " không còn hiệu lực.",
+                        campaignId);
+            }
+            t.setStatus(HubTripStatus.CANCELLED);
+            t.setUpdatedAt(now);
+            tripRepository.save(t);
+            detachTripFromShipperLocation(t.getTripId());
+            broadcastState(t);
         }
     }
 
@@ -850,9 +1238,145 @@ public class HubTripServiceImpl implements HubTripService {
     }
 
     private User findDriver(int userId) {
-        return userRepository.findById(userId)
+        User user = userRepository.findById(userId)
                 .filter(u -> u.getRole() != null && "SHIPPER".equalsIgnoreCase(u.getRole().getName()))
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
+        if (user.getStatus() == UserStatus.LOCKED) {
+            throw new AppException(ErrorCode.USER_LOCKED);
+        }
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            throw new AppException(ErrorCode.USER_NOT_ACTIVE);
+        }
+        return user;
+    }
+
+    private static boolean isTripLockedForSync(HubTrip t) {
+        return t.getStatus() == HubTripStatus.ARRIVED_AT_SITE
+                || t.getStatus() == HubTripStatus.IN_TRANSIT
+                || t.getStatus() == HubTripStatus.DELIVERED;
+    }
+
+    private void requireStopOrdersReady(HubTrip t) {
+        List<Integer> ids = readStops(t.getStopsJson()).stream()
+                .filter(s -> s.getOrderIds() != null)
+                .flatMap(s -> s.getOrderIds().stream())
+                .toList();
+        if (ids.isEmpty()) return;
+        boolean hasUnready = preOrderRepository.findAllById(ids).stream()
+                .anyMatch(p -> p.getStatus() == PreOrderStatus.DEPOSIT_PAID || p.getStatus() == PreOrderStatus.PROCESSING);
+        if (hasUnready) {
+            throw new AppException(ErrorCode.CAMPAIGN_ORDERS_NOT_PACKED);
+        }
+    }
+
+    private void validateTripGeofence(HubTrip t, User driver, Double reqLat, Double reqLng,
+            Double targetLat, Double targetLng, String targetAddress) {
+        if (targetLat == null || targetLng == null || geofenceRadiusMeters <= 0) {
+            return;
+        }
+        Double shipperLat = reqLat;
+        Double shipperLng = reqLng;
+        if (shipperLat != null && shipperLng != null && !isValidCoordinate(shipperLat, shipperLng)) {
+            throw new AppException(ErrorCode.DELIVERY_LOCATION_REQUIRED);
+        }
+        if (shipperLat == null || shipperLng == null) {
+            LocalDateTime freshCutoff = LocalDateTime.now().minusMinutes(2);
+            ShipperLocation loc = shipperLocationRepository.findTopByHubTrip_TripIdOrderByUpdatedAtDesc(t.getTripId())
+                    .filter(l -> l.getShipper() != null && l.getShipper().getId() == driver.getId())
+                    .or(() -> shipperLocationRepository.findFirstByShipperOrderByUpdatedAtDesc(driver))
+                    .filter(l -> !Boolean.TRUE.equals(l.getGpsOff()))
+                    .filter(l -> l.getUpdatedAt() != null && !l.getUpdatedAt().isBefore(freshCutoff))
+                    .orElse(null);
+            if (loc != null && isValidCoordinate(loc.getLatitude(), loc.getLongitude())) {
+                shipperLat = loc.getLatitude();
+                shipperLng = loc.getLongitude();
+            }
+        }
+        if (shipperLat == null || shipperLng == null) {
+            throw new AppException(ErrorCode.DELIVERY_LOCATION_REQUIRED);
+        }
+        double distanceMeters = GeoUtils.haversineMeters(shipperLat, shipperLng, targetLat, targetLng);
+        if (distanceMeters > geofenceRadiusMeters) {
+            log.warn("[Geofence] HubTrip #{} blocked for driver #{}: {}m away from '{}' (allowed {}m)",
+                    t.getTripId(), driver.getId(), Math.round(distanceMeters), targetAddress, Math.round(geofenceRadiusMeters));
+            throw new AppException(ErrorCode.DELIVERY_GEOFENCE_EXCEEDED,
+                    ErrorCode.DELIVERY_GEOFENCE_EXCEEDED.getMessage(),
+                    Map.of(
+                            "currentDistanceMeters", Math.round(distanceMeters),
+                            "allowedRadiusMeters", Math.round(geofenceRadiusMeters),
+                            "destinationAddress", targetAddress != null ? targetAddress : ""
+                    ));
+        }
+    }
+
+    private static boolean isValidCoordinate(Double lat, Double lng) {
+        return lat != null && lng != null
+                && Double.isFinite(lat) && Double.isFinite(lng)
+                && lat >= -90.0 && lat <= 90.0
+                && lng >= -180.0 && lng <= 180.0
+                && !(Math.abs(lat) < 1e-6 && Math.abs(lng) < 1e-6);
+    }
+
+    private void upsertTripLocation(User driver, HubTrip t, Double lat, Double lng, String phase) {
+        if (driver == null) return;
+        LocalDateTime now = LocalDateTime.now();
+        ShipperLocation loc = shipperLocationRepository.findFirstByShipperOrderByUpdatedAtDesc(driver)
+                .orElseGet(() -> ShipperLocation.builder().shipper(driver).build());
+        loc.setHubTrip(t);
+        loc.setOrder(null);
+        loc.setDeliveryPhase(phase);
+        loc.setUpdatedAt(now);
+        loc.setLastSeenAt(now);
+        if (isValidCoordinate(lat, lng)) {
+            loc.setLatitude(lat);
+            loc.setLongitude(lng);
+            loc.setGpsOff(false);
+        }
+        shipperLocationRepository.save(loc);
+    }
+
+    private void detachTripFromShipperLocation(int tripId) {
+        List<ShipperLocation> locs = shipperLocationRepository.findByHubTrip_TripId(tripId);
+        if (locs.isEmpty()) return;
+        for (ShipperLocation loc : locs) {
+            loc.setHubTrip(null);
+            loc.setDeliveryPhase(null);
+        }
+        shipperLocationRepository.saveAll(locs);
+    }
+
+    private void broadcastState(HubTrip t) {
+        if (hubTripTrackingService == null || t == null) return;
+        int tripId = t.getTripId();
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    hubTripTrackingService.broadcastTripStateChange(tripId);
+                }
+            });
+        } else {
+            hubTripTrackingService.broadcastTripStateChange(tripId);
+        }
+    }
+
+    private void broadcastDroppedHubs(int tripId, java.util.Collection<Integer> droppedHubIds) {
+        if (hubTripTrackingService == null || droppedHubIds == null || droppedHubIds.isEmpty()) return;
+        java.util.List<Integer> copy = new ArrayList<>(droppedHubIds);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    hubTripTrackingService.broadcastTripDroppedFromHubs(tripId, copy);
+                }
+            });
+        } else {
+            hubTripTrackingService.broadcastTripDroppedFromHubs(tripId, copy);
+        }
+    }
+
+    private static String nvl(String value, String fallback) {
+        return value != null && !value.isBlank() ? value : fallback;
     }
 
     private static LocalDate parseDate(String s) {
@@ -957,14 +1481,22 @@ public class HubTripServiceImpl implements HubTripService {
     }
 
     private void notify(User user, String title, String message, int campaignId) {
+        notifyWithType(user, title, message, NOTI_TYPE, campaignId);
+    }
+
+    private void notifyWithType(User user, String title, String message, String type, int referenceId) {
         try {
-            notificationService.sendNotificationToUser(user, fit(title), message, NOTI_TYPE, campaignId);
+            notificationService.sendNotificationToUser(user, fit(title), message, type, referenceId);
         } catch (Exception e) {
             log.warn("[HubTrip] notify user #{} failed: {}", user.getId(), e.getMessage());
         }
     }
 
     private void notifyAdmins(String title, String message, int campaignId) {
+        notifyAdminsWithType(NOTI_TYPE, title, message, campaignId, campaignId);
+    }
+
+    private void notifyAdminsWithType(String type, String title, String message, int referenceId, int campaignId) {
         java.util.LinkedHashMap<Integer, User> recipients = new java.util.LinkedHashMap<>();
         for (User admin : userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", UserStatus.ACTIVE)) {
             recipients.put(admin.getId(), admin);
@@ -973,27 +1505,35 @@ public class HubTripServiceImpl implements HubTripService {
             recipients.put(campAdmin.getId(), campAdmin);
         }
         for (User target : recipients.values()) {
-            notify(target, title, message, campaignId);
+            notifyWithType(target, title, message, type, referenceId);
         }
     }
 
-    /** Gửi thông báo cho Admin tổng, Admin chiến dịch (nếu có) và các Admin khu vực phụ trách đúng hubId */
-    private void notifyHubAndSystemAdmins(Integer hubId, String title, String message, int campaignId) {
-        java.util.LinkedHashMap<Integer, User> recipients = new java.util.LinkedHashMap<>();
+    private void notifySystemAdminsOnly(String title, String message, int campaignId) {
         for (User admin : userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", UserStatus.ACTIVE)) {
-            recipients.put(admin.getId(), admin);
+            notifyWithType(admin, title, message, NOTI_TYPE, campaignId);
         }
+    }
+
+    private void notifyCampaignAdminsWithType(String type, String title, String message, int referenceId, int campaignId) {
         for (User campAdmin : userRepository.findByRole_NameAndStatusAndManagedCampaign_CampaignId("ADMIN", UserStatus.ACTIVE, campaignId)) {
-            recipients.put(campAdmin.getId(), campAdmin);
+            notifyWithType(campAdmin, title, message, type, referenceId);
         }
-        if (hubId != null) {
-            for (User hubAdmin : userRepository.findByRole_NameAndStatusAndManagedHub_HubId("ADMIN", UserStatus.ACTIVE, hubId)) {
-                recipients.put(hubAdmin.getId(), hubAdmin);
-            }
+    }
+
+    /** Chỉ gửi thông báo cho các Admin Hub trực tiếp phụ trách hubId */
+    private void notifyHubAdminsOnly(Integer hubId, String type, String title, String message, int referenceId) {
+        if (hubId == null) return;
+        for (User hubAdmin : userRepository.findByRole_NameAndStatusAndManagedHub_HubId("ADMIN", UserStatus.ACTIVE, hubId)) {
+            notifyWithType(hubAdmin, title, message, type, referenceId);
         }
-        for (User target : recipients.values()) {
-            notify(target, title, message, campaignId);
-        }
+    }
+
+    private static String hubDisplayName(String raw) {
+        String s = raw == null ? "" : raw.trim();
+        if (s.isEmpty()) return "Hub khu vực";
+        if (s.regionMatches(true, 0, "hub", 0, 3)) return s;
+        return "Hub " + s;
     }
 
     /** Tra cứu nhanh chuyến xe chở từng đơn trong chiến dịch (dùng cho màn hình nhận hàng tại Hub) */
@@ -1010,6 +1550,35 @@ public class HubTripServiceImpl implements HubTripService {
             }
         }
         return map;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<Integer, OrderTripTimeline> timelinesByOrderId(int campaignId) {
+        Map<Integer, OrderTripTimeline> map = new java.util.HashMap<>();
+        for (HubTrip t : tripRepository.findByCampaign_CampaignIdAndStatusNotOrderByTripNoAsc(campaignId, HubTripStatus.CANCELLED)) {
+            for (HubTripStop s : readStops(t.getStopsJson())) {
+                if (s.getOrderIds() == null) continue;
+                LocalDateTime arrived = parseDateTimeSafe(s.getArrivedAt());
+                if (arrived == null && t.getStatus() == HubTripStatus.DELIVERED) {
+                    arrived = t.getDeliveredAt();
+                }
+                OrderTripTimeline tl = new OrderTripTimeline(t.getStartedAt(), arrived);
+                for (Integer oid : s.getOrderIds()) {
+                    if (oid != null) map.putIfAbsent(oid, tl);
+                }
+            }
+        }
+        return map;
+    }
+
+    private static LocalDateTime parseDateTimeSafe(String value) {
+        if (value == null || value.isBlank()) return null;
+        try {
+            return LocalDateTime.parse(value.trim());
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private HubTripResponse toResponse(HubTrip t) {
@@ -1073,6 +1642,7 @@ public class HubTripServiceImpl implements HubTripService {
                 .shortageReportedAt(t.getShortageReportedAt())
                 .shortageResolution(t.getShortageResolution())
                 .acceptedAt(t.getAcceptedAt())
+                .arrivedAtSiteAt(t.getArrivedAtSiteAt())
                 .startedAt(t.getStartedAt())
                 .loadPhotoUrl(t.getLoadPhotoUrl())
                 .deliveredAt(t.getDeliveredAt())

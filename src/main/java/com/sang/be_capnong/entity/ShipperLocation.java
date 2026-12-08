@@ -28,12 +28,19 @@ public class ShipperLocation {
     /** Shipper đang bật nhận đơn. Tắt online không xoá dòng để vẫn theo dõi được đơn đang giao */
     Boolean online;
 
+    /** Cờ báo app đang mất/tắt GPS (dùng chặn fallback tọa độ cũ khi kiểm tra geofence) */
+    Boolean gpsOff;
+
     /** Lần cuối app báo còn hoạt động (heartbeat). Quá hạn thì scheduler tự chuyển offline */
     LocalDateTime lastSeenAt;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "order_id")
     Order order;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "hub_trip_id")
+    HubTrip hubTrip;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "shipper_id", nullable = false)

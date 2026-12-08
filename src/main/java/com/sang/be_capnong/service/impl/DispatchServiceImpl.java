@@ -51,6 +51,10 @@ public class DispatchServiceImpl implements DispatchService {
     private final GoogleMapService googleMapService;
     private final SimpMessagingTemplate messagingTemplate;
 
+    @Lazy
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sang.be_capnong.repository.HubTripRepository hubTripRepository;
+
     /** Tự gọi qua proxy để REQUIRES_NEW có hiệu lực */
     @Lazy
     @org.springframework.beans.factory.annotation.Autowired
@@ -95,6 +99,17 @@ public class DispatchServiceImpl implements DispatchService {
         double[] shop = shopPosition(order);
         Set<Integer> excluded = new HashSet<>(dispatchOfferRepository.findShipperIdsByOrderId(orderId));
         excluded.addAll(orderRepository.findShipperIdsWithStatusIn(BUSY_STATUSES));
+        if (hubTripRepository != null) {
+            java.time.LocalDate today = java.time.LocalDate.now(com.sang.be_capnong.BE_CapNong.VN_ZONE);
+            for (com.sang.be_capnong.entity.HubTrip t : hubTripRepository.findByStatusIn(List.of(
+                    com.sang.be_capnong.enums.HubTripStatus.ACCEPTED,
+                    com.sang.be_capnong.enums.HubTripStatus.ARRIVED_AT_SITE,
+                    com.sang.be_capnong.enums.HubTripStatus.IN_TRANSIT))) {
+                if (t.getDriver() != null && com.sang.be_capnong.service.ShipperTaskGuard.isExecutingHubTrip(t, today)) {
+                    excluded.add(t.getDriver().getId());
+                }
+            }
+        }
         boolean cod = "COD".equalsIgnoreCase(order.getPaymentMethod());
         BigDecimal codAmount = cod && order.getTotalAmount() != null
                 ? order.getTotalAmount().subtract(order.getWalletPaidAmount() != null ? order.getWalletPaidAmount() : BigDecimal.ZERO).max(BigDecimal.ZERO)

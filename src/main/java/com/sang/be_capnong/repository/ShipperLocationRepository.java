@@ -16,6 +16,10 @@ public interface ShipperLocationRepository extends JpaRepository<ShipperLocation
     Optional<ShipperLocation> findTopByOrder_OrderIdOrderByUpdatedAtDesc(int orderId);
     Optional<ShipperLocation> findByShipperAndOrder_OrderId(User shipper, int orderId);
     java.util.List<ShipperLocation> findByOrder_OrderId(int orderId);
+
+    Optional<ShipperLocation> findTopByHubTrip_TripIdOrderByUpdatedAtDesc(int tripId);
+
+    java.util.List<ShipperLocation> findByHubTrip_TripId(int tripId);
     void deleteByShipper(User shipper);
 
     /** Shipper đang bật nhận đơn và còn heartbeat sau mốc thời gian */

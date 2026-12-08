@@ -20,7 +20,7 @@ public class HubTripResponse {
     int tripNo;
     LocalDate pickupDate;
     double totalKg;
-    /** OPEN | ACCEPTED | IN_TRANSIT | DELIVERED | CANCELLED */
+    /** OPEN | ACCEPTED | ARRIVED_AT_SITE | IN_TRANSIT | DELIVERED | CANCELLED */
     String status;
     boolean confirmed;
     List<HubTripStop> stops;
@@ -59,6 +59,7 @@ public class HubTripResponse {
     LocalDateTime shortageReportedAt;
     String shortageResolution;
     LocalDateTime acceptedAt;
+    LocalDateTime arrivedAtSiteAt;
     LocalDateTime startedAt;
     String loadPhotoUrl;
     LocalDateTime deliveredAt;

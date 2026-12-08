@@ -32,7 +32,11 @@ public interface ShipperService {
      */
     boolean canPublishLocation(Integer orderId, Principal principal);
 
+    boolean canPublishPreOrderLocation(Integer preOrderId, Principal principal);
+
     ShipperLocationResponse updateLocation(ShipperLocationRequest request, Principal principal);
+
+    ShipperLocationResponse updatePreOrderLocation(ShipperLocationRequest request, Principal principal);
 
     ShipperLocationResponse updateLocationByShipper(User shipper, ShipperLocationRequest request);
 
