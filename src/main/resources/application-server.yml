@@ -8,23 +8,34 @@ spring:
       max-request-size: 50MB
 
   # ===============================
-  # LOAD ENV FILE
+  # JACKSON (JSON serialization)
+  # ===============================
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+    deserialization:
+      fail-on-unknown-properties: false
+    time-zone: Asia/Ho_Chi_Minh
+
+  # ===============================
+  # LOAD ENV FILE (nếu chạy JAR trực tiếp ngoài Docker)
   # ===============================
   config:
-    import: optional:file:.env[.properties]
+    import:
+      - optional:file:.env[.properties]
+      - optional:file:.env.prod[.properties]
 
   # ===============================
-  # DATABASE (MYSQL)
+  # DATABASE (MYSQL 8.0)
   # ===============================
   datasource:
-    url: jdbc:mysql://localhost:3306/test?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Ho_Chi_Minh&useUnicode=true&characterEncoding=UTF-8
-    username: test
-    password: 123456
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
-
     hikari:
-      maximum-pool-size: 20
-      minimum-idle: 5
+      maximum-pool-size: ${DB_POOL_MAX:20}
+      minimum-idle: ${DB_POOL_MIN_IDLE:5}
       idle-timeout: 30000
       max-lifetime: 1800000
       connection-timeout: 30000
@@ -34,7 +45,7 @@ spring:
   # ===============================
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: ${JPA_DDL_AUTO:update}
     show-sql: false
     properties:
       hibernate:
@@ -45,32 +56,65 @@ spring:
           characterEncoding: UTF-8
           useUnicode: true
 
+  # ===============================
+  # MAIL (GMAIL SMTP)
+  # ===============================
+  mail:
+    host: ${MAIL_HOST:smtp.gmail.com}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+            required: true
+
 # ===============================
-# JWT CONFIG (MAP FROM .env)
+# JWT CONFIG
 # ===============================
 jwt:
   signer-key: ${JWT_SIGNER_KEY}
-  valid-duration: ${JWT_VALID_DURATION}
-  refreshable-duration: ${JWT_REFRESHABLE_DURATION}
+  valid-duration: ${JWT_VALID_DURATION:86400}
+  refreshable-duration: ${JWT_REFRESHABLE_DURATION:604800}
+
+# ===============================
+# CLOUDINARY CONFIG
+# ===============================
+cloudinary:
+  cloud-name: ${CLOUDINARY_CLOUD_NAME:}
+  api-key: ${CLOUDINARY_API_KEY:}
+  api-secret: ${CLOUDINARY_API_SECRET:}
 
 # ===============================
 # PAYOS CONFIGURATION
 # ===============================
 payos:
-  client-id: ${PAYOS_CLIENT_ID}
-  api-key: ${PAYOS_API_KEY}
-  checksum-key: ${PAYOS_CHECKSUM_KEY}
+  client-id: ${PAYOS_CLIENT_ID:}
+  api-key: ${PAYOS_API_KEY:}
+  checksum-key: ${PAYOS_CHECKSUM_KEY:}
   return-url: ${PAYOS_RETURN_URL}
   cancel-url: ${PAYOS_CANCEL_URL}
 
 # ===============================
-# SERVER
+# SERVER & REVERSE PROXY (CADDY / NGINX)
 # ===============================
 server:
-  port: 8080
+  port: ${PORT:8080}
+  forward-headers-strategy: framework
   servlet:
     context-path: /api
 
+# ===============================
+# SWAGGER / OPENAPI (mặc định tắt trên server; bật bằng SWAGGER_ENABLED=true nếu cần test)
+# ===============================
+springdoc:
+  swagger-ui:
+    enabled: ${SWAGGER_ENABLED:false}
+  api-docs:
+    enabled: ${SWAGGER_ENABLED:false}
 
 # ===============================
 # LOGGING
@@ -85,11 +129,13 @@ logging:
         web: INFO
 
 # ===============================
-# GOOGLE CLOUD CONFIGURATION (AI MODERATION & MAPS)
+# GOOGLE CLOUD (AI MODERATION, MAPS, GEMINI)
 # ===============================
 google:
   vision:
-    credentials-path: ${GOOGLE_VISION_CREDENTIALS_PATH:classpath:credentials.json}
+    # Để trống để tự dùng GCP VM Application Default Credentials (ADC),
+    # hoặc đặt file:/app/secrets/credentials.json nếu mount file Service Account JSON
+    credentials-path: ${GOOGLE_VISION_CREDENTIALS_PATH:}
     min-confidence: 70.0
     non-agri-threshold: 80.0
     max-labels: 30
@@ -102,5 +148,4 @@ google:
   gemini:
     api-key: ${GEMINI_API_KEY:${GEMINI_KEY_1:}}
     model: ${GEMINI_MODEL:gemini-flash-lite-latest}
-    timeout-seconds: 8
-
+    timeout-seconds: ${GEMINI_TIMEOUT_SECONDS:45}

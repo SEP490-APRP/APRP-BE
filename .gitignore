@@ -65,8 +65,10 @@ build/
 *.env
 .env.properties
 !.env.example
+!.env.prod.example
 credentials.json
 **/credentials.json
+secrets/
 
 # Tests
 src/test/
