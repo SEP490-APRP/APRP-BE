@@ -754,7 +754,7 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public long countActiveRiskFlags(int shopId) {
-        return returnRequestRepository.countByShop_IdAndStatusInAndAdminRemarkIsNotNull(shopId, ACTIVE_RISK_STATUSES);
+        return returnRequestRepository.countActiveRiskFlagsByShop(shopId, ACTIVE_RISK_STATUSES);
     }
 
     @Override
@@ -817,7 +817,7 @@ public class UserServiceImpl implements UserService {
     @Override
     public List<ShopRiskFlagResponse> getShopRiskFlags(int shopId) {
         List<ReturnRequest> requests = returnRequestRepository
-                .findByShop_IdAndStatusInAndAdminRemarkIsNotNullOrderByUpdatedAtDesc(shopId, ACTIVE_RISK_STATUSES);
+                .findActiveRiskFlagsByShop(shopId, ACTIVE_RISK_STATUSES);
         return requests.stream()
                 .map(r -> {
                     Order order = r.getOrderDetail() != null ? r.getOrderDetail().getOrder() : null;
@@ -843,8 +843,10 @@ public class UserServiceImpl implements UserService {
                 .orElseThrow(() -> new AppException(ErrorCode.RISK_FLAG_NOT_FOUND));
 
         User shop = request.getShop();
-        request.setAdminRemark("Đã giải quyết cờ rủi ro: " + (resolutionNote != null ? resolutionNote : "Khắc phục vi phạm"));
-        request.setStatus(ReturnStatus.REJECTED);
+        request.setRiskFlagResolved(true);
+        request.setRiskFlagResolvedAt(LocalDateTime.now());
+        request.setRiskFlagResolutionNote(
+                resolutionNote != null && !resolutionNote.isBlank() ? resolutionNote.trim() : "Khắc phục vi phạm");
         returnRequestRepository.save(request);
 
         if (shop != null) {

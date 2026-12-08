@@ -150,18 +150,11 @@ CREATE TEMPORARY TABLE tmp_hv_product (
     shop INT, category INT, name VARCHAR(150), price INT, stock INT
 ) DEFAULT CHARSET = utf8mb4;
 INSERT INTO tmp_hv_product VALUES
-(1,2,'Khoai lang mật',22000,400),(1,1,'Cải ngọt',18000,150),
-(2,2,'Khoai lang tím',24000,300),(2,3,'Bí đỏ hồ lô',16000,250),
-(3,2,'Củ cải trắng',14000,200),(3,3,'Dưa leo',17000,180),
-(4,1,'Rau muống',12000,160),(4,1,'Cải thìa',16000,120),
-(5,2,'Khoai mì',11000,500),(5,3,'Bí đao',13000,300),
-(6,1,'Xà lách',25000,90),(6,3,'Cà chua',20000,200),
-(7,1,'Rau dền',14000,100),(7,2,'Cà rốt',21000,150),
-(8,2,'Khoai tây',23000,220),(8,3,'Khổ qua',19000,130),
-(9,3,'Xoài cát',35000,200),(9,3,'Ổi nữ hoàng',22000,180),
-(10,1,'Rau thơm',30000,60),(10,3,'Chanh không hạt',18000,140),
-(11,2,'Khoai lang mật',22000,180),(11,1,'Cải bẹ xanh',17000,110),
-(12,1,'Rau muống',12000,50);
+(1,2,'Khoai lang mật',22000,400),(1,1,'Cải ngọt',18000,150),(1,2,'Cà rốt',25000,180),(1,2,'Bắp ngọt',12000,200),(1,1,'Rau muống',12000,160),(1,4,'Nấm đùi gà',34000,90),(1,3,'Dứa (Thơm)',18000,150),(1,3,'Cà chua',20000,180),(1,1,'Đậu bắp',22000,140),(1,1,'Rau thơm',28000,90),(1,3,'Bí đỏ hồ lô',17000,160),
+(2,2,'Khoai lang tím',24000,300),(2,3,'Bí đỏ hồ lô',16000,250),(2,1,'Cải bó xôi',22000,120),(2,4,'Bông cải xanh',38000,110),(2,3,'Cà chua bi',34000,130),(2,2,'Cà rốt',24000,160),(2,4,'Nấm đùi gà',35000,100),(2,2,'Bắp ngọt',13000,170),(2,3,'Ớt chuông đỏ',40000,90),(2,1,'Cải ngọt',18000,140),
+(3,2,'Củ cải trắng',14000,200),(3,3,'Dưa leo',17000,180),(3,3,'Cà chua bi',35000,140),(3,1,'Xà lách mỡ',18000,130),(3,3,'Khổ qua',20000,110),(3,2,'Cà rốt',23000,150),(3,1,'Bắp cải trắng',16000,140),(3,3,'Chanh không hạt',18000,130),(3,1,'Rau thơm',29000,80),(3,1,'Đậu bắp',21000,130),
+(4,1,'Rau muống',12000,160),(4,1,'Cải thìa',16000,120),(4,2,'Khoai tây vàng',30000,150),(4,3,'Bí đao',13000,180),(4,2,'Cà rốt',24000,140),(4,4,'Nấm đùi gà',33000,110),(4,1,'Đậu bắp',21000,130),(4,2,'Bí ngòi xanh',25000,120),(4,1,'Cải bẹ xanh',17000,120),(4,3,'Cà chua',20000,150),
+(5,2,'Khoai mì',11000,500),(5,3,'Bí đao',13000,300),(5,1,'Rau ngót',10000,160),(5,1,'Mồng tơi',10000,180),(5,2,'Khoai lang mật',21000,200),(5,3,'Bí đỏ hồ lô',17000,160),(5,1,'Rau dền',14000,140),(5,2,'Khoai môn',34000,120),(5,4,'Nấm đùi gà',33000,100),(5,3,'Ớt chuông đỏ',41000,85),(5,1,'Đậu bắp',22000,130),(5,3,'Cà chua',20000,160),(5,3,'Cà chua bi',32000,110);
 
 INSERT INTO products (shop_id, category_id, product_name, unit, origin, selling_price, stock_quantity, description, status, updated_at, discount_percent)
 SELECT u.id, t.category, t.name, 'kg', 'TP. Hồ Chí Minh', t.price, t.stock,
@@ -566,7 +559,39 @@ VALUES (@shop1, 3, 'Dâu tây Đà Lạt Organic (Cuối ngày)', 'kg', 'Đà L�
 INSERT INTO product_images (product_id, image_url, is_primary, display_order, is_approved, is_flagged, created_at)
 SELECT p.product_id,
        CASE
-           WHEN p.product_name LIKE '%Dâu tây%' THEN 'https://images.unsplash.com/photo-1464965911861-746a04b4bca6?auto=format&fit=crop&w=800&q=80'
+           WHEN p.product_name LIKE '%Dâu tây%' THEN 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773943061/brands/qtspypfmdjcxtsbme7xi.jpg'
+           WHEN p.product_name = 'Bắp cải trắng' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796592085/products/ih5vkcw53ejlt7sna9cm.jpg'
+           WHEN p.product_name = 'Bắp ngọt' THEN 'https://images.unsplash.com/photo-1551754655-cd27e38d2076?w=600&h=400&fit=crop'
+           WHEN p.product_name = 'Bí đao' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796554327/products/orfqidudnwfbb284knju.jpg'
+           WHEN p.product_name = 'Bí đỏ hồ lô' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796555928/products/bfr8sph85uesaucfuw10.jpg'
+           WHEN p.product_name = 'Bí ngòi xanh' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796556487/products/y7bm73scd8m8pmt7zsfp.jpg'
+           WHEN p.product_name = 'Bông cải xanh' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796554038/products/vmo3yjeczzqr8htk6tvb.jpg'
+           WHEN p.product_name = 'Cà chua' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796554844/products/cyt2mjbkdbqysenwkvab.jpg'
+           WHEN p.product_name = 'Cà chua bi' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796554262/products/plnfaqu4kypybgjlfraj.jpg'
+           WHEN p.product_name = 'Cà rốt' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1794479974/products/ytpx2c1vcc5qs41nf62i.jpg'
+           WHEN p.product_name = 'Cải bẹ xanh' THEN 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1774249130/brands/vleciprlqifxmkwsmlxz.webp'
+           WHEN p.product_name = 'Cải bó xôi' THEN 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1774249130/brands/vleciprlqifxmkwsmlxz.webp'
+           WHEN p.product_name = 'Cải ngọt' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796553851/products/pi34veeh7lqbulk9axhu.jpg'
+           WHEN p.product_name = 'Cải thìa' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796554485/products/wutlorqhq4jqxd7yaeud.jpg'
+           WHEN p.product_name = 'Chanh không hạt' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796592111/products/huqjamwbg4aewbowajf5.jpg'
+           WHEN p.product_name = 'Củ cải trắng' THEN 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773943219/brands/dysl261o6o2bapfwurmf.jpg'
+           WHEN p.product_name = 'Dứa (Thơm)' THEN 'https://images.unsplash.com/photo-1550258987-190a2d41a8ba?w=600&h=400&fit=crop'
+           WHEN p.product_name = 'Dưa leo' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796554280/products/i0jvcgqlvpfdtnuylkj8.jpg'
+           WHEN p.product_name = 'Đậu bắp' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796590116/products/gbv5ksxc6lr85dyp3zfx.jpg'
+           WHEN p.product_name = 'Khổ qua' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796556195/products/mcl3i1xrznja1hcue8i4.jpg'
+           WHEN p.product_name = 'Khoai lang mật' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796553872/products/l5k9ebhetz1ixfvmzhcf.jpg'
+           WHEN p.product_name = 'Khoai lang tím' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796554119/products/edb3rtj6dnfcul2btxjs.jpg'
+           WHEN p.product_name = 'Khoai mì' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796553776/products/b7mofefntnrg7nycs3lm.jpg'
+           WHEN p.product_name = 'Khoai môn' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796592829/products/mi2ipuf6atvbu51kpx1n.jpg'
+           WHEN p.product_name = 'Khoai tây vàng' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796554388/products/v9v5ixxxzytgsa2gbpff.jpg'
+           WHEN p.product_name = 'Mồng tơi' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796553752/products/whd0msfogakxoaoqqu18.jpg'
+           WHEN p.product_name = 'Nấm đùi gà' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796554610/products/ri5jje4soqm1tu2id9fz.jpg'
+           WHEN p.product_name = 'Ớt chuông đỏ' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796554654/products/emasrbrftocjqo6twemz.jpg'
+           WHEN p.product_name = 'Rau dền' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796555511/products/flqz5zzk8uo6yerzo0ol.jpg'
+           WHEN p.product_name = 'Rau muống' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796554501/products/bprmx6llpdeyldlbvprf.jpg'
+           WHEN p.product_name = 'Rau ngót' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796553808/products/mcrqcivgqcbe6ysvmyuw.jpg'
+           WHEN p.product_name = 'Rau thơm' THEN 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1774250212/brands/mtbfbygr3tmlctmfdg0x.jpg'
+           WHEN p.product_name = 'Xà lách mỡ' THEN 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796554234/products/nz0arqukhtwrjihqadtv.jpg'
            WHEN p.category_id = 1 THEN 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80'
            WHEN p.category_id = 2 THEN 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80'
            ELSE 'https://images.unsplash.com/photo-1619566636858-adf3ef46400b?auto=format&fit=crop&w=800&q=80'
@@ -671,15 +696,15 @@ SET @b2_lng := (SELECT longitude FROM saved_addresses WHERE user_id = @buyer2 LI
 
 SET @s1_lat := (SELECT lat FROM tmp_hv_shop WHERE n = 1 LIMIT 1);
 SET @s1_lng := (SELECT lon FROM tmp_hv_shop WHERE n = 1 LIMIT 1);
-SET @s7_lat := (SELECT lat FROM tmp_hv_shop WHERE n = 7 LIMIT 1);
-SET @s7_lng := (SELECT lon FROM tmp_hv_shop WHERE n = 7 LIMIT 1);
-SET @s9_lat := (SELECT lat FROM tmp_hv_shop WHERE n = 9 LIMIT 1);
-SET @s9_lng := (SELECT lon FROM tmp_hv_shop WHERE n = 9 LIMIT 1);
+SET @s3_lat := (SELECT lat FROM tmp_hv_shop WHERE n = 3 LIMIT 1);
+SET @s3_lng := (SELECT lon FROM tmp_hv_shop WHERE n = 3 LIMIT 1);
+SET @s5_lat := (SELECT lat FROM tmp_hv_shop WHERE n = 5 LIMIT 1);
+SET @s5_lng := (SELECT lon FROM tmp_hv_shop WHERE n = 5 LIMIT 1);
 
 SET @p_s1_1 := (SELECT product_id FROM products WHERE shop_id = @shop1 AND stock_quantity >= 50 ORDER BY product_id LIMIT 1);
 SET @p_s1_2 := (SELECT product_id FROM products WHERE shop_id = @shop1 AND stock_quantity >= 50 ORDER BY product_id LIMIT 1, 1);
-SET @p_s7_1 := (SELECT product_id FROM products WHERE shop_id = @shop7 ORDER BY product_id LIMIT 1);
-SET @p_s9_1 := (SELECT product_id FROM products WHERE shop_id = @shop9 ORDER BY product_id LIMIT 1);
+SET @p_s3_1 := (SELECT product_id FROM products WHERE shop_id = @shop3 ORDER BY product_id LIMIT 1);
+SET @p_s5_1 := (SELECT product_id FROM products WHERE shop_id = @shop5 ORDER BY product_id LIMIT 1);
 SET @combo_s1 := (SELECT combo_id FROM build_combos WHERE shop_id = @shop1 ORDER BY combo_id LIMIT 1);
 SET @box_s1 := (SELECT mystery_id FROM mystery_boxes WHERE shop_id = @shop1 ORDER BY mystery_id LIMIT 1);
 
@@ -699,12 +724,12 @@ SET @ord_confirmed := LAST_INSERT_ID();
 INSERT INTO order_details (order_id, mystery_id, quantity, unit_price, item_type) VALUES
 (@ord_confirmed, @box_s1, 1, 59000, 'MYSTERY_BOX');
 
--- Đơn 3: READY (COD) - Shop 7 -> Có sẵn ở tab Đơn mới cho Shipper nhận đơn & ký quỹ COD
+-- Đơn 3: READY (COD) - Shop 3 -> Có sẵn ở tab Đơn mới cho Shipper nhận đơn & ký quỹ COD
 INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, ready_at, created_at)
-VALUES (@buyer2, @shop7, NULL, 25000, @b2_name, @b2_phone, @b2_addr, 'Đơn COD sẵn sàng chờ tài xế nhận', 'READY', 88000, 'COD', 0, 0, @b2_lat, @b2_lng, @s7_lat, @s7_lng, DATE_SUB(@now, INTERVAL 10 MINUTE), DATE_SUB(@now, INTERVAL 30 MINUTE));
+VALUES (@buyer2, @shop3, NULL, 25000, @b2_name, @b2_phone, @b2_addr, 'Đơn COD sẵn sàng chờ tài xế nhận', 'READY', 67000, 'COD', 0, 0, @b2_lat, @b2_lng, @s3_lat, @s3_lng, DATE_SUB(@now, INTERVAL 10 MINUTE), DATE_SUB(@now, INTERVAL 30 MINUTE));
 SET @ord_ready_cod := LAST_INSERT_ID();
 INSERT INTO order_details (order_id, product_id, quantity, unit_price, item_type) VALUES
-(@ord_ready_cod, @p_s7_1, 3, 21000, 'PRODUCT');
+(@ord_ready_cod, @p_s3_1, 3, 14000, 'PRODUCT');
 
 -- Đơn 4: SHIPPING (PAYOS) - Đã gán giaohang1@gmail.com -> Có sẵn ở tab Đang giao để mở Map, Fake GPS, lấy hàng & giao hàng
 INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, created_at)
@@ -718,10 +743,10 @@ UPDATE shipper_locations SET order_id = @ord_shipping, delivery_phase = 'TO_SHOP
 
 -- Đơn 5: DELIVERED (COD) - giaohang1@gmail.com đã giao -> Hiện trong Thu nhập, Lịch sử & cho Buyer test Đánh giá / Hoàn trả
 INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, cod_amount, cod_reserved_amount, cod_settled, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, delivered_at, shipper_paid_at, rescued_weight, created_at)
-VALUES (@buyer1, @shop9, @giaohang1, 25000, @b1_name, @b1_phone, @b1_addr, 'Giao hàng thành công', 'DELIVERED', 130000, 130000, 0, 1, 'COD', 0, 0, @b1_lat, @b1_lng, @s9_lat, @s9_lng, DATE_SUB(@now, INTERVAL 1 DAY), DATE_SUB(@now, INTERVAL 1 DAY), 3.00, DATE_SUB(@now, INTERVAL 1 DAY));
+VALUES (@buyer1, @shop5, @giaohang1, 25000, @b1_name, @b1_phone, @b1_addr, 'Giao hàng thành công', 'DELIVERED', 58000, 58000, 0, 1, 'COD', 0, 0, @b1_lat, @b1_lng, @s5_lat, @s5_lng, DATE_SUB(@now, INTERVAL 1 DAY), DATE_SUB(@now, INTERVAL 1 DAY), 3.00, DATE_SUB(@now, INTERVAL 1 DAY));
 SET @ord_deliv_1 := LAST_INSERT_ID();
 INSERT INTO order_details (order_id, product_id, quantity, unit_price, item_type) VALUES
-(@ord_deliv_1, @p_s9_1, 3, 35000, 'PRODUCT');
+(@ord_deliv_1, @p_s5_1, 3, 11000, 'PRODUCT');
 SET @od_deliv_1 := LAST_INSERT_ID();
 
 -- Đơn 6: COMPLETED (PAYOS) - giaohang1@gmail.com đã hoàn tất -> Có dữ liệu Thu nhập & Ví tiền
@@ -741,7 +766,7 @@ UPDATE wallets SET total_balance = 50041710.00, total_revenue_all_time = 41710.0
 
 -- 9.2 Đánh giá mẫu (Reviews)
 INSERT INTO reviews (buyer_id, shop_id, order_detail_id, product_id, rating_star, comment, create_at, reply_from_shop) VALUES
-(@buyer1, @shop9, @od_deliv_1, @p_s9_1, 5, 'Xoài cát chín cây ngọt thơm, đóng gói cẩn thận và giao rất nhanh!', DATE_SUB(@now, INTERVAL 12 HOUR), 'Cảm ơn bạn đã ủng hộ Vườn Trái Cây Bình Thọ ạ!'),
+(@buyer1, @shop5, @od_deliv_1, @p_s5_1, 5, 'Khoai mì bở thơm ngọt tự nhiên, đóng gói cẩn thận và giao rất nhanh!', DATE_SUB(@now, INTERVAL 12 HOUR), 'Cảm ơn bạn đã ủng hộ Vườn Bí Củ Chi ạ!'),
 (@buyer2, @shop1, @od_comp_1, @p_s1_1, 5, 'Khoai lang mật dẻo ngọt tự nhiên, sẽ tiếp tục đặt giải cứu cùng CapNong.', DATE_SUB(@now, INTERVAL 1 DAY), NULL);
 
 -- 9.3 Dinh dưỡng, Dị ứng & Bệnh lý (phục vụ AI Meal Plan & cảnh báo)

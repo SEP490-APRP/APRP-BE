@@ -269,12 +269,14 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
                 }
                 returnRequest.setShippingPaymentMethod(method);
 
-                // 3. Nếu chọn WALLET: Kiểm tra số dư ví khả dụng của Shop và trừ cước hoàn
+                // 3. Nếu chọn WALLET: Kiểm tra số dư ví khả dụng của Shop và trừ cước hoàn (tránh trừ 2 lần nếu đã thanh toán trước đó)
                 if ("WALLET".equals(method)) {
-                    walletService.deductShopReturnShippingFee(returnRequest);
-                    returnRequest.setIsShippingFeePaid(true);
-                } else {
-                    // Nếu chọn COD: Shop sẽ đưa tiền mặt trực tiếp cho Shipper khi shipper giao hàng hoàn tới shop
+                    if (!Boolean.TRUE.equals(returnRequest.getIsShippingFeePaid())) {
+                        walletService.deductShopReturnShippingFee(returnRequest);
+                        returnRequest.setIsShippingFeePaid(true);
+                    }
+                } else if (!Boolean.TRUE.equals(returnRequest.getIsShippingFeePaid())) {
+                    // Nếu chọn COD (và chưa từng trả cước qua ví): Shop sẽ đưa tiền mặt trực tiếp cho Shipper khi shipper giao hàng hoàn tới shop
                     returnRequest.setIsShippingFeePaid(false);
                 }
 
@@ -359,19 +361,22 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
         User shop = returnRequest.getShop();
         String prodName = returnRequestMapper.mapProductName(returnRequest.getOrderDetail());
 
-        returnRequest.setAdminRemark(request.getAdminRemark());
+        String effectiveRemark = (request.getAdminRemark() != null && !request.getAdminRemark().isBlank())
+                ? request.getAdminRemark().trim()
+                : (request.isAccept() ? "Admin chấp thuận khiếu nại hoàn trả" : "Admin từ chối khiếu nại hoàn trả");
+        returnRequest.setAdminRemark(effectiveRemark);
 
         if (request.isAccept()) {
             if (request.getRefundAmount() != null && request.getRefundAmount().compareTo(BigDecimal.ZERO) > 0) {
                 returnRequest.setRefundAmount(request.getRefundAmount());
             }
 
-            // Gắn 1 Risk Flag cho Shop khi Admin xác nhận khiếu nại giao hàng hỏng
-            userService.addRiskFlagForAdminApprovedReturn(returnRequest, request.getAdminRemark());
-
-            // Đặt trạng thái ADMIN_APPROVED để Shop vào chọn có lấy lại hàng về không
+            // Đặt trạng thái ADMIN_APPROVED và lưu DB trước để countActiveRiskFlags đếm đúng cả đơn hiện tại
             returnRequest.setStatus(ReturnStatus.ADMIN_APPROVED);
             returnRequest = returnRequestRepository.save(returnRequest);
+
+            // Gắn 1 Risk Flag cho Shop khi Admin xác nhận khiếu nại giao hàng hỏng
+            userService.addRiskFlagForAdminApprovedReturn(returnRequest, effectiveRemark);
 
             if (shop != null) {
                 notificationService.sendNotificationToUser(
@@ -409,7 +414,7 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
             notificationService.sendNotificationToUser(
                     buyer,
                     "Admin đã từ chối khiếu nại",
-                    "Admin đã bác bỏ yêu cầu khiếu nại hoàn trả sản phẩm \"" + prodName + "\". Lý do: " + request.getAdminRemark(),
+                    "Admin đã bác bỏ yêu cầu khiếu nại hoàn trả sản phẩm \"" + prodName + "\". Lý do: " + effectiveRemark,
                     null
             );
         }
