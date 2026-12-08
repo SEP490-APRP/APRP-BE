@@ -106,6 +106,8 @@ public class HubTrip {
     String shortageResolution;
 
     LocalDateTime acceptedAt;
+    /** Thời điểm tài xế xác nhận đã tới điểm tập kết (trong phạm vi geofence) */
+    LocalDateTime arrivedAtSiteAt;
     LocalDateTime startedAt;
     /** Ảnh tài xế chụp hàng đã bốc lên xe tại điểm tập kết */
     @Column(length = 500)

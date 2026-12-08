@@ -10,6 +10,7 @@ import lombok.experimental.FieldDefaults;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class ShipperLocationRequest {
     Integer orderId;
+    Integer preOrderId;
     Double latitude;
     Double longitude;
     Boolean isFake;

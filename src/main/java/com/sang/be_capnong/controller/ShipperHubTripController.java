@@ -21,6 +21,7 @@ import java.util.List;
 public class ShipperHubTripController {
 
     HubTripService hubTripService;
+    com.sang.be_capnong.service.campaign.HubTripTrackingService hubTripTrackingService;
 
     @Operation(summary = "Chuyến chưa có tài xế (đang kêu gọi)")
     @GetMapping("/open")
@@ -34,6 +35,15 @@ public class ShipperHubTripController {
     @PreAuthorize("hasRole('SHIPPER')")
     public ApiResponse<List<HubTripResponse>> mine() {
         return ApiResponse.<List<HubTripResponse>>builder().result(hubTripService.myTrips()).build();
+    }
+
+    @Operation(summary = "Xem lộ trình & vị trí realtime của chuyến xe tôi đang chạy")
+    @GetMapping("/{id}/tracking")
+    @PreAuthorize("hasRole('SHIPPER')")
+    public ApiResponse<com.sang.be_capnong.dto.response.hub.HubTripTrackingResponse> tracking(@PathVariable int id) {
+        return ApiResponse.<com.sang.be_capnong.dto.response.hub.HubTripTrackingResponse>builder()
+                .result(hubTripTrackingService.getShipperTracking(id))
+                .build();
     }
 
     @Operation(summary = "Nhận chuyến")
@@ -50,11 +60,19 @@ public class ShipperHubTripController {
         return ApiResponse.<HubTripResponse>builder().result(hubTripService.decline(id)).build();
     }
 
-    @Operation(summary = "Trả chuyến (chưa lấy hàng)")
+    @Operation(summary = "Trả lịch chuyến (chỉ khi chưa chốt hoặc chưa tới ngày lấy hàng)")
     @PutMapping("/{id}/release")
     @PreAuthorize("hasRole('SHIPPER')")
     public ApiResponse<HubTripResponse> release(@PathVariable int id) {
         return ApiResponse.<HubTripResponse>builder().result(hubTripService.release(id)).build();
+    }
+
+    @Operation(summary = "Xác nhận đã tới điểm tập kết (kiểm tra bán kính 500m)")
+    @PutMapping("/{id}/arrive-site")
+    @PreAuthorize("hasRole('SHIPPER')")
+    public ApiResponse<HubTripResponse> arriveSite(@PathVariable int id,
+            @RequestBody(required = false) com.sang.be_capnong.dto.request.hub.HubTripLocationActionRequest request) {
+        return ApiResponse.<HubTripResponse>builder().result(hubTripService.arriveSite(id, request)).build();
     }
 
     @Operation(summary = "Đánh dấu thùng đã nhận lên xe")
@@ -76,7 +94,7 @@ public class ShipperHubTripController {
     @PutMapping("/{id}/start")
     @PreAuthorize("hasRole('SHIPPER')")
     public ApiResponse<HubTripResponse> start(@PathVariable int id, @RequestBody com.sang.be_capnong.dto.request.hub.HubPhotoRequest request) {
-        return ApiResponse.<HubTripResponse>builder().result(hubTripService.start(id, request.getPhotoUrl())).build();
+        return ApiResponse.<HubTripResponse>builder().result(hubTripService.start(id, request)).build();
     }
 
     @Operation(summary = "Đã giao hàng tới một hub trên lộ trình, kèm ảnh")
@@ -84,7 +102,7 @@ public class ShipperHubTripController {
     @PreAuthorize("hasRole('SHIPPER')")
     public ApiResponse<HubTripResponse> arriveStop(@PathVariable int id, @PathVariable int hubId,
             @RequestBody com.sang.be_capnong.dto.request.hub.HubPhotoRequest request) {
-        return ApiResponse.<HubTripResponse>builder().result(hubTripService.arriveStop(id, hubId, request.getPhotoUrl())).build();
+        return ApiResponse.<HubTripResponse>builder().result(hubTripService.arriveStop(id, hubId, request)).build();
     }
 
 }

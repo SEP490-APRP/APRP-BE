@@ -1,6 +1,8 @@
 package com.sang.be_capnong.service.campaign;
 
+import com.sang.be_capnong.dto.request.hub.HubPhotoRequest;
 import com.sang.be_capnong.dto.request.hub.HubTripBoxRequest;
+import com.sang.be_capnong.dto.request.hub.HubTripLocationActionRequest;
 import com.sang.be_capnong.dto.request.hub.HubTripShortageRequest;
 import com.sang.be_capnong.dto.request.hub.HubTripSyncRequest;
 import com.sang.be_capnong.dto.response.hub.HubTripResponse;
@@ -8,6 +10,7 @@ import com.sang.be_capnong.entity.HubTrip;
 import com.sang.be_capnong.entity.User;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -18,6 +21,8 @@ import java.util.Set;
  */
 public interface HubTripService {
 
+    record OrderTripTimeline(LocalDateTime tripStartedAt, LocalDateTime hubArrivedAt) {}
+
     List<HubTripResponse> listForCampaign(int campaignId);
 
     List<HubTripResponse> sync(int campaignId, HubTripSyncRequest request);
@@ -25,6 +30,8 @@ public interface HubTripService {
     boolean trucksCalled(int campaignId);
 
     String hubStageOf(int campaignId, int orderId);
+
+    Map<Integer, String> hubStagesByOrderId(int campaignId);
 
     Set<Integer> orderIdsArrived(int campaignId);
 
@@ -40,6 +47,8 @@ public interface HubTripService {
 
     HubTripResponse release(int tripId);
 
+    HubTripResponse arriveSite(int tripId, HubTripLocationActionRequest request);
+
     HubTripResponse loadBoxes(int tripId, HubTripBoxRequest request);
 
     HubTripResponse reportShortage(int tripId, HubTripShortageRequest request);
@@ -48,9 +57,11 @@ public interface HubTripService {
 
     HubTripResponse resolveShortageDepartPartial(int tripId);
 
-    HubTripResponse start(int tripId, String photoUrl);
+    HubTripResponse start(int tripId, HubPhotoRequest request);
 
-    HubTripResponse arriveStop(int tripId, int hubId, String photoUrl);
+    HubTripResponse arriveStop(int tripId, int hubId, HubPhotoRequest request);
+
+    void cancelTripsForCampaign(int campaignId, String reason);
 
     User driverOf(int campaignId, int orderId);
 
@@ -60,5 +71,9 @@ public interface HubTripService {
 
     void tryFinishTripOnHubReceived(int campaignId, int hubId);
 
+    void tryFinishTripOnHubReceived(int campaignId, int hubId, java.util.Collection<Integer> confirmedOrderIds);
+
     Map<Integer, HubTrip> tripsByOrderId(int campaignId);
+
+    Map<Integer, OrderTripTimeline> timelinesByOrderId(int campaignId);
 }

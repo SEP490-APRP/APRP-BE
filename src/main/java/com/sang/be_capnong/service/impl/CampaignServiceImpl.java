@@ -416,7 +416,7 @@ public class CampaignServiceImpl implements CampaignService {
         Campaign c = lockCampaign(campaignId);
         requireStatus(c, CampaignStatus.THRESHOLD_MET);
         // Chỉ gom hàng từ ngày bắt đầu chiến dịch (nhà vườn thu hoạch trước ngày này)
-        if (c.getStartDate() != null && java.time.LocalDate.now().isBefore(c.getStartDate())) {
+        if (c.getStartDate() != null && java.time.LocalDate.now(com.sang.be_capnong.BE_CapNong.VN_ZONE).isBefore(c.getStartDate())) {
             throw new AppException(ErrorCode.CAMPAIGN_NOT_STARTED, null,
                     java.util.Map.of("startDate", c.getStartDate().toString()));
         }
@@ -1167,7 +1167,14 @@ public class CampaignServiceImpl implements CampaignService {
     public PageResponse<PreOrderResponse> getMyPreOrders(int page, int size) {
         Page<PreOrder> result = preOrderRepository.findByBuyer_IdOrderByCreatedAtDesc(currentUser().getId(),
                 PageRequest.of(Math.max(page, 0), clampSize(size)));
-        return PageResponse.from(result, result.getContent().stream().map(this::toPreOrderResponse).toList());
+        java.util.Map<Integer, java.util.Map<Integer, com.sang.be_capnong.service.campaign.HubTripService.OrderTripTimeline>> tlCache = new java.util.HashMap<>();
+        java.util.Map<Integer, java.util.Map<Integer, String>> stageCache = new java.util.HashMap<>();
+        List<PreOrderResponse> items = result.getContent().stream().map(p -> {
+            PreOrderResponse r = toPreOrderResponse(p, stageCache);
+            enrichBuyerTimeline(r, tlCache);
+            return sanitizeForBuyer(r);
+        }).toList();
+        return PageResponse.from(result, items);
     }
 
     @Override
@@ -1176,13 +1183,16 @@ public class CampaignServiceImpl implements CampaignService {
         PreOrder p = preOrderRepository.findById(preOrderId)
                 .orElseThrow(() -> new AppException(ErrorCode.PRE_ORDER_NOT_FOUND));
         User me = currentUser();
+        boolean isPrivileged = isAdmin(me) || isRole(me, "SHIPPER");
         boolean allowed = isAdmin(me) || p.getBuyer().getId() == me.getId()
                 || (p.getShipper() != null && p.getShipper().getId() == me.getId())
                 || (isRole(me, "SHIPPER") && p.getStatus() == PreOrderStatus.READY && p.getShipper() == null);
         if (!allowed) {
             throw new AppException(ErrorCode.PRE_ORDER_NOT_OWNER);
         }
-        return toPreOrderResponse(p);
+        PreOrderResponse r = toPreOrderResponse(p);
+        enrichBuyerTimeline(r, new java.util.HashMap<>());
+        return isPrivileged ? r : sanitizeForBuyer(r);
     }
 
     @Override
@@ -1705,9 +1715,10 @@ public class CampaignServiceImpl implements CampaignService {
                 List.of(PreOrderStatus.PROCESSING, PreOrderStatus.READY, PreOrderStatus.SHIPPING, PreOrderStatus.FAILED)).stream()
                 .filter(p -> !isPickup(p)).toList();
         java.util.Map<String, List<PreOrderResponse>> byZone = new java.util.LinkedHashMap<>();
+        java.util.Map<Integer, java.util.Map<Integer, String>> stageCache = new java.util.HashMap<>();
         long waiting = 0, dispatched = 0, urgent = 0, high = 0, normal = 0;
         for (PreOrder p : orders) {
-            PreOrderResponse r = withPriority(toPreOrderResponse(p), p, f);
+            PreOrderResponse r = withPriority(toPreOrderResponse(p, stageCache), p, f);
             byZone.computeIfAbsent(zoneOf(p), k -> new ArrayList<>()).add(r);
             if (p.getStatus() == PreOrderStatus.READY || p.getStatus() == PreOrderStatus.SHIPPING) dispatched++; else waiting++;
             switch (r.getPriorityLevel()) {
@@ -1778,6 +1789,7 @@ public class CampaignServiceImpl implements CampaignService {
         }
         com.sang.be_capnong.entity.DeliveryHub chosenHub = request.getHubId() != null ? hubService.find(request.getHubId()) : null;
         if (shipper != null) {
+            shipperTaskGuard.ensureCanAcceptPreOrder(shipper.getId(), chosenHub != null ? chosenHub.getHubId() : null);
             // Gắn đơn cho shipper cũng phải vừa sức chở của xe
             int shipperId = shipper.getId();
             requireCapacity(shipper, preOrderRepository.findAllById(request.getPreOrderIds()).stream()
@@ -1796,12 +1808,20 @@ public class CampaignServiceImpl implements CampaignService {
             if (!waiting && !reassign) continue;
             p.setDeliveryZone(zoneOf(p));
             Integer oldHubId = p.getHub() != null ? p.getHub().getHubId() : null;
-            p.setHub(Boolean.TRUE.equals(request.getDirect()) ? null : chosenHub != null ? chosenHub : resolveHub(p, null));
-            // Đổi sang hub khác thì hub mới phải xác nhận lại
-            if (!java.util.Objects.equals(oldHubId, p.getHub() != null ? p.getHub().getHubId() : null)) {
+            com.sang.be_capnong.entity.DeliveryHub targetHub = Boolean.TRUE.equals(request.getDirect()) ? null
+                    : chosenHub != null ? chosenHub : resolveHub(p, null);
+            Integer newHubId = targetHub != null ? targetHub.getHubId() : null;
+            if (!java.util.Objects.equals(oldHubId, newHubId)) {
+                com.sang.be_capnong.entity.HubTrip activeTrip = hubTripService.tripOfOrder(campaignId, p.getPreOrderId());
+                if (activeTrip != null
+                        && activeTrip.getStatus() != com.sang.be_capnong.enums.HubTripStatus.CANCELLED
+                        && (activeTrip.getStatus() != com.sang.be_capnong.enums.HubTripStatus.OPEN || activeTrip.getDriver() != null)) {
+                    throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
+                }
                 p.setHubReceivedAt(null);
                 p.setHubReceivedBy(null);
             }
+            p.setHub(targetHub);
             if (shipper != null) requireReceived(p);
             if (p.getHub() != null) hubNames.add(p.getHub().getName());
             p.setStatus(PreOrderStatus.READY);
@@ -1945,6 +1965,10 @@ public class CampaignServiceImpl implements CampaignService {
         p.setShipper(null);
         p.setUpdatedAt(LocalDateTime.now());
         preOrderRepository.save(p);
+        if (p.getBuyer() != null) {
+            notify(p.getBuyer(), "Đang điều phối shipper khác giao đơn",
+                    "Đơn " + p.getCode() + " đang được hệ thống điều phối shipper khác tại " + hubLabel(p) + " để giao tới bạn.");
+        }
         return toPreOrderResponse(p);
     }
 
@@ -1993,6 +2017,8 @@ public class CampaignServiceImpl implements CampaignService {
         User admin = currentUser();
         LocalDateTime now = LocalDateTime.now();
         int count = 0;
+        java.util.Set<Integer> touchedCampaignIds = new java.util.LinkedHashSet<>();
+        java.util.List<Integer> confirmedOrderIds = new java.util.ArrayList<>();
         for (Integer id : request.getPreOrderIds().stream().filter(java.util.Objects::nonNull).distinct().sorted().toList()) {
             PreOrder p = lockPreOrder(id);
             requireAtHub(p, hubId);
@@ -2004,14 +2030,22 @@ public class CampaignServiceImpl implements CampaignService {
             p.setUpdatedAt(now);
             preOrderRepository.save(p);
             count++;
+            touchedCampaignIds.add(p.getCampaign().getCampaignId());
+            confirmedOrderIds.add(p.getPreOrderId());
             if (p.getShipper() != null) {
                 notify(p.getShipper(), "Hub đã nhận hàng, mời bạn tới lấy",
-                        "Đơn " + p.getCode() + " đã được hub " + hub.getName() + " xác nhận. Bạn tới lấy và kiểm đủ thùng.");
+                        "Đơn " + p.getCode() + " đã được " + hubLabel(p) + " xác nhận. Bạn tới lấy và kiểm đủ thùng.");
+            }
+            if (p.getBuyer() != null && p.getStatus() == PreOrderStatus.READY) {
+                notify(p.getBuyer(), "Đơn đặt trước đã sẵn sàng tại hub",
+                        "Đơn " + p.getCode() + " đã được kiểm nhận tại " + hubLabel(p)
+                                + (p.getShipper() != null ? ", shipper " + nvl(p.getShipper().getFullName(), "") + " sẽ giao tới bạn." : ", đang chờ shipper nhận giao tới bạn."));
             }
         }
-        if (count > 0 && !request.getPreOrderIds().isEmpty()) {
-            PreOrder first = lockPreOrder(request.getPreOrderIds().get(0));
-            hubTripService.tryFinishTripOnHubReceived(first.getCampaign().getCampaignId(), hubId);
+        if (count > 0) {
+            for (Integer cid : touchedCampaignIds) {
+                hubTripService.tryFinishTripOnHubReceived(cid, hubId, confirmedOrderIds);
+            }
         }
         return count;
     }
@@ -2023,6 +2057,9 @@ public class CampaignServiceImpl implements CampaignService {
         com.sang.be_capnong.entity.DeliveryHub hub = hubService.find(hubId);
         PreOrder p = lockPreOrder(preOrderId);
         requireAtHub(p, hubId);
+        if (p.getHubReceivedAt() != null) {
+            throw new AppException(ErrorCode.PRE_ORDER_INVALID_STATUS);
+        }
         if (request == null || request.getCrates() == null || request.getCrates() < 1 || request.getCrates() > p.getCrateQuantity()
                 || isBlank(request.getNote()) || request.getNote().trim().length() > 500) {
             throw new AppException(ErrorCode.CAMPAIGN_INVALID_DATA);
@@ -2049,6 +2086,9 @@ public class CampaignServiceImpl implements CampaignService {
         com.sang.be_capnong.entity.DeliveryHub hub = hubService.find(hubId);
         PreOrder p = lockPreOrder(preOrderId);
         requireAtHub(p, hubId);
+        if (p.getHubReceivedAt() != null) {
+            throw new AppException(ErrorCode.PRE_ORDER_INVALID_STATUS);
+        }
         if (p.getHubIssueCrates() == null || p.getHubIssueCrates() < 1) {
             throw new AppException(ErrorCode.CAMPAIGN_INVALID_DATA);
         }
@@ -2057,7 +2097,7 @@ public class CampaignServiceImpl implements CampaignService {
         int issueCrates = p.getHubIssueCrates();
         int oldQty = p.getCrateQuantity();
         int canServe = Math.max(0, oldQty - issueCrates);
-        Campaign c = p.getCampaign();
+        Campaign c = lockCampaign(p.getCampaign().getCampaignId());
         CampaignDeposit d = depositRepository.findByPreOrderIdForUpdate(p.getPreOrderId()).orElse(null);
         List<Integer> weights = com.sang.be_capnong.util.CrateSplitter.decodeWeights(p.getCrateWeights(), p.getCrateSize(), oldQty);
         List<Integer> keptWeights = weights.subList(0, Math.min(canServe, weights.size()));
@@ -2080,6 +2120,7 @@ public class CampaignServiceImpl implements CampaignService {
             p.setCancelReason("Hư hỏng / thiếu hàng khi vận chuyển tới hub" + noteSuffix(p.getHubIssueNote()));
             p.setCancelledAt(now);
             p.setShortfallRefundAmount(scale2(nz(p.getShortfallRefundAmount()).add(refund)));
+            p.setHubIssueCrates(null);
             p.setHubReceivedAt(now);
             p.setHubReceivedBy(hubActorLabel(admin));
             p.setUpdatedAt(now);
@@ -2098,7 +2139,7 @@ public class CampaignServiceImpl implements CampaignService {
                 notify(driver, "Bồi thường thiếu/hư hàng tại hub",
                         "Đơn " + p.getCode() + " tại hub " + hub.getName() + " đã huỷ do thiếu/hư toàn bộ " + issueCrates + " thùng ("
                                 + plain(removedKg) + " kg × " + plain(p.getUnitPrice()) + "đ/kg)" + noteSuffix(p.getHubIssueNote())
-                                + (deducted.signum() > 0 ? ". Số tiền cần bồi thường: " + plain(deducted) + "đ. Vui lòng quét mã QR tại Hub hoặc trong mục Chuyến ra Hub để thanh toán." : "."));
+                                + (deducted.signum() > 0 ? ". Số tiền bồi thường: " + plain(deducted) + "đ. Hệ thống đã khấu trừ trực tiếp từ ví tài xế." : "."));
             }
             if (p.getShipper() != null) {
                 if (p.getCodReservedAmount() != null) {
@@ -2109,7 +2150,7 @@ public class CampaignServiceImpl implements CampaignService {
                         "Đơn " + p.getCode() + " tại hub " + hub.getName() + " đã bị huỷ do hư hỏng hàng.");
                 p.setShipper(null);
             }
-            hubTripService.tryFinishTripOnHubReceived(c.getCampaignId(), hubId);
+            hubTripService.tryFinishTripOnHubReceived(c.getCampaignId(), hubId, List.of(preOrderId));
             return toPreOrderResponse(p);
         }
 
@@ -2136,6 +2177,7 @@ public class CampaignServiceImpl implements CampaignService {
         }
         p.setRemainingAmount(newRemaining);
         p.setShortfallRefundAmount(scale2(nz(p.getShortfallRefundAmount()).add(refund)));
+        p.setHubIssueCrates(null);
         p.setHubReceivedAt(now);
         p.setHubReceivedBy(hubActorLabel(admin));
         p.setUpdatedAt(now);
@@ -2157,13 +2199,13 @@ public class CampaignServiceImpl implements CampaignService {
                     "Đơn " + p.getCode() + " tại hub " + hub.getName() + " chốt nhận " + canServe + "/" + oldQty + " thùng (thiếu/hư "
                             + issueCrates + " thùng = " + plain(removedKg) + " kg × " + plain(p.getUnitPrice()) + "đ/kg)"
                             + noteSuffix(p.getHubIssueNote())
-                            + (deducted.signum() > 0 ? ". Số tiền cần bồi thường: " + plain(deducted) + "đ. Vui lòng quét mã QR tại Hub hoặc trong mục Chuyến ra Hub để thanh toán." : "."));
+                            + (deducted.signum() > 0 ? ". Số tiền bồi thường: " + plain(deducted) + "đ. Hệ thống đã khấu trừ trực tiếp từ ví tài xế." : "."));
         }
         if (p.getShipper() != null) {
             notify(p.getShipper(), "Hub đã nhận hàng, mời bạn tới lấy",
                     "Đơn " + p.getCode() + " đã được hub " + hub.getName() + " xác nhận thực nhận " + canServe + " thùng. Bạn tới lấy và kiểm hàng.");
         }
-        hubTripService.tryFinishTripOnHubReceived(c.getCampaignId(), hubId);
+        hubTripService.tryFinishTripOnHubReceived(c.getCampaignId(), hubId, List.of(preOrderId));
         return toPreOrderResponse(p);
     }
 
@@ -2195,6 +2237,9 @@ public class CampaignServiceImpl implements CampaignService {
         com.sang.be_capnong.entity.DeliveryHub hub = hubService.find(hubId);
         PreOrder p = lockPreOrder(preOrderId);
         requireAtHub(p, hubId);
+        if (p.getHubReceivedAt() != null) {
+            throw new AppException(ErrorCode.PRE_ORDER_INVALID_STATUS);
+        }
         p.setHubIssueCrates(null);
         p.setHubIssueNote(null);
         p.setUpdatedAt(LocalDateTime.now());
@@ -2618,6 +2663,7 @@ public class CampaignServiceImpl implements CampaignService {
                             + (r.getProductName() != null ? r.getProductName() + " " : "") + plain(r.getSurplusVolumeKg()) + " kg bạn "
                             + (wasApproved ? "đã được duyệt" : "đã đăng ký") + " cũng được huỷ, bạn không cần mang hàng tới điểm gom.");
         }
+        hubTripService.cancelTripsForCampaign(c.getCampaignId(), reason);
         c.setStatus(CampaignStatus.CANCELLED);
         c.setCancelReason(reason);
         c.setCancelledAt(now);
@@ -3212,6 +3258,11 @@ public class CampaignServiceImpl implements CampaignService {
     }
 
     private PreOrderResponse toPreOrderResponse(PreOrder p) {
+        return toPreOrderResponse(p, null);
+    }
+
+    private PreOrderResponse toPreOrderResponse(PreOrder p,
+            java.util.Map<Integer, java.util.Map<Integer, String>> stageCache) {
         CampaignDeposit d = p.getDeposit() != null ? p.getDeposit()
                 : depositRepository.findByPreOrder_PreOrderId(p.getPreOrderId()).orElse(null);
         boolean showLink = d != null && d.getStatus() == CampaignDepositStatus.PENDING;
@@ -3274,8 +3325,7 @@ public class CampaignServiceImpl implements CampaignService {
                 .qrCode(p.getQrCode())
                 .status(p.getStatus().name())
                 // Đã chốt ra hub chưa có nghĩa hàng đã tới: xem xe đang ở chặng nào
-                .hubStage(p.getStatus() == PreOrderStatus.READY && p.getHub() != null && p.getPickedUpAt() == null
-                        ? hubTripService.hubStageOf(p.getCampaign().getCampaignId(), p.getPreOrderId()) : null)
+                .hubStage(resolvePreOrderHubStage(p, stageCache))
                 .shipperId(p.getShipper() != null ? p.getShipper().getId() : null)
                 .hubReceivedAt(p.getHubReceivedAt())
                 .hubReceivedBy(p.getHubReceivedBy())
@@ -3303,5 +3353,42 @@ public class CampaignServiceImpl implements CampaignService {
                 .cancelledAt(p.getCancelledAt())
                 .createdAt(p.getCreatedAt())
                 .build();
+    }
+
+    private String resolvePreOrderHubStage(PreOrder p, java.util.Map<Integer, java.util.Map<Integer, String>> stageCache) {
+        if (p.getStatus() != PreOrderStatus.READY || p.getHub() == null || p.getPickedUpAt() != null) {
+            return null;
+        }
+        if (p.getHubReceivedAt() != null) {
+            return "AT_HUB";
+        }
+        int cid = p.getCampaign().getCampaignId();
+        if (stageCache != null) {
+            var map = stageCache.computeIfAbsent(cid, hubTripService::hubStagesByOrderId);
+            String stage = map.get(p.getPreOrderId());
+            if (stage != null) return stage;
+            return map.isEmpty() ? "AT_HUB" : "AT_SITE";
+        }
+        return hubTripService.hubStageOf(cid, p.getPreOrderId());
+    }
+
+    private void enrichBuyerTimeline(PreOrderResponse r,
+            java.util.Map<Integer, java.util.Map<Integer, com.sang.be_capnong.service.campaign.HubTripService.OrderTripTimeline>> cache) {
+        if (r == null) return;
+        var byOrder = cache.computeIfAbsent(r.getCampaignId(), hubTripService::timelinesByOrderId);
+        var tl = byOrder.get(r.getPreOrderId());
+        if (tl != null) {
+            r.setTripStartedAt(tl.tripStartedAt());
+            r.setHubArrivedAt(tl.hubArrivedAt());
+        }
+    }
+
+    private static PreOrderResponse sanitizeForBuyer(PreOrderResponse r) {
+        if (r == null) return null;
+        r.setCodReservedAmount(null);
+        r.setShipperIncomeAmount(null);
+        r.setShipperEarnEstimate(null);
+        r.setHubReceivedBy(null);
+        return r;
     }
 }

@@ -116,6 +116,9 @@ public class PreOrderResponse {
     LocalDateTime depositPaidAt;
     LocalDateTime packedAt;
     LocalDateTime readyAt;
+    /** Thời điểm xe tải rời điểm tập kết ra hub & thời điểm xe tới hub */
+    LocalDateTime tripStartedAt;
+    LocalDateTime hubArrivedAt;
     LocalDateTime pickedUpAt;
     LocalDateTime deliveredAt;
     LocalDateTime cancelledAt;

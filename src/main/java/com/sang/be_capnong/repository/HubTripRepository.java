@@ -25,6 +25,13 @@ public interface HubTripRepository extends JpaRepository<HubTrip, Integer> {
 
     boolean existsByDriver_IdAndStatusIn(int driverId, Collection<HubTripStatus> statuses);
 
+    List<HubTrip> findByDriver_IdAndStatusIn(int driverId, Collection<HubTripStatus> statuses);
+
+    List<HubTrip> findByStatusIn(Collection<HubTripStatus> statuses);
+
+    @Query("select t from HubTrip t where t.status in (com.sang.be_capnong.enums.HubTripStatus.ACCEPTED, com.sang.be_capnong.enums.HubTripStatus.ARRIVED_AT_SITE, com.sang.be_capnong.enums.HubTripStatus.IN_TRANSIT) or (t.status = com.sang.be_capnong.enums.HubTripStatus.DELIVERED and t.paidAt is null)")
+    List<HubTrip> findIncomingTrackingCandidates();
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from HubTrip t where t.tripId = :id")
     Optional<HubTrip> findByIdForUpdate(@Param("id") int id);

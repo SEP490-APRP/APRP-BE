@@ -194,10 +194,14 @@ public class NotificationServiceImpl implements NotificationService {
             Map<String, Object> pushData = new HashMap<>();
             pushData.put("notificationId", un.getId());
             pushData.put("notiId", notification.getNotiId());
-            pushData.put("type", notification.getType() != null ? notification.getType() : "GENERAL");
+            String notiType = notification.getType() != null ? notification.getType() : "GENERAL";
+            pushData.put("type", notiType);
             if (notification.getReferenceId() != null) {
                 pushData.put("referenceId", notification.getReferenceId());
-                pushData.put("orderId", notification.getReferenceId());
+                String upperType = notiType.toUpperCase();
+                if (!upperType.startsWith("HUB_TRIP") && !upperType.startsWith("CAMPAIGN_")) {
+                    pushData.put("orderId", notification.getReferenceId());
+                }
             }
             if (user.getRole() != null) {
                 pushData.put("role", user.getRole().getName());
@@ -219,7 +223,9 @@ public class NotificationServiceImpl implements NotificationService {
     private String resolveChannelId(String notiType) {
         if (notiType == null) return "general_promotions";
         String upper = notiType.toUpperCase();
-        if (upper.startsWith("ORDER_") || upper.startsWith("NEW_ORDER") || upper.startsWith("SHIPPER_") || upper.startsWith("DISPATCH_")) {
+        if (upper.startsWith("ORDER_") || upper.startsWith("NEW_ORDER")
+                || upper.startsWith("SHIPPER_") || upper.startsWith("DISPATCH_")
+                || upper.startsWith("HUB_TRIP") || upper.startsWith("CAMPAIGN_")) {
             return "order_updates";
         }
         if (upper.startsWith("CHAT_")) {

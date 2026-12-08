@@ -25,6 +25,8 @@ import java.util.regex.Pattern;
 public class AdminHubScopeInterceptor implements HandlerInterceptor {
 
     static final Pattern HUB_ORDERS_GET = Pattern.compile("^/admin/hubs/\\d+/orders$");
+    static final Pattern HUB_INCOMING_TRIPS_GET = Pattern.compile("^/admin/hubs/\\d+/incoming-trips$");
+    static final Pattern HUB_TRIP_TRACKING_GET = Pattern.compile("^/admin/hub-trips/\\d+/tracking$");
     static final Pattern HUB_ORDERS_RECEIVE = Pattern.compile("^/admin/hubs/\\d+/orders/receive$");
     static final Pattern HUB_ORDER_ISSUE = Pattern.compile("^/admin/hubs/\\d+/orders/\\d+/(issue|confirm-issue|clear-issue)$");
 
@@ -115,8 +117,11 @@ public class AdminHubScopeInterceptor implements HandlerInterceptor {
         if (isAllowedCommonSubAdmin(method, path)) {
             return true;
         }
-        // Điểm trung chuyển (Hub): chỉ được xem hub của mình và thao tác nhận hàng / báo sự cố
-        if ("GET".equalsIgnoreCase(method) && ("/admin/hubs".equals(path) || HUB_ORDERS_GET.matcher(path).matches())) {
+        // Điểm trung chuyển (Hub): chỉ được xem hub của mình và thao tác nhận hàng / báo sự cố / theo dõi xe tới hub
+        if ("GET".equalsIgnoreCase(method) && ("/admin/hubs".equals(path)
+                || HUB_ORDERS_GET.matcher(path).matches()
+                || HUB_INCOMING_TRIPS_GET.matcher(path).matches()
+                || HUB_TRIP_TRACKING_GET.matcher(path).matches())) {
             return true;
         }
         if ("PUT".equalsIgnoreCase(method)
@@ -143,7 +148,7 @@ public class AdminHubScopeInterceptor implements HandlerInterceptor {
             return true;
         }
         // Các API vận hành chiến dịch (quyền sở hữu campaignId được kiểm tra sâu trong service)
-        if ("GET".equalsIgnoreCase(method) && CAMP_GET.matcher(path).matches()) {
+        if ("GET".equalsIgnoreCase(method) && (CAMP_GET.matcher(path).matches() || HUB_TRIP_TRACKING_GET.matcher(path).matches())) {
             return true;
         }
         if ("PUT".equalsIgnoreCase(method) && CAMP_PUT.matcher(path).matches()) {

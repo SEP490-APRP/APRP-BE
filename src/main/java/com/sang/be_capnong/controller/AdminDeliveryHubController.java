@@ -29,6 +29,7 @@ public class AdminDeliveryHubController {
     DeliveryHubService hubService;
     HubManagerService hubManagerService;
     com.sang.be_capnong.service.CampaignService campaignService;
+    com.sang.be_capnong.service.campaign.HubTripTrackingService hubTripTrackingService;
 
     @Operation(summary = "Danh sách hub (kể cả hub đã ngưng)")
     @GetMapping("")
@@ -42,6 +43,15 @@ public class AdminDeliveryHubController {
     @PreAuthorize("hasRole('ADMIN')")
     public ApiResponse<List<com.sang.be_capnong.dto.response.campaign.PreOrderResponse>> orders(@PathVariable int id) {
         return ApiResponse.<List<com.sang.be_capnong.dto.response.campaign.PreOrderResponse>>builder().result(campaignService.getHubOrders(id)).build();
+    }
+
+    @Operation(summary = "Danh sách chuyến xe tải đang vận chuyển hoặc sắp tới Hub")
+    @GetMapping("/{id}/incoming-trips")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<List<com.sang.be_capnong.dto.response.hub.HubTripSummaryResponse>> incomingTrips(@PathVariable int id) {
+        return ApiResponse.<List<com.sang.be_capnong.dto.response.hub.HubTripSummaryResponse>>builder()
+                .result(hubTripTrackingService.getHubIncomingTrips(id))
+                .build();
     }
 
     @Operation(summary = "Hub xác nhận đã nhận hàng")
