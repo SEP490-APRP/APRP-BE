@@ -6,6 +6,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.Collection;
@@ -45,6 +47,19 @@ public interface ReturnRequestRepository extends JpaRepository<ReturnRequest, In
     long countByStatus(ReturnStatus status);
 
     long countByShop_IdAndStatus(int shopId, ReturnStatus status);
+
+    /** Đếm số cờ rủi ro còn hiệu lực (khiếu nại hàng hỏng được Admin xác nhận và chưa gỡ cờ) của shop */
+    @Query("SELECT COUNT(r) FROM ReturnRequest r WHERE r.shop.id = :shopId " +
+            "AND r.status IN :statuses AND r.adminRemark IS NOT NULL " +
+            "AND (r.riskFlagResolved IS NULL OR r.riskFlagResolved = false)")
+    long countActiveRiskFlagsByShop(@Param("shopId") int shopId, @Param("statuses") Collection<ReturnStatus> statuses);
+
+    /** Danh sách các khiếu nại được Admin duyệt cấu thành cờ rủi ro còn hiệu lực của shop */
+    @Query("SELECT r FROM ReturnRequest r WHERE r.shop.id = :shopId " +
+            "AND r.status IN :statuses AND r.adminRemark IS NOT NULL " +
+            "AND (r.riskFlagResolved IS NULL OR r.riskFlagResolved = false) " +
+            "ORDER BY r.updatedAt DESC")
+    List<ReturnRequest> findActiveRiskFlagsByShop(@Param("shopId") int shopId, @Param("statuses") Collection<ReturnStatus> statuses);
 
     /** Đếm số cờ rủi ro (khiếu nại hàng hỏng được Admin xác nhận) của shop */
     long countByShop_IdAndStatusInAndAdminRemarkIsNotNull(int shopId, Collection<ReturnStatus> statuses);

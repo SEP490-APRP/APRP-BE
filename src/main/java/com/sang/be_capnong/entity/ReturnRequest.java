@@ -79,6 +79,14 @@ public class ReturnRequest {
     @Column(length = 1000)
     String adminRemark;
 
+    /** Cờ rủi ro đã được Admin gỡ/xử lý hay chưa (tránh ghi đè status gốc sang REJECTED) */
+    Boolean riskFlagResolved;
+
+    LocalDateTime riskFlagResolvedAt;
+
+    @Column(length = 500)
+    String riskFlagResolutionNote;
+
     LocalDateTime createdAt;
     LocalDateTime updatedAt;
 
@@ -100,6 +108,9 @@ public class ReturnRequest {
         }
         if (this.isShippingFeePaid == null) {
             this.isShippingFeePaid = false;
+        }
+        if (this.riskFlagResolved == null) {
+            this.riskFlagResolved = false;
         }
     }
 
