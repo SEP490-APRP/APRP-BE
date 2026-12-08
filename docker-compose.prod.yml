@@ -1,0 +1,81 @@
+# Production stack: MySQL 8.0 + APRP-BE (Java 21) + Caddy (Auto HTTPS)
+# Cách chạy trên VPS/GCP VM:
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+
+services:
+  db:
+    image: mysql:8.0
+    container_name: aprp_mysql_prod
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+07:00
+      - --innodb-buffer-pool-size=512M
+    environment:
+      TZ: Asia/Ho_Chi_Minh
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-DB_CapNong}
+      MYSQL_USER: ${MYSQL_USER:-capnong}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    volumes:
+      - mysql_prod_data:/var/lib/mysql
+    networks:
+      - aprp_internal
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aprp_backend_prod
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - .env.prod
+    environment:
+      SPRING_PROFILES_ACTIVE: server
+      TZ: Asia/Ho_Chi_Minh
+      JAVA_OPTS: ${JAVA_OPTS:--Xms512m -Xmx1536m -XX:+UseG1GC}
+      DB_URL: jdbc:mysql://db:3306/${MYSQL_DATABASE:-DB_CapNong}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Ho_Chi_Minh&useUnicode=true&characterEncoding=UTF-8
+      DB_USERNAME: ${MYSQL_USER:-capnong}
+      DB_PASSWORD: ${MYSQL_PASSWORD}
+    volumes:
+      - ./secrets:/app/secrets:ro
+    networks:
+      - aprp_internal
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: aprp_caddy_prod
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      API_DOMAIN: ${API_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - aprp_internal
+
+networks:
+  aprp_internal:
+    driver: bridge
+
+volumes:
+  mysql_prod_data:
+  caddy_data:
+  caddy_config:

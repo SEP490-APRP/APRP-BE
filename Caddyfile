@@ -1,0 +1,11 @@
+{$API_DOMAIN} {
+    encode zstd gzip
+
+    # Khớp giới hạn upload 50MB của Spring Boot (dư thêm cho multipart headers)
+    request_body {
+        max_size 55MB
+    }
+
+    # Caddy tự động hỗ trợ HTTP/1.1, HTTP/2 và WebSocket (wss://) cho /api/ws
+    reverse_proxy backend:8080
+}

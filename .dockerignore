@@ -1,0 +1,32 @@
+# Build artifacts & IDE
+target/
+.idea/
+*.iml
+.vscode/
+.mvn/wrapper/maven-wrapper.jar
+
+# Git & Docs
+.git/
+.gitignore
+.gitattributes
+.github/
+doc/
+local-docs/
+db/
+*.md
+*.log
+
+# Secrets & local env (không bao giờ đóng gói vào Docker image)
+.env
+.env.*
+*.env
+credentials.json
+**/credentials.json
+secrets/
+
+# Tests
+src/test/
+
+# Docker compose files
+docker-compose*.yml
+Caddyfile
