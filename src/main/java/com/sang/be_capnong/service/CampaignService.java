@@ -172,6 +172,8 @@ public interface CampaignService {
     /** Hub xác nhận nhận thực tế đơn có thiếu/hư (trừ thùng hư, tính lại tiền và hoàn cọc cho người mua) */
     PreOrderResponse confirmHubIssue(int hubId, int preOrderId);
 
+    PreOrderResponse confirmHubIssue(int hubId, int preOrderId, String settlementMethod);
+
     /** Hủy báo thiếu/hư để đưa đơn về trạng thái bình thường */
     PreOrderResponse clearHubIssue(int hubId, int preOrderId);
 

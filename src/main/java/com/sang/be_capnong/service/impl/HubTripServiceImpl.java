@@ -893,7 +893,7 @@ public class HubTripServiceImpl implements HubTripService {
         if (stopIdx < 0) throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
         for (int i = 0; i < stopIdx; i++) {
             HubTripStop prev = stops.get(i);
-            if (prev.getArrivedAt() == null) {
+            if (prev.getArrivedAt() == null || !isStopConfirmed(prev)) {
                 throw new AppException(ErrorCode.HUB_PREVIOUS_STOP_NOT_CONFIRMED);
             }
         }

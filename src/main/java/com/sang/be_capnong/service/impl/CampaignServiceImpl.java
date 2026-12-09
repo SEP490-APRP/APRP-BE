@@ -1819,8 +1819,10 @@ public class CampaignServiceImpl implements CampaignService {
                         && activeTrip.getStatus() != com.sang.be_capnong.enums.HubTripStatus.CANCELLED
                         && (activeTrip.getStatus() != com.sang.be_capnong.enums.HubTripStatus.OPEN || activeTrip.getDriver() != null)) {
                     Integer plannedHubId = hubTripService.plannedHubIdOfOrder(campaignId, p.getPreOrderId());
-                    // Cho phép gán hub lần đầu (oldHubId == null) khi khớp đúng hub đã xếp trên chuyến xe; chỉ chặn đổi hub khác hoặc giao thẳng
-                    if (oldHubId != null || newHubId == null || !java.util.Objects.equals(plannedHubId, newHubId)) {
+                    boolean beforePickup = activeTrip.getStatus() == com.sang.be_capnong.enums.HubTripStatus.OPEN
+                            || activeTrip.getStatus() == com.sang.be_capnong.enums.HubTripStatus.ACCEPTED;
+                    // Cho phép gán/đồng bộ hub trước khi xe lấy hàng khi khớp đúng hub đã xếp trên chuyến xe
+                    if (!beforePickup || newHubId == null || !java.util.Objects.equals(plannedHubId, newHubId)) {
                         throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
                     }
                 }
@@ -2088,6 +2090,17 @@ public class CampaignServiceImpl implements CampaignService {
     @Override
     @Transactional
     public PreOrderResponse confirmHubIssue(int hubId, int preOrderId) {
+        return confirmHubIssue(hubId, preOrderId, "WALLET");
+    }
+
+    @Override
+    @Transactional
+    public PreOrderResponse confirmHubIssue(int hubId, int preOrderId, String settlementMethod) {
+        String method = isBlank(settlementMethod) ? "WALLET" : settlementMethod.trim().toUpperCase();
+        if (!"WALLET".equals(method) && !"QR_TRANSFER".equals(method)) {
+            throw new AppException(ErrorCode.CAMPAIGN_INVALID_DATA);
+        }
+        boolean qrSettlement = "QR_TRANSFER".equals(method);
         adminScopeService.requireCanAccessHub(hubId);
         com.sang.be_capnong.entity.DeliveryHub hub = hubService.find(hubId);
         PreOrder p = lockPreOrder(preOrderId);
@@ -2139,13 +2152,16 @@ public class CampaignServiceImpl implements CampaignService {
             notify(p.getBuyer(), "Đơn đặt trước bị huỷ do hàng hư hỏng khi vận chuyển",
                     "Đơn " + p.getCode() + " bị hư hỏng / thiếu toàn bộ khi vận chuyển tới hub " + hub.getName()
                             + noteSuffix(p.getHubIssueNote()) + ". " + plain(refund) + "đ tiền cọc đã được hoàn vào ví CapNong của bạn.");
-            BigDecimal deducted = deductDriverDamage(c, p, removedKg);
+            BigDecimal deducted = settleDriverDamage(c, p, removedKg, qrSettlement);
             User driver = hubTripService.driverOf(c.getCampaignId(), preOrderId);
             if (driver != null) {
+                String settleText = qrSettlement
+                        ? ". Số tiền bồi thường: " + plain(deducted) + "đ. Admin đã xác nhận thu trực tiếp qua chuyển khoản QR."
+                        : ". Số tiền bồi thường: " + plain(deducted) + "đ. Hệ thống đã khấu trừ trực tiếp từ ví tài xế.";
                 notify(driver, "Bồi thường thiếu/hư hàng tại hub",
                         "Đơn " + p.getCode() + " tại hub " + hub.getName() + " đã huỷ do thiếu/hư toàn bộ " + issueCrates + " thùng ("
                                 + plain(removedKg) + " kg × " + plain(p.getUnitPrice()) + "đ/kg)" + noteSuffix(p.getHubIssueNote())
-                                + (deducted.signum() > 0 ? ". Số tiền bồi thường: " + plain(deducted) + "đ. Hệ thống đã khấu trừ trực tiếp từ ví tài xế." : "."));
+                                + (deducted.signum() > 0 ? settleText : "."));
             }
             if (p.getShipper() != null) {
                 if (p.getCodReservedAmount() != null) {
@@ -2198,14 +2214,17 @@ public class CampaignServiceImpl implements CampaignService {
                         + plain(newKg) + " kg) do hư/thiếu " + issueCrates + " thùng tại hub " + hub.getName()
                         + noteSuffix(p.getHubIssueNote()) + ". " + plain(refund) + "đ tiền cọc dư đã hoàn vào ví CapNong. Khi nhận hàng bạn trả "
                         + plain(p.getRemainingAmount()) + "đ.");
-        BigDecimal deducted = deductDriverDamage(c, p, removedKg);
+        BigDecimal deducted = settleDriverDamage(c, p, removedKg, qrSettlement);
         User driver = hubTripService.driverOf(c.getCampaignId(), preOrderId);
         if (driver != null) {
+            String settleText = qrSettlement
+                    ? ". Số tiền bồi thường: " + plain(deducted) + "đ. Admin đã xác nhận thu trực tiếp qua chuyển khoản QR."
+                    : ". Số tiền bồi thường: " + plain(deducted) + "đ. Hệ thống đã khấu trừ trực tiếp từ ví tài xế.";
             notify(driver, "Bồi thường thiếu/hư hàng tại hub",
                     "Đơn " + p.getCode() + " tại hub " + hub.getName() + " chốt nhận " + canServe + "/" + oldQty + " thùng (thiếu/hư "
                             + issueCrates + " thùng = " + plain(removedKg) + " kg × " + plain(p.getUnitPrice()) + "đ/kg)"
                             + noteSuffix(p.getHubIssueNote())
-                            + (deducted.signum() > 0 ? ". Số tiền bồi thường: " + plain(deducted) + "đ. Hệ thống đã khấu trừ trực tiếp từ ví tài xế." : "."));
+                            + (deducted.signum() > 0 ? settleText : "."));
         }
         if (p.getShipper() != null) {
             notify(p.getShipper(), "Hub đã nhận hàng, mời bạn tới lấy",
@@ -2224,13 +2243,17 @@ public class CampaignServiceImpl implements CampaignService {
         return base;
     }
 
-    /** Trừ tiền bồi thường hàng thiếu/hư từ ký quỹ/ví tài xế xe tải trước khi giải ngân chuyến */
-    private BigDecimal deductDriverDamage(Campaign c, PreOrder p, BigDecimal removedKg) {
+    /** Thu bồi thường hàng thiếu/hư: trừ ví tài xế (WALLET) hoặc ghi nhận thu trực tiếp qua QR (QR_TRANSFER) */
+    private BigDecimal settleDriverDamage(Campaign c, PreOrder p, BigDecimal removedKg, boolean qrSettlement) {
         if (removedKg == null || removedKg.signum() <= 0) return BigDecimal.ZERO;
         BigDecimal damageAmount = nz(p.getUnitPrice()).multiply(removedKg).setScale(0, RoundingMode.HALF_UP);
         if (damageAmount.signum() <= 0) return BigDecimal.ZERO;
         com.sang.be_capnong.entity.HubTrip trip = hubTripService.tripOfOrder(c.getCampaignId(), p.getPreOrderId());
         if (trip == null || trip.getDriver() == null || trip.getPaidAt() != null) return BigDecimal.ZERO;
+        if (qrSettlement) {
+            escrowService.recordDriverQrDamageCompensation(trip, p, damageAmount);
+            return damageAmount;
+        }
         escrowService.deductDriverTripDamage(trip, p, damageAmount);
         hubTripService.recordDamagePenalty(trip.getTripId(), p.getPreOrderId(), damageAmount);
         return damageAmount;
