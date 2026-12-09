@@ -17,6 +17,8 @@ public interface WithdrawRequestRepository extends JpaRepository<WithdrawRequest
 
     List<WithdrawRequest> findByWallet_WalletIdOrderByCreatedAtDesc(int walletId);
 
+    List<WithdrawRequest> findByWallet_User_IdOrderByCreatedAtDesc(int userId);
+
     List<WithdrawRequest> findByStatusOrderByCreatedAtAsc(WithdrawStatus status);
 
     List<WithdrawRequest> findByStatusOrderByCreatedAtDesc(WithdrawStatus status);

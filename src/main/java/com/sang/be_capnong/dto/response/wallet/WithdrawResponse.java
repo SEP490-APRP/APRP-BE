@@ -5,6 +5,7 @@ import lombok.experimental.FieldDefaults;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 @Builder
@@ -30,6 +31,8 @@ public class WithdrawResponse {
     String note;
     String adminNote;
     String adminName;
+    String proofImageUrl;
+    List<String> proofImageUrls;
     LocalDateTime createdAt;
     LocalDateTime processedAt;
 }
