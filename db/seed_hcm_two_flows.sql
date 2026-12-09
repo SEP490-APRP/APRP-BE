@@ -320,7 +320,8 @@ INSERT INTO campaign_farm_registrations
   proposed_price_per_kg, agreed_price_per_kg, price_committed, shelf_life_tier, allocated_volume_kg,
   received_weight_kg, rejected_weight_kg, accepted_weight_kg, quality_passed, intake_note, intake_at,
   payout_amount, paid_out_at, created_at, updated_at)
-SELECT @camp, s.id, v.kg, @today - INTERVAL 1 DAY, NULL, 'APPROVED', NULL, @now - INTERVAL 3 DAY, 'Khoai lang mật', '',
+SELECT @camp, s.id, v.kg, @today - INTERVAL 1 DAY, NULL, 'APPROVED', NULL, @now - INTERVAL 3 DAY, 'Khoai lang mật',
+       'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796553872/products/l5k9ebhetz1ixfvmzhcf.jpg,https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=1000&q=80',
        15000, 15000, 1, 'DAYS_5_6', v.kg, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, @now - INTERVAL 6 DAY, @now
 FROM users s
 JOIN (
@@ -434,7 +435,8 @@ INSERT INTO campaign_farm_registrations
   proposed_price_per_kg, agreed_price_per_kg, price_committed, shelf_life_tier, allocated_volume_kg,
   received_weight_kg, rejected_weight_kg, accepted_weight_kg, quality_passed, intake_note, intake_at,
   payout_amount, paid_out_at, created_at, updated_at)
-SELECT @camp2, s.id, v.kg, @today - INTERVAL 1 DAY, NULL, 'APPROVED', NULL, @now - INTERVAL 3 DAY, 'Xoài cát', '',
+SELECT @camp2, s.id, v.kg, @today - INTERVAL 1 DAY, NULL, 'APPROVED', NULL, @now - INTERVAL 3 DAY, 'Xoài cát',
+       'https://images.unsplash.com/photo-1553279768-865429fa0078?auto=format&fit=crop&w=1000&q=80,https://images.unsplash.com/photo-1619566636858-adf3ef46400b?auto=format&fit=crop&w=800&q=80',
        22000, 22000, 1, v.tier, v.kg, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, @now - INTERVAL 5 DAY, @now
 FROM users s
 JOIN (
@@ -890,7 +892,8 @@ INSERT INTO campaign_farm_registrations
   proposed_price_per_kg, agreed_price_per_kg, price_committed, shelf_life_tier, allocated_volume_kg,
   received_weight_kg, rejected_weight_kg, accepted_weight_kg, quality_passed, intake_note, intake_at,
   payout_amount, paid_out_at, created_at, updated_at)
-SELECT @camp4, s.id, v.kg, @today - INTERVAL 6 DAY, NULL, 'APPROVED', NULL, @now - INTERVAL 7 DAY, 'Bưởi da xanh', '',
+SELECT @camp4, s.id, v.kg, @today - INTERVAL 6 DAY, NULL, 'APPROVED', NULL, @now - INTERVAL 7 DAY, 'Bưởi da xanh',
+       'https://images.unsplash.com/photo-1611080626919-7cf5a9dbab5b?auto=format&fit=crop&w=800&q=80,https://images.unsplash.com/photo-1619566636858-adf3ef46400b?auto=format&fit=crop&w=800&q=80',
        20000, 20000, 1, v.tier, v.kg, v.kg, 0, v.kg, 1, 'Đạt chuẩn, đủ kg', @now - INTERVAL 4 DAY, NULL, NULL, @now - INTERVAL 9 DAY, @now
 FROM users s
 JOIN (

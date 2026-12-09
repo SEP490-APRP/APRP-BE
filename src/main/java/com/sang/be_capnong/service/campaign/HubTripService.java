@@ -67,6 +67,8 @@ public interface HubTripService {
 
     HubTrip tripOfOrder(int campaignId, int orderId);
 
+    Integer plannedHubIdOfOrder(int campaignId, int orderId);
+
     void recordDamagePenalty(int tripId, int orderId, BigDecimal penalty);
 
     void tryFinishTripOnHubReceived(int campaignId, int hubId);
