@@ -25,7 +25,10 @@
 --       trong 3 km: taixe1 (1 tấn), taixe2 (bán tải), taixe3 (1 tấn)
 --       3 - 5 km: taixe4 (2 tấn) · 5 - 10 km: taixe5 (2 tấn), taixe6 (5 tấn)
 --       10 - 20 km: taixe7 (5 tấn), taixe8 (1 tấn) · trên 20 km: taixe9 (5 tấn, chỉ hiện khi chọn "Tất cả")
---   giaohang1..4@gmail.com    shipper giao tận nhà (giaohang4 đi xe máy, chở tối đa 60 kg)
+--   giaohang1..4@gmail.com    shipper giao tận nhà (giaohang4 đi xe máy, chở tối đa 60 kg; giữ nguyên loại xe VAN cho giaohang1..3)
+--                              - giaohang1@gmail.com: đang có 1 đơn SHIPPING (để test Khóa chéo / Map / Thu nhập / Lịch sử)
+--                              - giaohang2@gmail.com: RẢNH HOÀN TOÀN (0 đơn đang giao), dùng để demo luồng nhận đơn thường:
+--                                có sẵn 3 đơn READY gần khu vực Thủ Đức gồm 1 COD (shop9 -> buyer4) & 2 PayOS (shop8 -> buyer7, shop9 -> buyer1)
 --
 -- Đơn TEST-HV-PO-20 (Long Thành, 60 kg) xa mọi hub hơn 20 km nên CHƯA chia hub: còn đơn này thì chưa gọi xe được.
 -- Mở tab Bản đồ hub để thêm hub mới ở Long Thành, hoặc gán đơn vào một hub có sẵn, rồi đổi cỡ xe để so số xe.
@@ -154,7 +157,9 @@ INSERT INTO tmp_hv_product VALUES
 (2,2,'Khoai lang tím',24000,300),(2,3,'Bí đỏ hồ lô',16000,250),(2,1,'Cải bó xôi',22000,120),(2,4,'Bông cải xanh',38000,110),(2,3,'Cà chua bi',34000,130),(2,2,'Cà rốt',24000,160),(2,4,'Nấm đùi gà',35000,100),(2,2,'Bắp ngọt',13000,170),(2,3,'Ớt chuông đỏ',40000,90),(2,1,'Cải ngọt',18000,140),
 (3,2,'Củ cải trắng',14000,200),(3,3,'Dưa leo',17000,180),(3,3,'Cà chua bi',35000,140),(3,1,'Xà lách mỡ',18000,130),(3,3,'Khổ qua',20000,110),(3,2,'Cà rốt',23000,150),(3,1,'Bắp cải trắng',16000,140),(3,3,'Chanh không hạt',18000,130),(3,1,'Rau thơm',29000,80),(3,1,'Đậu bắp',21000,130),
 (4,1,'Rau muống',12000,160),(4,1,'Cải thìa',16000,120),(4,2,'Khoai tây vàng',30000,150),(4,3,'Bí đao',13000,180),(4,2,'Cà rốt',24000,140),(4,4,'Nấm đùi gà',33000,110),(4,1,'Đậu bắp',21000,130),(4,2,'Bí ngòi xanh',25000,120),(4,1,'Cải bẹ xanh',17000,120),(4,3,'Cà chua',20000,150),
-(5,2,'Khoai mì',11000,500),(5,3,'Bí đao',13000,300),(5,1,'Rau ngót',10000,160),(5,1,'Mồng tơi',10000,180),(5,2,'Khoai lang mật',21000,200),(5,3,'Bí đỏ hồ lô',17000,160),(5,1,'Rau dền',14000,140),(5,2,'Khoai môn',34000,120),(5,4,'Nấm đùi gà',33000,100),(5,3,'Ớt chuông đỏ',41000,85),(5,1,'Đậu bắp',22000,130),(5,3,'Cà chua',20000,160),(5,3,'Cà chua bi',32000,110);
+(5,2,'Khoai mì',11000,500),(5,3,'Bí đao',13000,300),(5,1,'Rau ngót',10000,160),(5,1,'Mồng tơi',10000,180),(5,2,'Khoai lang mật',21000,200),(5,3,'Bí đỏ hồ lô',17000,160),(5,1,'Rau dền',14000,140),(5,2,'Khoai môn',34000,120),(5,4,'Nấm đùi gà',33000,100),(5,3,'Ớt chuông đỏ',41000,85),(5,1,'Đậu bắp',22000,130),(5,3,'Cà chua',20000,160),(5,3,'Cà chua bi',32000,110),
+(8,2,'Khoai tây vàng',30000,150),(8,3,'Khổ qua',20000,140),(8,1,'Cải ngọt',18000,160),
+(9,3,'Xoài cát Hòa Lộc',35000,200),(9,3,'Ổi nữ hoàng',22000,180),(9,3,'Cà chua bi',34000,120);
 
 INSERT INTO products (shop_id, category_id, product_name, unit, origin, selling_price, stock_quantity, description, status, updated_at, discount_percent)
 SELECT u.id, t.category, t.name, 'kg', 'TP. Hồ Chí Minh', t.price, t.stock,
@@ -680,6 +685,8 @@ WHERE u.role_id = 1 AND v.active = 1;
 -- ------------------------------------------------------------------------------
 SET @buyer1 := (SELECT id FROM users WHERE email = 'buyer1@gmail.com' LIMIT 1);
 SET @buyer2 := (SELECT id FROM users WHERE email = 'buyer2@gmail.com' LIMIT 1);
+SET @buyer4 := (SELECT id FROM users WHERE email = 'buyer4@gmail.com' LIMIT 1);
+SET @buyer7 := (SELECT id FROM users WHERE email = 'buyer7@gmail.com' LIMIT 1);
 SET @giaohang1 := (SELECT id FROM users WHERE email = 'giaohang1@gmail.com' LIMIT 1);
 
 SET @b1_name := (SELECT full_name FROM users WHERE id = @buyer1 LIMIT 1);
@@ -694,21 +701,39 @@ SET @b2_addr := (SELECT address FROM saved_addresses WHERE user_id = @buyer2 LIM
 SET @b2_lat := (SELECT latitude FROM saved_addresses WHERE user_id = @buyer2 LIMIT 1);
 SET @b2_lng := (SELECT longitude FROM saved_addresses WHERE user_id = @buyer2 LIMIT 1);
 
+SET @b4_name := (SELECT full_name FROM users WHERE id = @buyer4 LIMIT 1);
+SET @b4_phone := (SELECT phone_number FROM users WHERE id = @buyer4 LIMIT 1);
+SET @b4_addr := (SELECT address FROM saved_addresses WHERE user_id = @buyer4 LIMIT 1);
+SET @b4_lat := (SELECT latitude FROM saved_addresses WHERE user_id = @buyer4 LIMIT 1);
+SET @b4_lng := (SELECT longitude FROM saved_addresses WHERE user_id = @buyer4 LIMIT 1);
+
+SET @b7_name := (SELECT full_name FROM users WHERE id = @buyer7 LIMIT 1);
+SET @b7_phone := (SELECT phone_number FROM users WHERE id = @buyer7 LIMIT 1);
+SET @b7_addr := (SELECT address FROM saved_addresses WHERE user_id = @buyer7 LIMIT 1);
+SET @b7_lat := (SELECT latitude FROM saved_addresses WHERE user_id = @buyer7 LIMIT 1);
+SET @b7_lng := (SELECT longitude FROM saved_addresses WHERE user_id = @buyer7 LIMIT 1);
+
 SET @s1_lat := (SELECT lat FROM tmp_hv_shop WHERE n = 1 LIMIT 1);
 SET @s1_lng := (SELECT lon FROM tmp_hv_shop WHERE n = 1 LIMIT 1);
-SET @s3_lat := (SELECT lat FROM tmp_hv_shop WHERE n = 3 LIMIT 1);
-SET @s3_lng := (SELECT lon FROM tmp_hv_shop WHERE n = 3 LIMIT 1);
 SET @s5_lat := (SELECT lat FROM tmp_hv_shop WHERE n = 5 LIMIT 1);
 SET @s5_lng := (SELECT lon FROM tmp_hv_shop WHERE n = 5 LIMIT 1);
+SET @s8_lat := (SELECT lat FROM tmp_hv_shop WHERE n = 8 LIMIT 1);
+SET @s8_lng := (SELECT lon FROM tmp_hv_shop WHERE n = 8 LIMIT 1);
+SET @s9_lat := (SELECT lat FROM tmp_hv_shop WHERE n = 9 LIMIT 1);
+SET @s9_lng := (SELECT lon FROM tmp_hv_shop WHERE n = 9 LIMIT 1);
 
 SET @p_s1_1 := (SELECT product_id FROM products WHERE shop_id = @shop1 AND stock_quantity >= 50 ORDER BY product_id LIMIT 1);
 SET @p_s1_2 := (SELECT product_id FROM products WHERE shop_id = @shop1 AND stock_quantity >= 50 ORDER BY product_id LIMIT 1, 1);
-SET @p_s3_1 := (SELECT product_id FROM products WHERE shop_id = @shop3 ORDER BY product_id LIMIT 1);
 SET @p_s5_1 := (SELECT product_id FROM products WHERE shop_id = @shop5 ORDER BY product_id LIMIT 1);
+SET @p_s8_1 := (SELECT product_id FROM products WHERE shop_id = @shop8 AND product_name = 'Khoai tây vàng' ORDER BY product_id LIMIT 1);
+SET @p_s8_2 := (SELECT product_id FROM products WHERE shop_id = @shop8 AND product_name = 'Khổ qua' ORDER BY product_id LIMIT 1);
+SET @p_s9_1 := (SELECT product_id FROM products WHERE shop_id = @shop9 AND product_name LIKE '%Xoài%' ORDER BY product_id LIMIT 1);
+SET @p_s9_2 := (SELECT product_id FROM products WHERE shop_id = @shop9 AND product_name LIKE '%Ổi%' ORDER BY product_id LIMIT 1);
+SET @p_s9_3 := (SELECT product_id FROM products WHERE shop_id = @shop9 AND product_name = 'Cà chua bi' ORDER BY product_id LIMIT 1);
 SET @combo_s1 := (SELECT combo_id FROM build_combos WHERE shop_id = @shop1 ORDER BY combo_id LIMIT 1);
 SET @box_s1 := (SELECT mystery_id FROM mystery_boxes WHERE shop_id = @shop1 ORDER BY mystery_id LIMIT 1);
 
--- 9.1 Đơn hàng bán lẻ mẫu (đủ luồng Farmer -> Shipper giaohang1@gmail.com -> Buyer)
+-- 9.1 Đơn hàng bán lẻ mẫu (luồng Shipper nhận đơn mới: giaohang2@gmail.com | luồng đang giao/lịch sử: giaohang1@gmail.com)
 -- Đơn 1: PENDING (COD) - Shop 1 -> Test Farmer xác nhận đơn
 INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, created_at)
 VALUES (@buyer1, @shop1, NULL, 18000, @b1_name, @b1_phone, @b1_addr, 'Giao rau củ tươi buổi sáng', 'PENDING', 80000, 'COD', 0, 0, @b1_lat, @b1_lng, @s1_lat, @s1_lng, DATE_SUB(@now, INTERVAL 1 HOUR));
@@ -724,12 +749,13 @@ SET @ord_confirmed := LAST_INSERT_ID();
 INSERT INTO order_details (order_id, mystery_id, quantity, unit_price, item_type) VALUES
 (@ord_confirmed, @box_s1, 1, 59000, 'MYSTERY_BOX');
 
--- Đơn 3: READY (COD) - Shop 3 -> Có sẵn ở tab Đơn mới cho Shipper nhận đơn & ký quỹ COD
-INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, ready_at, created_at)
-VALUES (@buyer2, @shop3, NULL, 25000, @b2_name, @b2_phone, @b2_addr, 'Đơn COD sẵn sàng chờ tài xế nhận', 'READY', 67000, 'COD', 0, 0, @b2_lat, @b2_lng, @s3_lat, @s3_lng, DATE_SUB(@now, INTERVAL 10 MINUTE), DATE_SUB(@now, INTERVAL 30 MINUTE));
+-- Đơn 3: READY (COD) - Shop 9 (Thủ Đức) -> buyer4 (Thủ Đức), sẵn sàng ở tab Đơn mới cho giaohang2@gmail.com (~1.2 km)
+INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, cod_amount, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, ready_at, created_at)
+VALUES (@buyer4, @shop9, NULL, 18000, @b4_name, @b4_phone, @b4_addr, 'Đơn COD sẵn sàng chờ tài xế nhận (giao nhanh Thủ Đức)', 'READY', 110000, 110000, 'COD', 0, 0, @b4_lat, @b4_lng, @s9_lat, @s9_lng, DATE_SUB(@now, INTERVAL 10 MINUTE), DATE_SUB(@now, INTERVAL 30 MINUTE));
 SET @ord_ready_cod := LAST_INSERT_ID();
 INSERT INTO order_details (order_id, product_id, quantity, unit_price, item_type) VALUES
-(@ord_ready_cod, @p_s3_1, 3, 14000, 'PRODUCT');
+(@ord_ready_cod, @p_s9_1, 2, 35000, 'PRODUCT'),
+(@ord_ready_cod, @p_s9_2, 1, 22000, 'PRODUCT');
 
 -- Đơn 4: SHIPPING (PAYOS) - Đã gán giaohang1@gmail.com -> Có sẵn ở tab Đang giao để mở Map, Fake GPS, lấy hàng & giao hàng
 INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, created_at)
@@ -756,6 +782,21 @@ SET @ord_comp_1 := LAST_INSERT_ID();
 INSERT INTO order_details (order_id, product_id, quantity, unit_price, item_type) VALUES
 (@ord_comp_1, @p_s1_1, 3, 22000, 'PRODUCT');
 SET @od_comp_1 := LAST_INSERT_ID();
+
+-- Đơn 7: READY (PAYOS) - Shop 8 (Thủ Đức) -> buyer7 (Bình Thạnh), sẵn sàng ở tab Đơn mới cho giaohang2@gmail.com (~0.8 km)
+INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, ready_at, created_at)
+VALUES (@buyer7, @shop8, NULL, 20000, @b7_name, @b7_phone, @b7_addr, 'Đơn PayOS đã thanh toán, giao trong giờ hành chính', 'READY', 100000, 'PAYOS', 0, 0, @b7_lat, @b7_lng, @s8_lat, @s8_lng, DATE_SUB(@now, INTERVAL 8 MINUTE), DATE_SUB(@now, INTERVAL 20 MINUTE));
+SET @ord_ready_payos := LAST_INSERT_ID();
+INSERT INTO order_details (order_id, product_id, quantity, unit_price, item_type) VALUES
+(@ord_ready_payos, @p_s8_1, 2, 30000, 'PRODUCT'),
+(@ord_ready_payos, @p_s8_2, 1, 20000, 'PRODUCT');
+
+-- Đơn 8: READY (PAYOS) - Shop 9 (Thủ Đức) -> buyer1 (Quận 1), đơn dự phòng để test giao thất bại & hoàn hàng về shop9
+INSERT INTO orders (buyer_id, shop_id, shipper_id, shipping_fee, recipient_name, recipient_phone, shipping_address, note, status, total_amount, payment_method, shipping_discount_amount, batch_discount_amount, shipping_latitude, shipping_longitude, shop_latitude, shop_longitude, ready_at, created_at)
+VALUES (@buyer1, @shop9, NULL, 17000, @b1_name, @b1_phone, @b1_addr, 'Đơn PayOS dự phòng - test giao thất bại & hoàn hàng về shop9', 'READY', 85000, 'PAYOS', 0, 0, @b1_lat, @b1_lng, @s9_lat, @s9_lng, DATE_SUB(@now, INTERVAL 5 MINUTE), DATE_SUB(@now, INTERVAL 15 MINUTE));
+SET @ord_ready_payos_2 := LAST_INSERT_ID();
+INSERT INTO order_details (order_id, product_id, quantity, unit_price, item_type) VALUES
+(@ord_ready_payos_2, @p_s9_3, 2, 34000, 'PRODUCT');
 
 -- Biến động ví mẫu cho Shipper giaohang1@gmail.com (cước đơn đã giao)
 SET @w_gh1 := (SELECT wallet_id FROM wallets WHERE user_id = @giaohang1 LIMIT 1);
