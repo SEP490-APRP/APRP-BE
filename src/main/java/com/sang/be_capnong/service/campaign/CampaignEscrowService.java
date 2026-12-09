@@ -69,6 +69,9 @@ public interface CampaignEscrowService {
     /** Khấu trừ tiền hư hỏng hàng hoá vào tiền ký quỹ của tài xế */
     BigDecimal deductDriverTripDamage(HubTrip trip, PreOrder p, BigDecimal damageAmount);
 
+    /** Ghi nhận tiền bồi thường tài xế chuyển khoản QR trực tiếp vào ví Admin/Sàn (không trừ ví tài xế) */
+    BigDecimal recordDriverQrDamageCompensation(HubTrip trip, PreOrder p, BigDecimal damageAmount);
+
     /** Hoàn trả một phần tiền ký quỹ chuyến xe khi chuyến có điều chỉnh */
     BigDecimal releaseDriverTripDepositPart(HubTrip trip, BigDecimal amount, String reason);
 

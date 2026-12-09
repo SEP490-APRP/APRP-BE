@@ -292,6 +292,18 @@ public class CampaignEscrowServiceImpl implements CampaignEscrowService {
         return damageAmount;
     }
 
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public BigDecimal recordDriverQrDamageCompensation(HubTrip trip, PreOrder p, BigDecimal damageAmount) {
+        if (damageAmount == null || damageAmount.signum() <= 0 || trip == null || trip.getDriver() == null) {
+            return BigDecimal.ZERO;
+        }
+        User driver = trip.getDriver();
+        adjust(platformWallet(), BigDecimal.ZERO, damageAmount, WalletTransactionType.HUB_TRIP_DAMAGE_COMPENSATION,
+                "Thu bồi thường qua QR " + plain(damageAmount) + "đ từ tài xế #" + driver.getId() + " cho đơn " + p.getCode() + " bị thiếu/hư khi chở ra hub");
+        return damageAmount;
+    }
+
     /** Hoàn/gỡ một phần tiền ký quỹ cho tài xế ngay khi 1 hub đã kiểm nhận đủ hàng */
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
