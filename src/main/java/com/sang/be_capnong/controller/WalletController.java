@@ -96,6 +96,42 @@ public class WalletController {
                 .result(walletService.getMyWithdrawals()).build();
     }
 
+    // ── TÀI KHOẢN NGÂN HÀNG NHẬN TIỀN ──────────────────
+
+    @Operation(summary = "Danh sách tài khoản ngân hàng đã lưu của tôi")
+    @GetMapping("/bank-accounts")
+    @PreAuthorize("hasAnyRole('SHOP', 'SHIPPER', 'BUYER')")
+    public ApiResponse<List<com.sang.be_capnong.dto.response.wallet.BankAccountResponse>> getMyBankAccounts() {
+        return ApiResponse.<List<com.sang.be_capnong.dto.response.wallet.BankAccountResponse>>builder()
+                .result(walletService.getMyBankAccounts()).build();
+    }
+
+    @Operation(summary = "Thêm tài khoản ngân hàng mới (không ghi đè tài khoản cũ)")
+    @PostMapping("/bank-accounts")
+    @PreAuthorize("hasAnyRole('SHOP', 'SHIPPER', 'BUYER')")
+    public ApiResponse<com.sang.be_capnong.dto.response.wallet.BankAccountResponse> addBankAccount(
+            @RequestBody com.sang.be_capnong.dto.request.wallet.BankAccountCreateRequest request) {
+        return ApiResponse.<com.sang.be_capnong.dto.response.wallet.BankAccountResponse>builder()
+                .result(walletService.addBankAccount(request)).build();
+    }
+
+    @Operation(summary = "Đặt tài khoản ngân hàng mặc định")
+    @PutMapping("/bank-accounts/{id}/default")
+    @PreAuthorize("hasAnyRole('SHOP', 'SHIPPER', 'BUYER')")
+    public ApiResponse<com.sang.be_capnong.dto.response.wallet.BankAccountResponse> setDefaultBankAccount(
+            @PathVariable int id) {
+        return ApiResponse.<com.sang.be_capnong.dto.response.wallet.BankAccountResponse>builder()
+                .result(walletService.setDefaultBankAccount(id)).build();
+    }
+
+    @Operation(summary = "Xoá tài khoản ngân hàng đã lưu")
+    @DeleteMapping("/bank-accounts/{id}")
+    @PreAuthorize("hasAnyRole('SHOP', 'SHIPPER', 'BUYER')")
+    public ApiResponse<Void> deleteBankAccount(@PathVariable int id) {
+        walletService.deleteBankAccount(id);
+        return ApiResponse.<Void>builder().message("Đã xoá tài khoản ngân hàng").build();
+    }
+
     // ── ADMIN ──────────────────────────────────────────
 
     @Operation(summary = "[ADMIN] Danh sách lệnh rút tiền", description = "status = PENDING | COMPLETED | REJECTED, bỏ trống = tất cả")
@@ -113,8 +149,16 @@ public class WalletController {
     public ApiResponse<com.sang.be_capnong.dto.response.wallet.WithdrawResponse> approveWithdraw(
             @PathVariable int id,
             @RequestBody(required = false) com.sang.be_capnong.dto.request.wallet.WithdrawProcessRequest body) {
+        List<String> proofs = null;
+        if (body != null) {
+            if (body.getProofImageUrls() != null && !body.getProofImageUrls().isEmpty()) {
+                proofs = body.getProofImageUrls();
+            } else if (body.getProofImageUrl() != null && !body.getProofImageUrl().isBlank()) {
+                proofs = List.of(body.getProofImageUrl());
+            }
+        }
         return ApiResponse.<com.sang.be_capnong.dto.response.wallet.WithdrawResponse>builder()
-                .result(walletService.approveWithdraw(id, body != null ? body.getNote() : null)).build();
+                .result(walletService.approveWithdraw(id, body != null ? body.getNote() : null, proofs)).build();
     }
 
     @Operation(summary = "[ADMIN] Từ chối lệnh rút, hoàn tiền vào ví")

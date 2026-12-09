@@ -103,10 +103,20 @@ public interface WalletService {
     List<WithdrawResponse> getWithdrawals(String status);
 
     /** Admin đã chuyển khoản xong */
-    WithdrawResponse approveWithdraw(int requestId, String note);
+    WithdrawResponse approveWithdraw(int requestId, String note, List<String> proofImageUrls);
 
     /** Admin từ chối: trả lại tiền vào số dư */
     WithdrawResponse rejectWithdraw(int requestId, String note);
+
+    // ── Tài khoản ngân hàng nhận tiền ──
+
+    List<BankAccountResponse> getMyBankAccounts();
+
+    BankAccountResponse addBankAccount(com.sang.be_capnong.dto.request.wallet.BankAccountCreateRequest request);
+
+    BankAccountResponse setDefaultBankAccount(int accountId);
+
+    void deleteBankAccount(int accountId);
 
     /** Số liệu tổng hợp màn Ví Sàn. period: TODAY | 7D | 30D | ALL */
     PlatformOverviewResponse getPlatformOverview(String period);
