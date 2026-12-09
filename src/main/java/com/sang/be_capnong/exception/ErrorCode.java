@@ -250,6 +250,8 @@ public enum ErrorCode {
     COD_NOT_ALLOWED(16015, "Tài khoản của bạn đã bị tước quyền thanh toán khi nhận hàng (COD) do có từ 3 lần giao hàng thất bại (bom hàng). Vui lòng chọn phương thức thanh toán trực tuyến.", HttpStatus.FORBIDDEN),
     TOPUP_AMOUNT_INVALID(16017, "Số tiền nạp không hợp lệ", HttpStatus.BAD_REQUEST),
     TOPUP_NOT_FOUND(16016, "Không tìm thấy lệnh nạp tiền", HttpStatus.NOT_FOUND),
+    WITHDRAW_PROOF_REQUIRED(16018, "Vui lòng tải lên ảnh bill đã chuyển khoản", HttpStatus.BAD_REQUEST),
+    BANK_ACCOUNT_NOT_FOUND(16019, "Không tìm thấy tài khoản ngân hàng", HttpStatus.NOT_FOUND),
 
     // Return & Refund Errors (Series 17000)
     RETURN_REQUEST_NOT_FOUND(17001, "Không tìm thấy yêu cầu trả hàng", HttpStatus.NOT_FOUND),

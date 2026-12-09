@@ -67,6 +67,8 @@ public class WalletServiceImpl implements WalletService {
     private final WalletTopupRepository walletTopupRepository;
     private final PaymentRepository paymentRepository;
     private final CheckoutBatchRepository checkoutBatchRepository;
+    private final ImageRepository imageRepository;
+    private final UserBankAccountRepository userBankAccountRepository;
     private final PayOS payOS;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
 
@@ -997,8 +999,9 @@ public class WalletServiceImpl implements WalletService {
     @Transactional
     public List<com.sang.be_capnong.dto.response.wallet.WithdrawResponse> getMyWithdrawals() {
         WalletResponse mine = getMyWallet();
-        return withdrawRequestRepository.findByWallet_WalletIdOrderByCreatedAtDesc(mine.getWalletId())
-                .stream().map(this::toWithdrawResponse).toList();
+        List<WithdrawRequest> list = withdrawRequestRepository.findByWallet_WalletIdOrderByCreatedAtDesc(mine.getWalletId());
+        Map<Integer, List<String>> proofMap = loadWithdrawProofUrls(list);
+        return list.stream().map(r -> toWithdrawResponse(r, proofMap.getOrDefault(r.getRequestId(), List.of()))).toList();
     }
 
     @Override
@@ -1015,22 +1018,42 @@ public class WalletServiceImpl implements WalletService {
                 list = List.of();
             }
         }
-        return list.stream().map(this::toWithdrawResponse).toList();
+        Map<Integer, List<String>> proofMap = loadWithdrawProofUrls(list);
+        return list.stream().map(r -> toWithdrawResponse(r, proofMap.getOrDefault(r.getRequestId(), List.of()))).toList();
     }
 
     @Override
     @Transactional
-    public com.sang.be_capnong.dto.response.wallet.WithdrawResponse approveWithdraw(int requestId, String note) {
+    public com.sang.be_capnong.dto.response.wallet.WithdrawResponse approveWithdraw(
+            int requestId, String note, List<String> proofImageUrls) {
+        List<String> cleanUrls = sanitizeProofUrls(proofImageUrls);
+        if (cleanUrls.isEmpty()) {
+            throw new AppException(ErrorCode.WITHDRAW_PROOF_REQUIRED);
+        }
+
         WithdrawRequest r = lockWithdrawPending(requestId);
         finishWithdraw(r, WithdrawStatus.COMPLETED, note);
 
+        LocalDateTime now = LocalDateTime.now();
+        List<Image> savedImages = new ArrayList<>(cleanUrls.size());
+        for (String url : cleanUrls) {
+            savedImages.add(Image.builder()
+                    .imageUrl(url)
+                    .mediaType(MediaType.PHOTO)
+                    .createdAt(now)
+                    .withdrawRequest(r)
+                    .build());
+        }
+        imageRepository.saveAll(savedImages);
+
         Wallet w = r.getWallet();
         w.setTotalWithdrawn(nz(w.getTotalWithdrawn()).add(r.getAmount()));
-        w.setUpdateAt(LocalDateTime.now());
+        w.setUpdateAt(now);
         walletRepository.save(w);
 
-        log.info("[Withdraw] #{} APPROVED by admin, amount {}", requestId, r.getAmount());
-        return toWithdrawResponse(r);
+        log.info("[Withdraw] #{} APPROVED by admin with {} proof image(s), amount {}",
+                requestId, cleanUrls.size(), r.getAmount());
+        return toWithdrawResponse(r, cleanUrls);
     }
 
     @Override
@@ -1044,6 +1067,212 @@ public class WalletServiceImpl implements WalletService {
                 "Hoàn lại số dư lệnh rút #" + r.getRequestId() + (note != null ? " (" + note.trim() + ")" : ""));
         log.info("[Withdraw] #{} REJECTED by admin, amount {} refunded to wallet", requestId, r.getAmount());
         return toWithdrawResponse(r);
+    }
+
+    // ───────────────────────────── Tài khoản ngân hàng nhận tiền ─────────────────────────────
+
+    @Override
+    @Transactional
+    public List<com.sang.be_capnong.dto.response.wallet.BankAccountResponse> getMyBankAccounts() {
+        User me = currentUser();
+        List<UserBankAccount> accounts = new ArrayList<>(
+                userBankAccountRepository.findByUser_IdOrderByIsDefaultDescIdAsc(me.getId()));
+
+        if (accounts.isEmpty()) {
+            // Backfill từ hồ sơ user và lịch sử rút tiền để giữ lại tất cả tài khoản cũ
+            Set<String> seenKeys = new HashSet<>();
+            LocalDateTime now = LocalDateTime.now();
+
+            String pBank = trimToNull(me.getBankName());
+            String pNum = cleanBankDigits(me.getBankAccount());
+            String pHolder = trimToNull(me.getBankAccountHolder());
+            if (pBank != null && pNum != null && pNum.matches("\\d{6,20}")) {
+                String fallbackHolder = pHolder != null ? pHolder.toUpperCase(Locale.ROOT)
+                        : (trimToNull(me.getShopName()) != null ? me.getShopName().toUpperCase(Locale.ROOT) : "CHU TAI KHOAN");
+                String key = bankKey(pBank, pNum);
+                seenKeys.add(key);
+                accounts.add(userBankAccountRepository.save(UserBankAccount.builder()
+                        .user(me)
+                        .bankName(pBank)
+                        .bankAccountNumber(pNum)
+                        .bankAccountHolder(fallbackHolder)
+                        .isDefault(true)
+                        .createdAt(now)
+                        .build()));
+            }
+
+            for (WithdrawRequest w : withdrawRequestRepository.findByWallet_User_IdOrderByCreatedAtDesc(me.getId())) {
+                String wBank = trimToNull(w.getBankName());
+                String wNum = cleanBankDigits(w.getBankAccountNumber());
+                String wHolder = trimToNull(w.getBankAccountHolder());
+                if (wBank == null || wNum == null || !wNum.matches("\\d{6,20}") || wHolder == null) continue;
+                String key = bankKey(wBank, wNum);
+                if (!seenKeys.add(key)) continue;
+                accounts.add(userBankAccountRepository.save(UserBankAccount.builder()
+                        .user(me)
+                        .bankName(wBank)
+                        .bankAccountNumber(wNum)
+                        .bankAccountHolder(wHolder.toUpperCase(Locale.ROOT))
+                        .isDefault(accounts.isEmpty())
+                        .createdAt(now)
+                        .build()));
+            }
+        } else {
+            // Đồng bộ nếu user vừa cập nhật 1 tài khoản mới trong hồ sơ gian hàng
+            String pBank = trimToNull(me.getBankName());
+            String pNum = cleanBankDigits(me.getBankAccount());
+            String pHolder = trimToNull(me.getBankAccountHolder());
+            if (pBank != null && pNum != null && pNum.matches("\\d{6,20}") && pHolder != null) {
+                String pKey = bankKey(pBank, pNum);
+                boolean exists = accounts.stream()
+                        .anyMatch(a -> bankKey(a.getBankName(), a.getBankAccountNumber()).equals(pKey));
+                if (!exists) {
+                    accounts.add(userBankAccountRepository.save(UserBankAccount.builder()
+                            .user(me)
+                            .bankName(pBank)
+                            .bankAccountNumber(pNum)
+                            .bankAccountHolder(pHolder.toUpperCase(Locale.ROOT))
+                            .isDefault(false)
+                            .createdAt(LocalDateTime.now())
+                            .build()));
+                }
+            }
+        }
+
+        accounts.sort(Comparator.comparing(UserBankAccount::isDefault).reversed()
+                .thenComparingInt(UserBankAccount::getId));
+        return accounts.stream().map(this::toBankAccountResponse).toList();
+    }
+
+    @Override
+    @Transactional
+    public com.sang.be_capnong.dto.response.wallet.BankAccountResponse addBankAccount(
+            com.sang.be_capnong.dto.request.wallet.BankAccountCreateRequest req) {
+        if (req == null) throw new AppException(ErrorCode.WITHDRAW_INVALID_BANK);
+        String bank = trimToNull(req.getBankName());
+        String number = cleanBankDigits(req.getBankAccountNumber());
+        String holder = trimToNull(req.getBankAccountHolder());
+        if (bank == null || holder == null || number == null || !number.matches("\\d{6,20}")) {
+            throw new AppException(ErrorCode.WITHDRAW_INVALID_BANK);
+        }
+        String upperHolder = holder.toUpperCase(Locale.ROOT);
+        User me = currentUser();
+        List<UserBankAccount> existing = userBankAccountRepository.findByUser_IdOrderByIsDefaultDescIdAsc(me.getId());
+
+        String targetKey = bankKey(bank, number);
+        UserBankAccount matched = existing.stream()
+                .filter(a -> bankKey(a.getBankName(), a.getBankAccountNumber()).equals(targetKey))
+                .findFirst()
+                .orElse(null);
+
+        boolean makeDefault = existing.isEmpty() || Boolean.TRUE.equals(req.getSetAsDefault());
+        if (makeDefault) {
+            for (UserBankAccount acc : existing) {
+                if (acc.isDefault()) {
+                    acc.setDefault(false);
+                    userBankAccountRepository.save(acc);
+                }
+            }
+        }
+
+        UserBankAccount saved;
+        if (matched != null) {
+            matched.setBankName(bank);
+            matched.setBankAccountHolder(upperHolder);
+            if (makeDefault) matched.setDefault(true);
+            saved = userBankAccountRepository.save(matched);
+        } else {
+            saved = userBankAccountRepository.save(UserBankAccount.builder()
+                    .user(me)
+                    .bankName(bank)
+                    .bankAccountNumber(number)
+                    .bankAccountHolder(upperHolder)
+                    .isDefault(makeDefault)
+                    .createdAt(LocalDateTime.now())
+                    .build());
+        }
+
+        if (saved.isDefault()) {
+            syncUserDefaultBank(me, saved);
+        }
+        return toBankAccountResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public com.sang.be_capnong.dto.response.wallet.BankAccountResponse setDefaultBankAccount(int accountId) {
+        User me = currentUser();
+        UserBankAccount target = userBankAccountRepository.findByIdAndUser_Id(accountId, me.getId())
+                .orElseThrow(() -> new AppException(ErrorCode.BANK_ACCOUNT_NOT_FOUND));
+
+        List<UserBankAccount> all = userBankAccountRepository.findByUser_IdOrderByIsDefaultDescIdAsc(me.getId());
+        for (UserBankAccount acc : all) {
+            boolean shouldBeDefault = acc.getId() == target.getId();
+            if (acc.isDefault() != shouldBeDefault) {
+                acc.setDefault(shouldBeDefault);
+                userBankAccountRepository.save(acc);
+            }
+        }
+        target.setDefault(true);
+        syncUserDefaultBank(me, target);
+        return toBankAccountResponse(target);
+    }
+
+    @Override
+    @Transactional
+    public void deleteBankAccount(int accountId) {
+        User me = currentUser();
+        UserBankAccount target = userBankAccountRepository.findByIdAndUser_Id(accountId, me.getId())
+                .orElseThrow(() -> new AppException(ErrorCode.BANK_ACCOUNT_NOT_FOUND));
+        boolean wasDefault = target.isDefault();
+        userBankAccountRepository.delete(target);
+
+        if (wasDefault) {
+            List<UserBankAccount> remaining = userBankAccountRepository.findByUser_IdOrderByIsDefaultDescIdAsc(me.getId());
+            if (!remaining.isEmpty()) {
+                UserBankAccount nextDefault = remaining.get(0);
+                nextDefault.setDefault(true);
+                userBankAccountRepository.save(nextDefault);
+                syncUserDefaultBank(me, nextDefault);
+            } else {
+                syncUserDefaultBank(me, null);
+            }
+        }
+    }
+
+    private void syncUserDefaultBank(User user, UserBankAccount defaultAccount) {
+        if (defaultAccount == null) {
+            user.setBankName(null);
+            user.setBankAccount(null);
+            user.setBankAccountHolder(null);
+        } else {
+            user.setBankName(defaultAccount.getBankName());
+            user.setBankAccount(defaultAccount.getBankAccountNumber());
+            user.setBankAccountHolder(defaultAccount.getBankAccountHolder());
+        }
+        user.setUpdateAt(LocalDateTime.now());
+        userRepository.save(user);
+    }
+
+    private com.sang.be_capnong.dto.response.wallet.BankAccountResponse toBankAccountResponse(UserBankAccount a) {
+        return com.sang.be_capnong.dto.response.wallet.BankAccountResponse.builder()
+                .id(a.getId())
+                .bankName(a.getBankName())
+                .bankAccountNumber(a.getBankAccountNumber())
+                .bankAccountHolder(a.getBankAccountHolder())
+                .isDefault(a.isDefault())
+                .createdAt(a.getCreatedAt())
+                .build();
+    }
+
+    private static String cleanBankDigits(String raw) {
+        if (raw == null) return null;
+        String cleaned = raw.replaceAll("\\s+", "");
+        return cleaned.isEmpty() ? null : cleaned;
+    }
+
+    private static String bankKey(String bankName, String accountNumber) {
+        return bankName.trim().toLowerCase(Locale.ROOT) + "|" + accountNumber.replaceAll("\\s+", "");
     }
 
     private WithdrawRequest lockWithdrawPending(int requestId) {
@@ -1064,8 +1293,21 @@ public class WalletServiceImpl implements WalletService {
     }
 
     private com.sang.be_capnong.dto.response.wallet.WithdrawResponse toWithdrawResponse(WithdrawRequest r) {
+        List<String> urls = r.getRequestId() > 0
+                ? imageRepository.findByWithdrawRequest_RequestIdOrderByIdAsc(r.getRequestId())
+                        .stream()
+                        .map(Image::getImageUrl)
+                        .filter(Objects::nonNull)
+                        .toList()
+                : List.of();
+        return toWithdrawResponse(r, urls);
+    }
+
+    private com.sang.be_capnong.dto.response.wallet.WithdrawResponse toWithdrawResponse(
+            WithdrawRequest r, List<String> proofUrls) {
         Wallet w = r.getWallet();
         User owner = w.getUser();
+        List<String> safeUrls = proofUrls == null ? List.of() : proofUrls;
         return com.sang.be_capnong.dto.response.wallet.WithdrawResponse.builder()
                 .id(r.getRequestId())
                 .walletId(w.getWalletId())
@@ -1083,9 +1325,38 @@ public class WalletServiceImpl implements WalletService {
                 .note(r.getReason())
                 .adminNote(r.getAdminNote())
                 .adminName(r.getAdmin() != null ? r.getAdmin().getFullName() : null)
+                .proofImageUrl(safeUrls.isEmpty() ? null : safeUrls.get(0))
+                .proofImageUrls(safeUrls)
                 .createdAt(r.getCreatedAt())
                 .processedAt(r.getProcessedAt())
                 .build();
+    }
+
+    private Map<Integer, List<String>> loadWithdrawProofUrls(List<WithdrawRequest> requests) {
+        if (requests == null || requests.isEmpty()) return Map.of();
+        List<Integer> ids = requests.stream().map(WithdrawRequest::getRequestId).toList();
+        Map<Integer, List<String>> map = new HashMap<>();
+        for (Image img : imageRepository.findByWithdrawRequest_RequestIdInOrderByIdAsc(ids)) {
+            if (img.getWithdrawRequest() == null || img.getImageUrl() == null || img.getImageUrl().isBlank()) continue;
+            map.computeIfAbsent(img.getWithdrawRequest().getRequestId(), k -> new ArrayList<>())
+                    .add(img.getImageUrl());
+        }
+        return map;
+    }
+
+    private static List<String> sanitizeProofUrls(List<String> urls) {
+        if (urls == null || urls.isEmpty()) return List.of();
+        List<String> clean = new ArrayList<>();
+        for (String raw : urls) {
+            if (raw == null) continue;
+            String trimmed = raw.trim();
+            if (trimmed.isEmpty() || trimmed.length() > 500) continue;
+            if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+                clean.add(trimmed);
+            }
+            if (clean.size() >= 5) break;
+        }
+        return clean;
     }
 
     private static String trimToNull(String s) {
