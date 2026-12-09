@@ -24,6 +24,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import vn.payos.PayOS;
 import vn.payos.model.v2.paymentRequests.CreatePaymentLinkRequest;
 import vn.payos.model.v2.paymentRequests.CreatePaymentLinkResponse;
@@ -1816,7 +1818,11 @@ public class CampaignServiceImpl implements CampaignService {
                 if (activeTrip != null
                         && activeTrip.getStatus() != com.sang.be_capnong.enums.HubTripStatus.CANCELLED
                         && (activeTrip.getStatus() != com.sang.be_capnong.enums.HubTripStatus.OPEN || activeTrip.getDriver() != null)) {
-                    throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
+                    Integer plannedHubId = hubTripService.plannedHubIdOfOrder(campaignId, p.getPreOrderId());
+                    // Cho phép gán hub lần đầu (oldHubId == null) khi khớp đúng hub đã xếp trên chuyến xe; chỉ chặn đổi hub khác hoặc giao thẳng
+                    if (oldHubId != null || newHubId == null || !java.util.Objects.equals(plannedHubId, newHubId)) {
+                        throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
+                    }
                 }
                 p.setHubReceivedAt(null);
                 p.setHubReceivedBy(null);
@@ -2492,6 +2498,15 @@ public class CampaignServiceImpl implements CampaignService {
         campaignRepository.save(c);
         notify(p.getBuyer(), "Đặt cọc thành công", "Đơn " + p.getCode() + " đã cọc " + plain(d.getAmount())
                 + "đ. Chiến dịch \"" + c.getTitle() + "\" chốt lúc " + c.getCutoffAt() + "; nếu không đủ ngưỡng bạn sẽ được hoàn cọc.");
+        String buyerName = p.getBuyer() != null && p.getBuyer().getFullName() != null
+                ? p.getBuyer().getFullName()
+                : p.getRecipientName();
+        notifyAdmins(
+                "Đơn đặt trước mới " + p.getCode(),
+                buyerName + " vừa đặt " + plain(p.getTotalKg()) + " kg (cọc " + plain(d.getAmount())
+                        + "đ) cho chiến dịch \"" + c.getTitle() + "\" (" + c.getCode() + ").",
+                c.getCampaignId()
+        );
     }
 
     @Override
@@ -3006,11 +3021,7 @@ public class CampaignServiceImpl implements CampaignService {
 
     private void notify(User user, String title, String message) {
         if (user == null) return;
-        try {
-            notificationService.sendNotificationToUser(user, title, message, null);
-        } catch (Exception e) {
-            log.warn("[Campaign] Notify user #{} failed: {}", user.getId(), e.getMessage());
-        }
+        sendNotificationAfterCommit(user, title, message, null, null);
     }
 
     private void notifyAdmins(String title, String message, Integer campaignId) {
@@ -3025,10 +3036,37 @@ public class CampaignServiceImpl implements CampaignService {
                 }
             }
             for (User target : recipients.values()) {
-                notificationService.sendNotificationToUser(target, title, message, "CAMPAIGN_ISSUE", campaignId);
+                sendNotificationAfterCommit(target, title, message, "CAMPAIGN_ISSUE", campaignId);
             }
         } catch (Exception e) {
             log.warn("[Campaign] Notify admins failed: {}", e.getMessage());
+        }
+    }
+
+    private void sendNotificationAfterCommit(User user, String title, String message, String type, Integer referenceId) {
+        int userId = user.getId();
+        Runnable send = () -> {
+            try {
+                // Defer REQUIRES_NEW notification until outer locks (e.g. ShipperTaskGuard FOR UPDATE) are released
+                User target = userRepository.findById(userId).orElse(user);
+                if (type != null) {
+                    notificationService.sendNotificationToUser(target, title, message, type, referenceId);
+                } else {
+                    notificationService.sendNotificationToUser(target, title, message, null);
+                }
+            } catch (Exception e) {
+                log.warn("[Campaign] Notify user #{} failed: {}", userId, e.getMessage());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    send.run();
+                }
+            });
+        } else {
+            send.run();
         }
     }
 

@@ -1028,6 +1028,20 @@ public class HubTripServiceImpl implements HubTripService {
                 .findFirst().orElse(null);
     }
 
+    /** Hub dự kiến của đơn trên chuyến xe chưa huỷ (nếu có) */
+    @Override
+    @Transactional(readOnly = true)
+    public Integer plannedHubIdOfOrder(int campaignId, int orderId) {
+        for (HubTrip t : tripRepository.findByCampaign_CampaignIdAndStatusNotOrderByTripNoAsc(campaignId, HubTripStatus.CANCELLED)) {
+            for (HubTripStop s : readStops(t.getStopsJson())) {
+                if (s.getOrderIds() != null && s.getOrderIds().contains(orderId)) {
+                    return s.getHubId();
+                }
+            }
+        }
+        return null;
+    }
+
     /** Ghi nhận số tiền đã khấu trừ do thiếu/hư hàng lên chuyến xe và điểm dừng hub tương ứng */
     @Override
     @Transactional
@@ -1485,10 +1499,27 @@ public class HubTripServiceImpl implements HubTripService {
     }
 
     private void notifyWithType(User user, String title, String message, String type, int referenceId) {
-        try {
-            notificationService.sendNotificationToUser(user, fit(title), message, type, referenceId);
-        } catch (Exception e) {
-            log.warn("[HubTrip] notify user #{} failed: {}", user.getId(), e.getMessage());
+        if (user == null) return;
+        int userId = user.getId();
+        String safeTitle = fit(title);
+        Runnable send = () -> {
+            try {
+                // Reload user after commit so REQUIRES_NEW never waits on an outer row lock (e.g. findByIdForUpdate)
+                User target = userRepository.findById(userId).orElse(user);
+                notificationService.sendNotificationToUser(target, safeTitle, message, type, referenceId);
+            } catch (Exception e) {
+                log.warn("[HubTrip] notify user #{} failed: {}", userId, e.getMessage());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    send.run();
+                }
+            });
+        } else {
+            send.run();
         }
     }
 
