@@ -73,9 +73,13 @@ public class AdminDeliveryHubController {
     @Operation(summary = "Hub xác nhận nhận thực tế đơn có thiếu/hư (trừ thùng hư, hoàn cọc)")
     @PutMapping("/{id}/orders/{preOrderId}/confirm-issue")
     @PreAuthorize("hasRole('ADMIN')")
-    public ApiResponse<com.sang.be_capnong.dto.response.campaign.PreOrderResponse> confirmIssue(@PathVariable int id, @PathVariable int preOrderId) {
+    public ApiResponse<com.sang.be_capnong.dto.response.campaign.PreOrderResponse> confirmIssue(
+            @PathVariable int id,
+            @PathVariable int preOrderId,
+            @RequestBody(required = false) com.sang.be_capnong.dto.request.hub.ConfirmHubIssueRequest request) {
         return ApiResponse.<com.sang.be_capnong.dto.response.campaign.PreOrderResponse>builder()
-                .result(campaignService.confirmHubIssue(id, preOrderId)).build();
+                .result(campaignService.confirmHubIssue(id, preOrderId, request != null ? request.getSettlementMethod() : null))
+                .build();
     }
 
     @Operation(summary = "Hủy báo đơn thiếu/hư")
