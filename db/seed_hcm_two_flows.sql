@@ -306,8 +306,8 @@ INSERT INTO campaigns
   pickup_enabled, status, booked_volume_kg, created_by, created_at, updated_at)
 VALUES
 ('TEST-HV-01', 'Giải cứu khoai lang mật Hóc Môn', 'Khoai lang mật',
- '<p>Khoai lang mật Hóc Môn bước vào chính vụ thu hoạch với năng suất cao, củ thon dài, ruột vàng óng và rất giàu mật tự nhiên. Do thương lái thu mua chậm cuối vụ, hơn 4 tấn khoai đạt chuẩn tại các hộ nông dân xã Xuân Thới Sơn đang cần được tiêu thụ kịp thời.</p><h2>Điểm nổi bật của lô khoai lang mật vụ này</h2><ul><li><strong>Canh tác sạch theo quy trình VietGAP:</strong> Thu hoạch trực tiếp trong ngày, rũ sạch đất và tuyển chọn kỹ trước khi đóng thùng.</li><li><strong>Độ ngọt dẻo tự nhiên:</strong> Nướng hoặc hấp đều tươm mật thơm lừng, giữ tươi tốt từ 5–6 ngày ở nhiệt độ thường.</li><li><strong>Giá giải cứu tại vườn:</strong> Chỉ 15.000đ/kg, minh bạch 100% chi phí, đảm bảo thu nhập công bằng cho bà con nông dân.</li></ul><figure class="image"><img src="https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=1000&q=80" alt="Khoai lang mật tươi thu hoạch tại vườn"><figcaption>Khoai lang mật ruột vàng thu hoạch trực tiếp từ cụm nhà vườn Hóc Môn</figcaption></figure><p>Toàn bộ lô hàng được tập kết kiểm tra chất lượng tại Điểm tập kết Nông sản Hóc Môn, đóng gói theo thùng tiêu chuẩn 5 kg – 10 kg – 20 kg – 50 kg và dán tem QR truy xuất nguồn gốc từng nhà vườn.</p>',
- 2, 'Vụ Đông 2026', 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=1000&q=80', 4500, 2000, 15000, 0.3000,
+ '<p>Khoai lang mật Hóc Môn bước vào chính vụ thu hoạch với năng suất cao, củ thon dài, ruột vàng óng và rất giàu mật tự nhiên. Do thương lái thu mua chậm cuối vụ, hơn 4 tấn khoai đạt chuẩn tại các hộ nông dân xã Xuân Thới Sơn đang cần được tiêu thụ kịp thời.</p><h2>Điểm nổi bật của lô khoai lang mật vụ này</h2><ul><li><strong>Canh tác sạch theo quy trình VietGAP:</strong> Thu hoạch trực tiếp trong ngày, rũ sạch đất và tuyển chọn kỹ trước khi đóng thùng.</li><li><strong>Độ ngọt dẻo tự nhiên:</strong> Nướng hoặc hấp đều tươm mật thơm lừng, giữ tươi tốt từ 5–6 ngày ở nhiệt độ thường.</li><li><strong>Giá giải cứu tại vườn:</strong> Chỉ 15.000đ/kg, minh bạch 100% chi phí, đảm bảo thu nhập công bằng cho bà con nông dân.</li></ul><figure class="image"><img src="https://res.cloudinary.com/dkfolzb8m/image/upload/v1796553872/products/l5k9ebhetz1ixfvmzhcf.jpg" alt="Khoai lang mật tươi thu hoạch tại vườn"><figcaption>Khoai lang mật ruột vàng thu hoạch trực tiếp từ cụm nhà vườn Hóc Môn</figcaption></figure><p>Toàn bộ lô hàng được tập kết kiểm tra chất lượng tại Điểm tập kết Nông sản Hóc Môn, đóng gói theo thùng tiêu chuẩn 5 kg – 10 kg – 20 kg – 50 kg và dán tem QR truy xuất nguồn gốc từng nhà vườn.</p>',
+ 2, 'Vụ Đông 2026', 'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796553872/products/l5k9ebhetz1ixfvmzhcf.jpg', 4500, 2000, 15000, 0.3000,
  @now - INTERVAL 8 DAY, @now - INTERVAL 4 DAY, @now - INTERVAL 1 DAY, @today, @today, @today + INTERVAL 3 DAY, @today,
  @site_name, @site_addr, @site_lat, @site_lon, 1, 'THRESHOLD_MET', 0, @admin, @now - INTERVAL 9 DAY, @now);
 
@@ -321,7 +321,7 @@ INSERT INTO campaign_farm_registrations
   received_weight_kg, rejected_weight_kg, accepted_weight_kg, quality_passed, intake_note, intake_at,
   payout_amount, paid_out_at, created_at, updated_at)
 SELECT @camp, s.id, v.kg, @today - INTERVAL 1 DAY, NULL, 'APPROVED', NULL, @now - INTERVAL 3 DAY, 'Khoai lang mật',
-       'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796553872/products/l5k9ebhetz1ixfvmzhcf.jpg,https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=1000&q=80',
+       'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796553872/products/l5k9ebhetz1ixfvmzhcf.jpg',
        15000, 15000, 1, 'DAYS_5_6', v.kg, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, @now - INTERVAL 6 DAY, @now
 FROM users s
 JOIN (
@@ -900,9 +900,9 @@ INSERT INTO campaigns
   collection_site_name, collection_site_address, collection_site_latitude, collection_site_longitude,
   pickup_enabled, status, created_by, created_at, updated_at, published_at, call_posted_at, evaluated_at, shipper_called_at)
 VALUES
-('TEST-HV-04', 'Giải cứu Bưởi da xanh Củ Chi (Sẵn sàng hoàn tất)', 'Bưởi da xanh',
+('TEST-HV-04', 'Giải cứu Bưởi da xanh Củ Chi', 'Bưởi da xanh',
  '<p>Toàn bộ 400 kg bưởi da xanh đã được giao thành công tới tay người mua quá 48 giờ, không có khiếu nại chờ xử lý. Admin có thể bấm Hoàn tất & chi trả ngay.</p>',
- 3, 'Vụ Thu Đông 2026', 'https://images.unsplash.com/photo-1611080626919-7cf5a9dbab5b?auto=format&fit=crop&w=800&q=80',
+ 3, 'Vụ Thu Đông 2026', 'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773917344/brands/c2i9gkbkl8vx7iwulwsz.png',
  500, 300, 400, 20000, 0.3000,
  @now - INTERVAL 12 DAY, @now - INTERVAL 8 DAY, @now - INTERVAL 6 DAY, @today - INTERVAL 5 DAY, @today - INTERVAL 4 DAY, @today, @today - INTERVAL 3 DAY,
  @site_name, @site_addr, @site_lat, @site_lon,
@@ -917,7 +917,7 @@ INSERT INTO campaign_farm_registrations
   received_weight_kg, rejected_weight_kg, accepted_weight_kg, quality_passed, intake_note, intake_at,
   payout_amount, paid_out_at, created_at, updated_at)
 SELECT @camp4, s.id, v.kg, @today - INTERVAL 6 DAY, NULL, 'APPROVED', NULL, @now - INTERVAL 7 DAY, 'Bưởi da xanh',
-       'https://images.unsplash.com/photo-1611080626919-7cf5a9dbab5b?auto=format&fit=crop&w=800&q=80,https://images.unsplash.com/photo-1619566636858-adf3ef46400b?auto=format&fit=crop&w=800&q=80',
+       'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773917344/brands/c2i9gkbkl8vx7iwulwsz.png',
        20000, 20000, 1, v.tier, v.kg, v.kg, 0, v.kg, 1, 'Đạt chuẩn, đủ kg', @now - INTERVAL 4 DAY, NULL, NULL, @now - INTERVAL 9 DAY, @now
 FROM users s
 JOIN (
