@@ -1,5 +1,7 @@
 package com.sang.be_capnong.service.impl;
 
+import com.sang.be_capnong.dto.request.wallet.BankAccountCreateRequest;
+import com.sang.be_capnong.dto.response.wallet.BankAccountResponse;
 import com.sang.be_capnong.dto.response.wallet.OrderSettlementResponse;
 import com.sang.be_capnong.dto.response.wallet.RefundDueResponse;
 import com.sang.be_capnong.dto.response.wallet.WalletResponse;
@@ -11,6 +13,7 @@ import com.sang.be_capnong.enums.*;
 import com.sang.be_capnong.exception.AppException;
 import com.sang.be_capnong.exception.ErrorCode;
 import com.sang.be_capnong.repository.*;
+import com.sang.be_capnong.service.NotificationService;
 import com.sang.be_capnong.service.WalletService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -20,6 +23,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -69,6 +74,7 @@ public class WalletServiceImpl implements WalletService {
     private final CheckoutBatchRepository checkoutBatchRepository;
     private final ImageRepository imageRepository;
     private final UserBankAccountRepository userBankAccountRepository;
+    private final NotificationService notificationService;
     private final PayOS payOS;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
 
@@ -1051,6 +1057,16 @@ public class WalletServiceImpl implements WalletService {
         w.setUpdateAt(now);
         walletRepository.save(w);
 
+        BigDecimal received = r.getReceiveAmount() != null ? r.getReceiveAmount() : r.getAmount();
+        String noteSuffix = trimToNull(note) != null ? ". Phản hồi: " + trimToNull(note) : ".";
+        sendNotificationAfterCommit(
+                w.getUser(),
+                "Đã chuyển khoản lệnh rút #" + r.getRequestId(),
+                "Kế toán đã chuyển khoản " + vnd(received) + " vào "
+                        + r.getBankName() + " " + maskAccount(r.getBankAccountNumber()) + noteSuffix,
+                "WITHDRAW_APPROVED",
+                r.getRequestId());
+
         log.info("[Withdraw] #{} APPROVED by admin with {} proof image(s), amount {}",
                 requestId, cleanUrls.size(), r.getAmount());
         return toWithdrawResponse(r, cleanUrls);
@@ -1065,6 +1081,17 @@ public class WalletServiceImpl implements WalletService {
         // Trả lại số dư cho ví (bút toán dương)
         credit(r.getWallet(), null, WalletTransactionType.WITHDRAW_REFUNDED, r.getAmount(),
                 "Hoàn lại số dư lệnh rút #" + r.getRequestId() + (note != null ? " (" + note.trim() + ")" : ""));
+
+        String noteSuffix = trimToNull(note) != null ? ". Lý do: " + trimToNull(note) : ".";
+        sendNotificationAfterCommit(
+                r.getWallet().getUser(),
+                "Lệnh rút #" + r.getRequestId() + " bị từ chối",
+                "Yêu cầu rút " + vnd(r.getAmount()) + " về "
+                        + r.getBankName() + " " + maskAccount(r.getBankAccountNumber())
+                        + " đã bị từ chối và hoàn tiền về ví" + noteSuffix,
+                "WITHDRAW_REJECTED",
+                r.getRequestId());
+
         log.info("[Withdraw] #{} REJECTED by admin, amount {} refunded to wallet", requestId, r.getAmount());
         return toWithdrawResponse(r);
     }
@@ -1073,7 +1100,7 @@ public class WalletServiceImpl implements WalletService {
 
     @Override
     @Transactional
-    public List<com.sang.be_capnong.dto.response.wallet.BankAccountResponse> getMyBankAccounts() {
+    public List<BankAccountResponse> getMyBankAccounts() {
         User me = currentUser();
         List<UserBankAccount> accounts = new ArrayList<>(
                 userBankAccountRepository.findByUser_IdOrderByIsDefaultDescIdAsc(me.getId()));
@@ -1146,8 +1173,8 @@ public class WalletServiceImpl implements WalletService {
 
     @Override
     @Transactional
-    public com.sang.be_capnong.dto.response.wallet.BankAccountResponse addBankAccount(
-            com.sang.be_capnong.dto.request.wallet.BankAccountCreateRequest req) {
+    public BankAccountResponse addBankAccount(
+            BankAccountCreateRequest req) {
         if (req == null) throw new AppException(ErrorCode.WITHDRAW_INVALID_BANK);
         String bank = trimToNull(req.getBankName());
         String number = cleanBankDigits(req.getBankAccountNumber());
@@ -1200,7 +1227,7 @@ public class WalletServiceImpl implements WalletService {
 
     @Override
     @Transactional
-    public com.sang.be_capnong.dto.response.wallet.BankAccountResponse setDefaultBankAccount(int accountId) {
+    public BankAccountResponse setDefaultBankAccount(int accountId) {
         User me = currentUser();
         UserBankAccount target = userBankAccountRepository.findByIdAndUser_Id(accountId, me.getId())
                 .orElseThrow(() -> new AppException(ErrorCode.BANK_ACCOUNT_NOT_FOUND));
@@ -1254,8 +1281,8 @@ public class WalletServiceImpl implements WalletService {
         userRepository.save(user);
     }
 
-    private com.sang.be_capnong.dto.response.wallet.BankAccountResponse toBankAccountResponse(UserBankAccount a) {
-        return com.sang.be_capnong.dto.response.wallet.BankAccountResponse.builder()
+    private BankAccountResponse toBankAccountResponse(UserBankAccount a) {
+        return BankAccountResponse.builder()
                 .id(a.getId())
                 .bankName(a.getBankName())
                 .bankAccountNumber(a.getBankAccountNumber())
@@ -1803,6 +1830,29 @@ public class WalletServiceImpl implements WalletService {
     }
 
     // ───────────────────────────── Tiện ích ─────────────────────────────
+
+    private void sendNotificationAfterCommit(User user, String title, String message, String type, Integer referenceId) {
+        if (user == null) return;
+        int userId = user.getId();
+        Runnable send = () -> {
+            try {
+                User target = userRepository.findById(userId).orElse(user);
+                notificationService.sendNotificationToUser(target, title, message, type, referenceId);
+            } catch (Exception e) {
+                log.warn("[Wallet] Notify user #{} failed: {}", userId, e.getMessage());
+            }
+        };
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    send.run();
+                }
+            });
+        } else {
+            send.run();
+        }
+    }
 
     private User currentUser() {
         String subject = SecurityContextHolder.getContext().getAuthentication().getName();

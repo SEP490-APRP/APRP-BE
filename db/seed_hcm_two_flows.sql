@@ -356,8 +356,8 @@ INSERT INTO tmp_hv_po VALUES
 (17, 3,'DELIVERY','101 Nguyễn Thị Thập, Phường Tân Phú, Quận 7, TP. Hồ Chí Minh', 'Phường Tân Phú', 10.7390,106.7100,250),
 (18, 6,'DELIVERY','30 Nguyễn Hữu Thọ, Phường Tân Hưng, Quận 7, TP. Hồ Chí Minh', 'Phường Tân Hưng', 10.7350,106.7040,250),
 (19, 9,'DELIVERY','8 Huỳnh Tấn Phát, Phường Phú Thuận, Quận 7, TP. Hồ Chí Minh', 'Phường Phú Thuận', 10.7420,106.7280,150),
--- Xa mọi hub hơn 20 km (>50 km): chưa chia hub được, dùng để tạo hub mới hoặc gán vào hub có sẵn
-(20, 1,'DELIVERY','25 Cách Mạng Tháng Tám, Phường Phước Hiệp, TP. Bà Rịa, Tỉnh Bà Rịa - Vũng Tàu', 'Phường Phước Hiệp', 10.4960,107.1680, 60),
+-- Xa mọi hub hơn 20 km (~21.3 km tới Hub Quận 9): chưa chia hub được, dùng để tạo hub mới hoặc gán vào hub có sẵn
+(20, 1,'DELIVERY','25 Lê Duẩn, Thị trấn Long Thành, Huyện Long Thành, Đồng Nai', 'Thị trấn Long Thành', 10.7780,106.9680, 60),
 (21, 5,'PICKUP',  NULL, NULL, NULL, NULL, 30);
 
 INSERT INTO pre_orders
@@ -462,8 +462,8 @@ INSERT INTO tmp_hv_po2 VALUES
 ( 8, 8,'DELIVERY','20 Tô Ký, Phường Trung Mỹ Tây, Quận 12, TP. Hồ Chí Minh', 'Phường Trung Mỹ Tây', 10.8520,106.6200,100,'shop10@gmail.com'),
 ( 9,10,'DELIVERY','100 Điện Biên Phủ, Phường 25, Quận Bình Thạnh, TP. Hồ Chí Minh', 'Phường 25', 10.8000,106.7150, 90,'shop8@gmail.com'),
 (10, 9,'PICKUP',  NULL, NULL, NULL, NULL, 40,'shop10@gmail.com'),
--- Xa mọi hub hơn 20 km (>50 km): chưa chia hub được, dùng để tạo hub mới hoặc gán vào hub có sẵn
-(11, 1,'DELIVERY','88 Hùng Vương, Phường 7, TP. Mỹ Tho, Tỉnh Tiền Giang', 'Phường 7', 10.3600,106.3600, 60,'shop10@gmail.com');
+-- Xa mọi hub hơn 20 km (~21.6 km tới Hub Quận 7): chưa chia hub được, dùng để tạo hub mới hoặc gán vào hub có sẵn
+(11, 1,'DELIVERY','120 Nguyễn Văn Tạo, Xã Hiệp Phước, Huyện Nhà Bè, TP. Hồ Chí Minh', 'Xã Hiệp Phước', 10.5850,106.7450, 60,'shop10@gmail.com');
 
 INSERT INTO pre_orders
  (code, campaign_id, buyer_id, source_registration_id, crate_size, crate_quantity, crate_weights, total_kg, unit_price, total_amount, deposit_amount, remaining_amount,

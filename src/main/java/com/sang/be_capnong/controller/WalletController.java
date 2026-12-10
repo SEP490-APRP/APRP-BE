@@ -1,6 +1,8 @@
 package com.sang.be_capnong.controller;
 
+import com.sang.be_capnong.dto.request.wallet.BankAccountCreateRequest;
 import com.sang.be_capnong.dto.response.ApiResponse;
+import com.sang.be_capnong.dto.response.wallet.BankAccountResponse;
 import com.sang.be_capnong.dto.response.wallet.OrderSettlementResponse;
 import com.sang.be_capnong.dto.response.wallet.RefundDueResponse;
 import com.sang.be_capnong.dto.response.wallet.WalletResponse;
@@ -101,26 +103,26 @@ public class WalletController {
     @Operation(summary = "Danh sách tài khoản ngân hàng đã lưu của tôi")
     @GetMapping("/bank-accounts")
     @PreAuthorize("hasAnyRole('SHOP', 'SHIPPER', 'BUYER')")
-    public ApiResponse<List<com.sang.be_capnong.dto.response.wallet.BankAccountResponse>> getMyBankAccounts() {
-        return ApiResponse.<List<com.sang.be_capnong.dto.response.wallet.BankAccountResponse>>builder()
+    public ApiResponse<List<BankAccountResponse>> getMyBankAccounts() {
+        return ApiResponse.<List<BankAccountResponse>>builder()
                 .result(walletService.getMyBankAccounts()).build();
     }
 
     @Operation(summary = "Thêm tài khoản ngân hàng mới (không ghi đè tài khoản cũ)")
     @PostMapping("/bank-accounts")
     @PreAuthorize("hasAnyRole('SHOP', 'SHIPPER', 'BUYER')")
-    public ApiResponse<com.sang.be_capnong.dto.response.wallet.BankAccountResponse> addBankAccount(
-            @RequestBody com.sang.be_capnong.dto.request.wallet.BankAccountCreateRequest request) {
-        return ApiResponse.<com.sang.be_capnong.dto.response.wallet.BankAccountResponse>builder()
+    public ApiResponse<BankAccountResponse> addBankAccount(
+            @RequestBody BankAccountCreateRequest request) {
+        return ApiResponse.<BankAccountResponse>builder()
                 .result(walletService.addBankAccount(request)).build();
     }
 
     @Operation(summary = "Đặt tài khoản ngân hàng mặc định")
     @PutMapping("/bank-accounts/{id}/default")
     @PreAuthorize("hasAnyRole('SHOP', 'SHIPPER', 'BUYER')")
-    public ApiResponse<com.sang.be_capnong.dto.response.wallet.BankAccountResponse> setDefaultBankAccount(
+    public ApiResponse<BankAccountResponse> setDefaultBankAccount(
             @PathVariable int id) {
-        return ApiResponse.<com.sang.be_capnong.dto.response.wallet.BankAccountResponse>builder()
+        return ApiResponse.<BankAccountResponse>builder()
                 .result(walletService.setDefaultBankAccount(id)).build();
     }
 
