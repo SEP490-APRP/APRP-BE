@@ -1,5 +1,6 @@
 package com.sang.be_capnong.dto.response.wallet;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.*;
 import lombok.experimental.FieldDefaults;
 
@@ -16,7 +17,7 @@ public class BankAccountResponse {
     String bankName;
     String bankAccountNumber;
     String bankAccountHolder;
-    @com.fasterxml.jackson.annotation.JsonProperty("isDefault")
+    @JsonProperty("isDefault")
     boolean isDefault;
     LocalDateTime createdAt;
 }

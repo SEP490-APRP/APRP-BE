@@ -1,5 +1,6 @@
 package com.sang.be_capnong.service;
 
+import com.sang.be_capnong.dto.request.wallet.BankAccountCreateRequest;
 import com.sang.be_capnong.dto.request.wallet.WithdrawCreateRequest;
 import com.sang.be_capnong.dto.response.wallet.*;
 import com.sang.be_capnong.entity.ReturnRequest;
@@ -112,7 +113,7 @@ public interface WalletService {
 
     List<BankAccountResponse> getMyBankAccounts();
 
-    BankAccountResponse addBankAccount(com.sang.be_capnong.dto.request.wallet.BankAccountCreateRequest request);
+    BankAccountResponse addBankAccount(BankAccountCreateRequest request);
 
     BankAccountResponse setDefaultBankAccount(int accountId);
 

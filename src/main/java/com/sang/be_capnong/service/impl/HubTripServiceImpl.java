@@ -230,8 +230,10 @@ public class HubTripServiceImpl implements HubTripService {
                     cleanStops.add(clean);
                 }
             }
-            // Tài xế vừa nhận trong lúc admin đang xếp lại xe: không đổi lộ trình của chuyến đã có người nhận
-            if (t.getDriver() != null && !hubIds(readStops(t.getStopsJson())).containsAll(hubIds(cleanStops))) {
+            // Cho phép cập nhật/chốt lại chuyến kể cả khi tài xế đã tới điểm tập kết (ARRIVED_AT_SITE) nhưng chưa xuất phát;
+            // chỉ chặn mở rộng lộ trình nếu chuyến đã xác nhận chốt và đang ở trạng thái ACCEPTED từ trước khi có thay đổi bất thường
+            if (t.getDriver() != null && t.isConfirmed() && t.getStatus() == HubTripStatus.ACCEPTED
+                    && !hubIds(readStops(t.getStopsJson())).containsAll(hubIds(cleanStops))) {
                 throw new AppException(ErrorCode.HUB_TRIP_TAKEN);
             }
             if (!hubIds(readStops(t.getStopsJson())).equals(hubIds(cleanStops))) t.setDeclinedDriverIds(null);
@@ -262,7 +264,9 @@ public class HubTripServiceImpl implements HubTripService {
             if (driverChanged) {
                 User old = t.getDriver();
                 t.setDriver(chosen);
-                t.setStatus(HubTripStatus.ACCEPTED);
+                if (t.getStatus() != HubTripStatus.ARRIVED_AT_SITE) {
+                    t.setStatus(HubTripStatus.ACCEPTED);
+                }
                 t.setAcceptedAt(now);
                 tripRepository.save(t);
                 if (old != null) {
@@ -274,8 +278,12 @@ public class HubTripServiceImpl implements HubTripService {
                         tripText(c, t) + (t.isConfirmed() ? " Bạn có thể tới điểm tập kết lấy hàng." : " Kế hoạch dự kiến, CapNong xác nhận sau khi cân hàng."), c.getCampaignId());
             } else {
                 tripRepository.save(t);
-                if (t.getDriver() != null && !wasConfirmed && tripConfirm) {
-                    notify(t.getDriver(), "Chốt xe chở hàng ra hub", tripText(c, t) + " Kế hoạch đã chốt, bạn có thể tới điểm tập kết lấy hàng.", c.getCampaignId());
+                if (t.getDriver() != null && tripConfirm && (!wasConfirmed || t.getStatus() == HubTripStatus.ARRIVED_AT_SITE)) {
+                    notify(t.getDriver(), "Chốt xe chở hàng ra hub",
+                            tripText(c, t) + (t.getStatus() == HubTripStatus.ARRIVED_AT_SITE
+                                    ? " Hàng đã chốt xong tại điểm tập kết, bạn có thể bốc hàng và xuất phát ra hub."
+                                    : " Kế hoạch đã chốt, bạn có thể tới điểm tập kết lấy hàng."),
+                            c.getCampaignId());
                 } else if (t.getDriver() != null && oldKg != null && oldKg.compareTo(t.getTotalKg()) != 0) {
                     notify(t.getDriver(), "Xe ra hub đổi khối lượng", tripText(c, t) + " Trước đó " + Math.round(oldKg.doubleValue())
                             + " kg; cước mới " + t.getFeeAmount().setScale(0, RoundingMode.HALF_UP).toPlainString() + "đ.", c.getCampaignId());
@@ -1265,8 +1273,7 @@ public class HubTripServiceImpl implements HubTripService {
     }
 
     private static boolean isTripLockedForSync(HubTrip t) {
-        return t.getStatus() == HubTripStatus.ARRIVED_AT_SITE
-                || t.getStatus() == HubTripStatus.IN_TRANSIT
+        return t.getStatus() == HubTripStatus.IN_TRANSIT
                 || t.getStatus() == HubTripStatus.DELIVERED;
     }
 

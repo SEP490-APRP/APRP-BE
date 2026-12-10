@@ -1810,17 +1810,21 @@ public class CampaignServiceImpl implements CampaignService {
             if (!waiting && !reassign) continue;
             p.setDeliveryZone(zoneOf(p));
             Integer oldHubId = p.getHub() != null ? p.getHub().getHubId() : null;
-            com.sang.be_capnong.entity.DeliveryHub targetHub = Boolean.TRUE.equals(request.getDirect()) ? null
+            DeliveryHub targetHub = Boolean.TRUE.equals(request.getDirect()) ? null
                     : chosenHub != null ? chosenHub : resolveHub(p, null);
             Integer newHubId = targetHub != null ? targetHub.getHubId() : null;
-            if (!java.util.Objects.equals(oldHubId, newHubId)) {
-                com.sang.be_capnong.entity.HubTrip activeTrip = hubTripService.tripOfOrder(campaignId, p.getPreOrderId());
+            if (!Objects.equals(oldHubId, newHubId)) {
+                HubTrip activeTrip = hubTripService.tripOfOrder(campaignId, p.getPreOrderId());
                 if (activeTrip != null
-                        && activeTrip.getStatus() != com.sang.be_capnong.enums.HubTripStatus.CANCELLED
-                        && (activeTrip.getStatus() != com.sang.be_capnong.enums.HubTripStatus.OPEN || activeTrip.getDriver() != null)) {
+                        && activeTrip.getStatus() != HubTripStatus.CANCELLED
+                        && (activeTrip.getStatus() != HubTripStatus.OPEN || activeTrip.getDriver() != null)) {
                     Integer plannedHubId = hubTripService.plannedHubIdOfOrder(campaignId, p.getPreOrderId());
-                    // Cho phép gán hub lần đầu (oldHubId == null) khi khớp đúng hub đã xếp trên chuyến xe; chỉ chặn đổi hub khác hoặc giao thẳng
-                    if (oldHubId != null || newHubId == null || !java.util.Objects.equals(plannedHubId, newHubId)) {
+                    boolean departed = activeTrip.getStatus() == HubTripStatus.IN_TRANSIT
+                            || activeTrip.getStatus() == HubTripStatus.DELIVERED;
+                    boolean allowed = oldHubId == null
+                            || !departed
+                            || (newHubId != null && Objects.equals(plannedHubId, newHubId));
+                    if (!allowed) {
                         throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
                     }
                 }
