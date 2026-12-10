@@ -997,6 +997,17 @@ public class WalletServiceImpl implements WalletService {
                 .build());
         credit(locked, null, WalletTransactionType.WITHDRAW_REQUESTED, amount.negate(),
                 "Lệnh rút #" + r.getRequestId() + ": rút " + vnd(amount) + " về " + bank + " " + maskAccount(number));
+
+        String ownerLabel = trimToNull(me.getShopName()) != null ? me.getShopName().trim() : trimToNull(me.getFullName());
+        if (ownerLabel == null) ownerLabel = "Người dùng #" + me.getId();
+        String roleLabel = hasRole(me, "SHIPPER") ? "Shipper" : hasRole(me, "SHOP") ? "Nhà vườn" : "Người dùng";
+        notifyAdminsAfterCommit(
+                "Yêu cầu rút tiền mới #" + r.getRequestId(),
+                roleLabel + " " + ownerLabel + " gửi lệnh rút " + vnd(amount)
+                        + " về " + bank + " " + maskAccount(number) + ". Vui lòng kiểm tra và chuyển khoản.",
+                "WITHDRAW_REQUESTED",
+                r.getRequestId());
+
         log.info("[Withdraw] #{} created by user {} wallet {} amount {}", r.getRequestId(), me.getId(), locked.getWalletId(), amount);
         return toWithdrawResponse(r);
     }
@@ -1830,6 +1841,15 @@ public class WalletServiceImpl implements WalletService {
     }
 
     // ───────────────────────────── Tiện ích ─────────────────────────────
+
+    private void notifyAdminsAfterCommit(String title, String message, String type, Integer referenceId) {
+        List<User> admins = userRepository.findByRole_NameAndManagedHubIsNull("ADMIN").stream()
+                .filter(a -> a.getManagedCampaign() == null)
+                .toList();
+        for (User admin : admins) {
+            sendNotificationAfterCommit(admin, title, message, type, referenceId);
+        }
+    }
 
     private void sendNotificationAfterCommit(User user, String title, String message, String type, Integer referenceId) {
         if (user == null) return;
