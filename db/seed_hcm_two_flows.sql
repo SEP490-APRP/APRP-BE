@@ -356,8 +356,8 @@ INSERT INTO tmp_hv_po VALUES
 (17, 3,'DELIVERY','101 Nguyễn Thị Thập, Phường Tân Phú, Quận 7, TP. Hồ Chí Minh', 'Phường Tân Phú', 10.7390,106.7100,250),
 (18, 6,'DELIVERY','30 Nguyễn Hữu Thọ, Phường Tân Hưng, Quận 7, TP. Hồ Chí Minh', 'Phường Tân Hưng', 10.7350,106.7040,250),
 (19, 9,'DELIVERY','8 Huỳnh Tấn Phát, Phường Phú Thuận, Quận 7, TP. Hồ Chí Minh', 'Phường Phú Thuận', 10.7420,106.7280,150),
--- Xa mọi hub hơn 20 km (~21.3 km tới Hub Quận 9): chưa chia hub được, dùng để tạo hub mới hoặc gán vào hub có sẵn
-(20, 1,'DELIVERY','25 Lê Duẩn, Thị trấn Long Thành, Huyện Long Thành, Đồng Nai', 'Thị trấn Long Thành', 10.7780,106.9680, 60),
+-- Xa mọi hub hơn 20 km (>50 km): chưa chia hub được, dùng để tạo hub mới hoặc gán vào hub có sẵn
+(20, 1,'DELIVERY','25 Cách Mạng Tháng Tám, Phường Phước Hiệp, TP. Bà Rịa, Tỉnh Bà Rịa - Vũng Tàu', 'Phường Phước Hiệp', 10.4960,107.1680, 60),
 (21, 5,'PICKUP',  NULL, NULL, NULL, NULL, 30);
 
 INSERT INTO pre_orders
@@ -462,8 +462,8 @@ INSERT INTO tmp_hv_po2 VALUES
 ( 8, 8,'DELIVERY','20 Tô Ký, Phường Trung Mỹ Tây, Quận 12, TP. Hồ Chí Minh', 'Phường Trung Mỹ Tây', 10.8520,106.6200,100,'shop10@gmail.com'),
 ( 9,10,'DELIVERY','100 Điện Biên Phủ, Phường 25, Quận Bình Thạnh, TP. Hồ Chí Minh', 'Phường 25', 10.8000,106.7150, 90,'shop8@gmail.com'),
 (10, 9,'PICKUP',  NULL, NULL, NULL, NULL, 40,'shop10@gmail.com'),
--- Xa mọi hub hơn 20 km (~21.6 km tới Hub Quận 7): chưa chia hub được, dùng để tạo hub mới hoặc gán vào hub có sẵn
-(11, 1,'DELIVERY','120 Nguyễn Văn Tạo, Xã Hiệp Phước, Huyện Nhà Bè, TP. Hồ Chí Minh', 'Xã Hiệp Phước', 10.5850,106.7450, 60,'shop10@gmail.com');
+-- Xa mọi hub hơn 20 km (>50 km): chưa chia hub được, dùng để tạo hub mới hoặc gán vào hub có sẵn
+(11, 1,'DELIVERY','88 Hùng Vương, Phường 7, TP. Mỹ Tho, Tỉnh Tiền Giang', 'Phường 7', 10.3600,106.3600, 60,'shop10@gmail.com');
 
 INSERT INTO pre_orders
  (code, campaign_id, buyer_id, source_registration_id, crate_size, crate_quantity, crate_weights, total_kg, unit_price, total_amount, deposit_amount, remaining_amount,
@@ -619,39 +619,63 @@ SET @shop10 := (SELECT id FROM users WHERE email = 'shop10@gmail.com' LIMIT 1);
 SET @shop11 := (SELECT id FROM users WHERE email = 'shop11@gmail.com' LIMIT 1);
 
 INSERT INTO build_combos (shop_id, combo_name, price, description, type, meal_type, region, total_quantity, sold_quantity, image_url, status, cooking_suggestion) VALUES
-(@shop1,  'Combo Khoai Lang & Cải Ngọt Bữa Sáng', 55000, 'Khoai lang mật ngọt bùi kết hợp cải ngọt xanh mướt, phù hợp bữa sáng eat clean.', 'Eat Clean', 'BREAKFAST', 'MIEN_NAM', 30, 2, 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Luộc khoai lang mật ăn kèm cải ngọt luộc chấm muối mè.'),
-(@shop2,  'Combo Bí Đỏ & Khoai Tím Cơm Nhà Trưa', 68000, 'Bí đỏ hồ lô béo ngậy cùng khoai lang tím dẻo thơm cho mâm cơm trưa gia đình.', 'Cơm gia đình', 'LUNCH', 'MIEN_NAM', 25, 3, 'https://images.unsplash.com/photo-1547592166-23ac45744acd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nấu canh bí đỏ hầm xương hoặc hấp khoai lang tím.'),
-(@shop4,  'Combo Rau Muống & Cải Thìa Thanh Đạm', 45000, 'Rau xanh thu hoạch sáng sớm tại Hóc Môn, tươi giòn không thuốc bảo vệ thực vật.', 'Món Xào & Luộc', 'LUNCH', 'MIEN_NAM', 40, 5, 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Rau muống xào tỏi và cải thìa sốt dầu hào nấm đông cô.'),
-(@shop6,  'Combo Salad Xà Lách & Cà Chua Tối Nhẹ Nhàng', 62000, 'Xà lách giòn ngọt kết hợp cà chua chín mọng giúp bữa tối nhẹ bụng, giàu vitamin.', 'Salad Eat Clean', 'DINNER', 'MIEN_NAM', 25, 1, 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Trộn salad dầu giấm cùng ức gà hoặc trứng luộc.'),
-(@shop9,  'Combo Trái Cây Nhiệt Đới Giải Nhiệt', 89000, 'Xoài cát thơm ngọt kết hợp ổi nữ hoàng giòn tan, giàu vitamin C.', 'Tráng Miệng', 'SNACK', 'MIEN_NAM', 30, 4, 'https://images.unsplash.com/photo-1619566636858-adf3ef46400b?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Ăn tươi trực tiếp hoặc làm sinh tố xoài giải nhiệt.'),
-(@shop1,  'Thùng Lớn Nông Sản Gia Đình 10kg (Bulk)', 165000, 'Thùng nông sản tổng hợp 10kg gồm khoai lang mật và cải ngọt tiết kiệm 25%.', 'BULK', 'DINNER', 'MIEN_NAM', 15, 2, 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Phù hợp dự trữ cho gia đình 4 người ăn trong tuần.'),
-(@shop3,  'Combo Củ Cải & Dưa Leo Thanh Mát Sáng', 42000, 'Củ cải trắng ngọt thanh cùng dưa leo giòn mát cho bữa sáng nhẹ bụng.', 'Món Canh & Salad', 'BREAKFAST', 'MIEN_NAM', 35, 1, 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Làm salad dưa leo hoặc nấu súp củ cải trắng.'),
-(@shop7,  'Combo Cà Rốt & Rau Dền Dinh Dưỡng Sáng', 48000, 'Cà rốt giàu vitamin A kết hợp rau dền đỏ bổ máu cho cả gia đình.', 'Bồi Bổ', 'BREAKFAST', 'MIEN_NAM', 30, 2, 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nấu cháo cà rốt rau dền hoặc ép nước cà rốt buổi sáng.'),
-(@shop10, 'Combo Chanh Tươi & Rau Thơm Detox Sáng', 49000, 'Chanh không hạt mọng nước kết hợp rau thơm vườn cho thức uống detox buổi sáng.', 'Detox', 'BREAKFAST', 'MIEN_NAM', 25, 0, 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Pha nước chanh mật ong ấm hoặc ăn kèm bún phở sáng.'),
-(@shop5,  'Combo Khoai Mì & Bí Đao Cơm Quê Trưa', 39000, 'Bí đao thanh nhiệt và khoai mì bở thơm cho bữa trưa tiết kiệm.', 'Cơm gia đình', 'LUNCH', 'MIEN_NAM', 40, 3, 'https://images.unsplash.com/photo-1547592166-23ac45744acd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nấu canh bí đao tôm khô và hấp khoai mì nước cốt dừa.'),
-(@shop8,  'Combo Khoai Tây & Khổ Qua Bữa Trưa', 58000, 'Khoai tây bùi ngậy kết hợp khổ qua thanh mát giải nhiệt ngày nắng.', 'Cơm gia đình', 'LUNCH', 'MIEN_NAM', 30, 2, 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Làm khổ qua dồn thịt và khoai tây chiên áp chảo ít dầu.'),
-(@shop11, 'Combo Khoai Mật & Cải Bẹ Xanh Bữa Tối', 52000, 'Khoai lang mật ngọt dịu cùng cải bẹ xanh cay nồng nhẹ ấm bụng buổi tối.', 'Món Canh / Hấp', 'DINNER', 'MIEN_NAM', 35, 1, 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nấu canh cải bẹ xanh gừng tươi và nướng khoai lang mật.'),
-(@shop3,  'Combo Dưa Leo & Củ Cải Chua Ngọt Tối', 44000, 'Bữa tối ít calo với dưa leo tươi và củ cải trắng giòn ngọt.', 'Eat Clean', 'DINNER', 'MIEN_NAM', 30, 2, 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Trộn gỏi dưa leo củ cải hoặc luộc chấm kho quẹt.'),
-(@shop7,  'Combo Cà Rốt Ép & Rau Dền Bữa Phụ', 38000, 'Bữa xế nhẹ nhàng giàu chất xơ và beta-carotene từ vườn Thủ Đức.', 'Nước Ép / Snack', 'SNACK', 'MIEN_NAM', 30, 1, 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Ép nước cà rốt tươi uống giải khát buổi chiều.'),
-(@shop10, 'Combo Chanh Không Hạt & Thảo Mộc Chiều', 46000, 'Thức uống thanh lọc cơ thể buổi chiều từ chanh không hạt và rau thơm sạch.', 'Detox / Snack', 'SNACK', 'MIEN_NAM', 25, 1, 'https://images.unsplash.com/photo-1619566636858-adf3ef46400b?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Pha trà chanh sả mật ong giải nhiệt buổi chiều.'),
-(@shop2,  'Combo Khoai Tím & Bí Đỏ Ăn Vặt Healthy', 54000, 'Khoai lang tím hấp dẻo và bí đỏ nướng mật ong cho bữa phụ ít béo.', 'Healthy Snack', 'SNACK', 'MIEN_NAM', 25, 2, 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nướng nồi chiên không dầu hoặc hấp chín ăn xế.');
+(@shop1, 'Canh Cải Ngọt Nấu Nấm', 55000, 'Cải ngọt xanh mướt nấu cùng nấm đùi gà thanh ngọt, phù hợp bữa sáng thanh đạm.', 'Món Canh / Súp', 'BREAKFAST', 'MIEN_NAM', 40, 2, 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nấu canh cải ngọt với nấm đùi gà, ăn kèm khoai lang mật luộc.'),
+(@shop3, 'Súp Rau Củ Thanh Mát', 42000, 'Củ cải trắng, cà rốt ngọt thanh cùng dưa leo giòn mát cho bữa sáng nhẹ bụng.', 'Món Canh / Súp', 'BREAKFAST', 'MIEN_NAM', 40, 1, 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nấu súp củ cải trắng cà rốt và làm gỏi dưa leo.'),
+(@shop5, 'Canh Rau Ngót Thanh Đạm', 44000, 'Rau ngót, mồng tơi vườn Củ Chi nấu canh thanh mát cho bữa sáng nhẹ nhàng.', 'Món Canh / Súp', 'BREAKFAST', 'MIEN_NAM', 40, 2, 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nấu canh rau ngót hoặc canh mồng tơi ăn sáng.'),
+(@shop9, 'Gỏi Xoài Xanh Ổi Giòn', 65000, 'Xoài cát Hòa Lộc giòn ngọt kết hợp ổi nữ hoàng giàu vitamin cho bữa sáng tươi mát.', 'Gỏi / Salad', 'BREAKFAST', 'MIEN_NAM', 35, 1, 'https://images.unsplash.com/photo-1619566636858-adf3ef46400b?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Thái lát xoài cát và ổi nữ hoàng trộn muối ớt hoặc ăn tươi buổi sáng.'),
+(@shop2, 'Canh Bí Đỏ Thanh Ngọt', 68000, 'Bí đỏ hồ lô béo ngậy cùng khoai lang tím dẻo thơm cho mâm cơm trưa gia đình.', 'Món Canh / Súp', 'LUNCH', 'MIEN_NAM', 40, 3, 'https://images.unsplash.com/photo-1547592166-23ac45744acd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nấu canh bí đỏ hầm rau củ hoặc hấp khoai lang tím.'),
+(@shop4, 'Rau Muống Xào Tỏi', 45000, 'Rau muống, cải thìa và nấm đùi gà thu hoạch sáng sớm tại Hóc Môn, tươi giòn.', 'Món Xào', 'LUNCH', 'MIEN_NAM', 45, 5, 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Rau muống xào tỏi và cải thìa sốt nấm đùi gà.'),
+(@shop5, 'Canh Bí Đao Thanh Nhiệt', 39000, 'Bí đao thanh nhiệt và khoai mì bở thơm cho bữa trưa tiết kiệm.', 'Món Canh / Súp', 'LUNCH', 'MIEN_NAM', 45, 3, 'https://images.unsplash.com/photo-1547592166-23ac45744acd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nấu canh bí đao gừng và hấp khoai mì nước cốt dừa.'),
+(@shop8, 'Canh Khổ Qua Giải Nhiệt', 58000, 'Khoai tây vàng bùi ngậy kết hợp khổ qua thanh mát giải nhiệt ngày nắng.', 'Món Canh / Súp', 'LUNCH', 'MIEN_NAM', 40, 2, 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nấu canh khổ qua thanh mát và khoai tây áp chảo ít dầu.'),
+(@shop1, 'Lẩu Nấm Rau Củ Gia Đình', 165000, 'Nồi lẩu rau củ gia đình gồm nấm đùi gà, bắp ngọt, cải ngọt, cà chua và dứa tiết kiệm 25%.', 'Món Lẩu', 'DINNER', 'MIEN_NAM', 30, 2, 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nấu nước dùng dứa cà chua, nhúng nấm đùi gà, bắp ngọt và cải ngọt.'),
+(@shop3, 'Gỏi Xà Lách Trộn Dầu Giấm', 62000, 'Xà lách mỡ giòn ngọt kết hợp cà chua bi, dưa leo và chanh tươi cho bữa tối nhẹ bụng.', 'Gỏi / Salad', 'DINNER', 'MIEN_NAM', 40, 1, 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Trộn gỏi xà lách cà chua bi dưa leo cùng sốt chanh dầu ô liu.'),
+(@shop4, 'Canh Cải Bẹ Xanh Gừng', 52000, 'Cải bẹ xanh cay nồng nhẹ kết hợp bí ngòi và nấm đùi gà ấm bụng buổi tối.', 'Món Canh / Súp', 'DINNER', 'MIEN_NAM', 40, 1, 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nấu canh cải bẹ xanh gừng tươi ăn kèm bí ngòi áp chảo.'),
+(@shop2, 'Bông Cải Xào Nấm Đùi Gà', 64000, 'Bông cải xanh giòn ngọt xào cùng ớt chuông đỏ và nấm đùi gà giàu chất xơ.', 'Món Xào', 'DINNER', 'MIEN_NAM', 40, 2, 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Xào nhanh bông cải xanh, ớt chuông đỏ và nấm đùi gà trên lửa lớn.'),
+(@shop9, 'Hoa Quả Dầm Nhiệt Đới', 89000, 'Xoài cát Hòa Lộc thơm ngọt kết hợp ổi nữ hoàng giòn tan, giàu vitamin.', 'Tráng Miệng', 'SNACK', 'MIEN_NAM', 40, 4, 'https://images.unsplash.com/photo-1619566636858-adf3ef46400b?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Cắt miếng xoài cát và ổi nữ hoàng ướp lạnh ăn tráng miệng.'),
+(@shop1, 'Cà Rốt Xào Dứa Chua Ngọt', 42000, 'Món ăn nhẹ giàu dinh dưỡng từ cà rốt giòn ngọt xào cùng dứa tươi chua dịu.', 'Món Xào', 'SNACK', 'MIEN_NAM', 40, 1, 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Thái lát cà rốt và dứa tươi xào nhanh tay với chút gia vị chay.'),
+(@shop3, 'Gỏi Dưa Leo Rau Thơm', 46000, 'Món gỏi thanh mát buổi chiều từ dưa leo giòn, chanh không hạt và rau thơm sạch.', 'Gỏi / Salad', 'SNACK', 'MIEN_NAM', 40, 1, 'https://images.unsplash.com/photo-1619566636858-adf3ef46400b?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Bóp gỏi dưa leo cùng nước cốt chanh và rau thơm cắt nhỏ.'),
+(@shop2, 'Bí Đỏ Nướng Mật Ong', 54000, 'Khoai lang tím hấp dẻo và bí đỏ hồ lô nướng mật ong cho bữa phụ ít béo.', 'Món Hấp / Luộc', 'SNACK', 'MIEN_NAM', 35, 2, 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=800&q=80', 'ACTIVE', 'Nướng nồi chiên không dầu hoặc hấp chín ăn xế.');
 
--- Liên kết nguyên liệu vào product_combo để tính tồn kho động (BR-08), bỏ qua sản phẩm tồn kho thấp (< 50kg)
+-- Liên kết ĐÚNG nguyên liệu của từng món ăn vào product_combo (BR-08)
+DROP TEMPORARY TABLE IF EXISTS tmp_hv_combo_item;
+CREATE TEMPORARY TABLE tmp_hv_combo_item (
+    combo_name VARCHAR(200), product_name VARCHAR(150), qty INT
+) DEFAULT CHARSET = utf8mb4;
+INSERT INTO tmp_hv_combo_item VALUES
+('Canh Cải Ngọt Nấu Nấm', 'Cải ngọt', 2), ('Canh Cải Ngọt Nấu Nấm', 'Nấm đùi gà', 1),
+('Súp Rau Củ Thanh Mát', 'Củ cải trắng', 1), ('Súp Rau Củ Thanh Mát', 'Cà rốt', 1), ('Súp Rau Củ Thanh Mát', 'Dưa leo', 1),
+('Canh Rau Ngót Thanh Đạm', 'Rau ngót', 2), ('Canh Rau Ngót Thanh Đạm', 'Mồng tơi', 2),
+('Gỏi Xoài Xanh Ổi Giòn', 'Xoài cát Hòa Lộc', 1), ('Gỏi Xoài Xanh Ổi Giòn', 'Ổi nữ hoàng', 1),
+('Canh Bí Đỏ Thanh Ngọt', 'Bí đỏ hồ lô', 2), ('Canh Bí Đỏ Thanh Ngọt', 'Khoai lang tím', 1),
+('Rau Muống Xào Tỏi', 'Rau muống', 2), ('Rau Muống Xào Tỏi', 'Cải thìa', 1), ('Rau Muống Xào Tỏi', 'Nấm đùi gà', 1),
+('Canh Bí Đao Thanh Nhiệt', 'Bí đao', 2), ('Canh Bí Đao Thanh Nhiệt', 'Khoai mì', 1),
+('Canh Khổ Qua Giải Nhiệt', 'Khổ qua', 2), ('Canh Khổ Qua Giải Nhiệt', 'Khoai tây vàng', 1),
+('Lẩu Nấm Rau Củ Gia Đình', 'Nấm đùi gà', 2), ('Lẩu Nấm Rau Củ Gia Đình', 'Bắp ngọt', 2), ('Lẩu Nấm Rau Củ Gia Đình', 'Cải ngọt', 2), ('Lẩu Nấm Rau Củ Gia Đình', 'Cà chua', 1), ('Lẩu Nấm Rau Củ Gia Đình', 'Dứa (Thơm)', 1),
+('Gỏi Xà Lách Trộn Dầu Giấm', 'Xà lách mỡ', 2), ('Gỏi Xà Lách Trộn Dầu Giấm', 'Cà chua bi', 1), ('Gỏi Xà Lách Trộn Dầu Giấm', 'Dưa leo', 1), ('Gỏi Xà Lách Trộn Dầu Giấm', 'Chanh không hạt', 1),
+('Canh Cải Bẹ Xanh Gừng', 'Cải bẹ xanh', 2), ('Canh Cải Bẹ Xanh Gừng', 'Bí ngòi xanh', 1), ('Canh Cải Bẹ Xanh Gừng', 'Nấm đùi gà', 1),
+('Bông Cải Xào Nấm Đùi Gà', 'Bông cải xanh', 1), ('Bông Cải Xào Nấm Đùi Gà', 'Ớt chuông đỏ', 1), ('Bông Cải Xào Nấm Đùi Gà', 'Nấm đùi gà', 1), ('Bông Cải Xào Nấm Đùi Gà', 'Cà rốt', 1),
+('Hoa Quả Dầm Nhiệt Đới', 'Xoài cát Hòa Lộc', 1), ('Hoa Quả Dầm Nhiệt Đới', 'Ổi nữ hoàng', 2),
+('Cà Rốt Xào Dứa Chua Ngọt', 'Cà rốt', 2), ('Cà Rốt Xào Dứa Chua Ngọt', 'Dứa (Thơm)', 1),
+('Gỏi Dưa Leo Rau Thơm', 'Dưa leo', 1), ('Gỏi Dưa Leo Rau Thơm', 'Chanh không hạt', 1), ('Gỏi Dưa Leo Rau Thơm', 'Rau thơm', 1),
+('Bí Đỏ Nướng Mật Ong', 'Bí đỏ hồ lô', 1), ('Bí Đỏ Nướng Mật Ong', 'Khoai lang tím', 1);
+
 INSERT INTO product_combo (combo_id, product_id, product_quantity)
-SELECT c.combo_id, p.product_id, 2
-FROM build_combos c
-JOIN products p ON p.shop_id = c.shop_id AND p.stock_quantity >= 50;
+SELECT c.combo_id, p.product_id, m.qty
+FROM tmp_hv_combo_item m
+JOIN build_combos c ON c.combo_name COLLATE utf8mb4_unicode_ci = m.combo_name COLLATE utf8mb4_unicode_ci
+JOIN products p ON p.shop_id = c.shop_id AND p.product_name COLLATE utf8mb4_unicode_ci = m.product_name COLLATE utf8mb4_unicode_ci;
+DROP TEMPORARY TABLE IF EXISTS tmp_hv_combo_item;
 
 -- 8 Túi mù (Mystery Boxes) đang ACTIVE
 INSERT INTO mystery_boxes (shop_id, box_type, image_url, price, description, note, is_active, total_quantity, sold_quantity) VALUES
-(@shop1, 'Túi Mù Rau Củ Hóc Môn 3kg', 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=800&q=80', 59000, 'Túi mù nông sản giải cứu gồm 2-3 loại rau củ tươi thu hoạch trong ngày tại Xuân Thới Sơn.', 'Giá trị thực tế cao hơn 30% giá bán', 1, 30, 5),
-(@shop2, 'Túi Mù Củ Quả Bồi Bổ 4kg', 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80', 75000, 'Ngẫu nhiên bí đỏ hồ lô, khoai lang tím và củ quả theo mùa từ nông trại Tân Xuân.', 'Giao trong ngày, đảm bảo tươi ngon', 1, 25, 3),
-(@shop6, 'Túi Mù Salad & Rau Tươi Vĩnh Lộc', 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80', 65000, 'Gồm xà lách, cà chua và rau ăn sống sạch chuẩn VietGAP cho gia đình.', 'Thu hoạch buổi sáng, đóng gói cẩn thận', 1, 20, 2),
-(@shop9, 'Túi Mù Trái Cây Thủ Đức 3.5kg', 'https://images.unsplash.com/photo-1553279768-865429fa0078?auto=format&fit=crop&w=800&q=80', 95000, 'Trải nghiệm túi mù trái cây vườn gồm xoài cát, ổi nữ hoàng chín cây tự nhiên.', 'Cam kết đủ cân, không dập nát', 1, 25, 6),
-(@shop3, 'Túi Mù Củ Quả Bà Điểm 3kg', 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=800&q=80', 49000, 'Túi mù gồm củ cải trắng, dưa leo và rau củ tươi cắt buổi sáng tại Hóc Môn.', 'Tiết kiệm 30% so với mua lẻ', 1, 30, 4),
-(@shop5, 'Túi Mù Nông Sản Củ Chi 5kg', 'https://images.unsplash.com/photo-1547592166-23ac45744acd?auto=format&fit=crop&w=800&q=80', 55000, 'Túi mù trọng lượng lớn gồm khoai mì, bí đao đồng quê từ vườn Củ Chi.', 'Phù hợp gia đình nấu cơm tuần', 1, 35, 5),
-(@shop7, 'Túi Mù Rau Sạch Linh Trung 3kg', 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80', 52000, 'Ngẫu nhiên rau dền, cà rốt và rau lá xanh chuẩn hữu cơ tại Thủ Đức.', 'Thu hoạch sáng sớm, giao ngay', 1, 25, 2),
-(@shop8, 'Túi Mù Củ Quả Hiệp Phú 4kg', 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?auto=format&fit=crop&w=800&q=80', 69000, 'Túi mù gồm khoai tây, khổ qua và củ quả giàu dinh dưỡng.', 'Đảm bảo tươi mới 100%', 1, 25, 3);
+(@shop1, 'Túi Mù Rau Củ', 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=800&q=80', 59000, 'Túi mù nông sản giải cứu gồm 2-3 loại rau củ tươi thu hoạch trong ngày tại Xuân Thới Sơn.', 'Giá trị thực tế cao hơn 30% giá bán', 1, 30, 5),
+(@shop2, 'Túi Mù Củ Quả', 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=800&q=80', 75000, 'Ngẫu nhiên bí đỏ hồ lô, khoai lang tím và củ quả theo mùa từ nông trại Tân Xuân.', 'Giao trong ngày, đảm bảo tươi ngon', 1, 25, 3),
+(@shop6, 'Túi Mù Rau Xanh', 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=800&q=80', 65000, 'Gồm xà lách, cà chua và rau ăn sống sạch chuẩn VietGAP cho gia đình.', 'Thu hoạch buổi sáng, đóng gói cẩn thận', 1, 20, 2),
+(@shop9, 'Túi Mù Hoa Quả', 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=800&q=80', 95000, 'Trải nghiệm túi mù trái cây vườn gồm xoài cát, ổi nữ hoàng chín cây tự nhiên.', 'Cam kết đủ cân, không dập nát', 1, 25, 6),
+(@shop3, 'Túi Mù Rau Củ Quả', 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=800&q=80', 49000, 'Túi mù gồm củ cải trắng, dưa leo và rau củ tươi cắt buổi sáng tại Hóc Môn.', 'Tiết kiệm 30% so với mua lẻ', 1, 30, 4),
+(@shop5, 'Túi Mù Nông Sản', 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=800&q=80', 55000, 'Túi mù trọng lượng lớn gồm khoai mì, bí đao đồng quê từ vườn Củ Chi.', 'Phù hợp gia đình nấu cơm tuần', 1, 35, 5),
+(@shop7, 'Túi Mù Rau Sạch', 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=800&q=80', 52000, 'Ngẫu nhiên rau dền, cà rốt và rau lá xanh chuẩn hữu cơ tại Thủ Đức.', 'Thu hoạch sáng sớm, giao ngay', 1, 25, 2),
+(@shop8, 'Túi Mù Củ Quả Dinh Dưỡng', 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=800&q=80', 69000, 'Túi mù gồm khoai tây, khổ qua và củ quả giàu dinh dưỡng.', 'Đảm bảo tươi mới 100%', 1, 25, 3);
 
 -- Liên kết sản phẩm vào product_mystery (bỏ qua sản phẩm tồn kho thấp < 50kg)
 INSERT INTO product_mystery (mystery_id, product_id, product_quantity)
