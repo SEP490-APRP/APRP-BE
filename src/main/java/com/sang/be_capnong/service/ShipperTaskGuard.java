@@ -150,10 +150,11 @@ public class ShipperTaskGuard {
         if (alreadyDeparted) {
             throwBusy(shipperId, target, "đơn chiến dịch đang đi giao");
         }
-        if (targetHubId != null) {
+        if (!held.isEmpty()) {
             boolean differentHub = held.stream()
-                    .map(p -> p.getHub() != null ? p.getHub().getHubId() : null)
-                    .anyMatch(existingHubId -> existingHubId != null && !Objects.equals(existingHubId, targetHubId));
+                    .map(p -> p.getHub() != null ? p.getHub().getHubId()
+                            : (p.getCampaign() != null ? -p.getCampaign().getCampaignId() : null))
+                    .anyMatch(existingKey -> !Objects.equals(existingKey, targetHubId));
             if (differentHub) {
                 throwBusy(shipperId, target, "đơn chiến dịch đang chờ lấy ở Hub khác");
             }

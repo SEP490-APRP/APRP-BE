@@ -12,4 +12,6 @@ import lombok.experimental.FieldDefaults;
 public class PreOrderDeliveryRequest {
     String podImageUrl;
     String reason;
+    Double latitude;
+    Double longitude;
 }

@@ -72,16 +72,6 @@ public class ShipperWebSocketController {
                     principal != null ? principal.getName() : "anonymous");
             return;
         }
-        if (Boolean.TRUE.equals(request.getGpsOff())) {
-            messagingTemplate.convertAndSend(
-                    "/topic/pre-order/" + preOrderId + "/location",
-                    Map.of("orderId", preOrderId, "preOrderId", preOrderId, "gpsOff", true)
-            );
-            return;
-        }
-        if (request.getLatitude() == null || request.getLongitude() == null) {
-            return;
-        }
         ShipperLocationResponse response = shipperService.updatePreOrderLocation(request, principal);
         if (response != null) {
             messagingTemplate.convertAndSend(
