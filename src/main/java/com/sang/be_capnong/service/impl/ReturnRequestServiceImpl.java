@@ -77,6 +77,10 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
     @Value("${capnong.order.geofence-radius-meters:500}")
     double geofenceRadiusMeters = 500;
 
+    @NonFinal
+    @Value("${capnong.wallet.shipper-fee-rate:0.03}")
+    BigDecimal shipperFeeRate = new BigDecimal("0.03");
+
     public static final Set<ReturnStatus> TERMINAL_STATUSES = Set.of(
             ReturnStatus.COMPLETED,
             ReturnStatus.REJECTED,
@@ -209,7 +213,7 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
     @Transactional
     public ReturnRequestResponse shopRespond(int returnId, ShopReturnRespondRequest request) {
         Integer currentUserId = SecurityUtils.getCurrentUserId();
-        ReturnRequest returnRequest = findReturnRequestById(returnId);
+        ReturnRequest returnRequest = lockReturnRequestById(returnId);
 
         // Kiểm tra quyền Shop
         if (!Objects.equals(returnRequest.getShop().getId(), currentUserId) && !SecurityUtils.isAdmin()) {
@@ -430,30 +434,46 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
         Integer currentUserId = SecurityUtils.getCurrentUserId();
         User shipper = userRepository.findById(currentUserId)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
+        if (shipper.getRole() == null || !"SHIPPER".equalsIgnoreCase(shipper.getRole().getName())) {
+            throw new AppException(ErrorCode.UNAUTHORIZED);
+        }
+        com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(shipper);
 
-        ReturnRequest returnRequest = findReturnRequestById(returnId);
+        ReturnRequest returnRequest = lockReturnRequestById(returnId);
 
         if (returnRequest.getStatus() != ReturnStatus.RETURN_SHIPPING) {
             throw new AppException(ErrorCode.INVALID_RETURN_STATUS);
         }
 
-        if (returnRequest.getShipper() != null && !Objects.equals(returnRequest.getShipper().getId(), currentUserId)) {
+        if (returnRequest.getShipper() != null) {
+            if (Objects.equals(returnRequest.getShipper().getId(), currentUserId)) {
+                return returnRequestMapper.toResponse(returnRequest);
+            }
             throw new AppException(ErrorCode.INVALID_RETURN_STATUS);
         }
 
         // Bắt buộc 1 nhiệm vụ tại 1 thời điểm (khóa chéo đơn thường, đơn hoàn trả, đơn chiến dịch và chuyến xe Hub)
         shipperTaskGuard.ensureCanAccept(currentUserId, com.sang.be_capnong.service.ShipperTaskGuard.TaskKind.RETURN);
 
-        // Kiểm tra số dư ví khả dụng của Shipper nếu đơn hoàn trả bằng hình thức COD
+        // Chặn ví âm (nợ COD cũ) cho mọi đơn hoàn; nếu đơn hoàn trả bằng COD thì kiểm tra số dư khả dụng đủ trả phí sàn
+        Wallet shipperWallet = walletRepository.findFirstByUser_IdAndType(currentUserId, "SHIPPER").orElse(null);
+        BigDecimal totalBal = shipperWallet != null && shipperWallet.getTotalBalance() != null
+                ? shipperWallet.getTotalBalance() : BigDecimal.ZERO;
+        if (totalBal.signum() < 0) {
+            throw new AppException(ErrorCode.WALLET_HAS_DEBT);
+        }
         if ("COD".equalsIgnoreCase(returnRequest.getShippingPaymentMethod())) {
             BigDecimal returnShipFee = returnRequest.getReturnShippingFee() != null
                     ? returnRequest.getReturnShippingFee() : BigDecimal.valueOf(20000);
-            BigDecimal requiredCommission = returnShipFee.multiply(BigDecimal.valueOf(0.03));
+            BigDecimal rate = shipperFeeRate != null ? shipperFeeRate : new BigDecimal("0.03");
+            BigDecimal requiredCommission = returnShipFee.multiply(rate);
             if (requiredCommission.signum() > 0) {
-                Wallet shipperWallet = walletRepository.findFirstByUser_IdAndType(currentUserId, "SHIPPER").orElse(null);
-                if (shipperWallet == null || (shipperWallet.getTotalBalance() != null && shipperWallet.getTotalBalance().compareTo(requiredCommission) < 0)) {
-                    log.warn("[ReturnRequest] Shipper #{} insufficient balance to accept COD return #{}: required={}",
-                            currentUserId, returnId, requiredCommission);
+                BigDecimal reserved = shipperWallet != null && shipperWallet.getCodReserved() != null
+                        ? shipperWallet.getCodReserved() : BigDecimal.ZERO;
+                BigDecimal available = totalBal.subtract(reserved);
+                if (shipperWallet == null || available.compareTo(requiredCommission) < 0) {
+                    log.warn("[ReturnRequest] Shipper #{} insufficient balance to accept COD return #{}: required={}, available={}",
+                            currentUserId, returnId, requiredCommission, available);
                     throw new AppException(ErrorCode.WALLET_INSUFFICIENT_BALANCE);
                 }
             }
@@ -477,7 +497,10 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
     @Transactional
     public ReturnRequestResponse shipperPickup(int returnId, ShipperReturnActionRequest request) {
         Integer currentUserId = SecurityUtils.getCurrentUserId();
-        ReturnRequest returnRequest = findReturnRequestById(returnId);
+        User shipper = userRepository.findById(currentUserId)
+                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
+        com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(shipper);
+        ReturnRequest returnRequest = lockReturnRequestById(returnId);
 
         if (returnRequest.getShipper() == null || !Objects.equals(returnRequest.getShipper().getId(), currentUserId)) {
             throw new AppException(ErrorCode.SHIPPER_NOT_ASSIGNED_TO_RETURN);
@@ -528,13 +551,16 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
     @Transactional
     public ReturnRequestResponse shipperDeliver(int returnId, ShipperReturnActionRequest request) {
         Integer currentUserId = SecurityUtils.getCurrentUserId();
-        ReturnRequest returnRequest = findReturnRequestById(returnId);
+        User shipper = userRepository.findById(currentUserId)
+                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
+        com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(shipper);
+        ReturnRequest returnRequest = lockReturnRequestById(returnId);
 
         if (returnRequest.getShipper() == null || !Objects.equals(returnRequest.getShipper().getId(), currentUserId)) {
             throw new AppException(ErrorCode.SHIPPER_NOT_ASSIGNED_TO_RETURN);
         }
 
-        if (returnRequest.getStatus() != ReturnStatus.RETURN_PICKED_UP) {
+        if (returnRequest.getStatus() != ReturnStatus.RETURN_PICKED_UP || returnRequest.getReturnedAt() != null) {
             throw new AppException(ErrorCode.INVALID_RETURN_STATUS);
         }
 
@@ -550,15 +576,13 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
                 order.getShopLongitude(),
                 shopAddress);
 
-        returnRequest.setStatus(ReturnStatus.RETURN_DELIVERED);
         returnRequest.setReturnedAt(LocalDateTime.now());
-        saveShipperProofImage(returnRequest, proofUrl);
-
-        // Sau khi giao hàng hoàn về cho shop -> hoàn tất quy trình
         returnRequest.setStatus(ReturnStatus.COMPLETED);
-        processRefundSettlement(order, returnRequest);
+        saveShipperProofImage(returnRequest, proofUrl);
+        ReturnRequest updated = returnRequestRepository.saveAndFlush(returnRequest);
 
-        ReturnRequest updated = returnRequestRepository.save(returnRequest);
+        // Sau khi khoá và chốt COMPLETED -> thực hiện bút toán hoàn tiền (tránh hoàn 2 lần khi gọi đồng thời)
+        processRefundSettlement(order, updated);
 
         String prodName = returnRequestMapper.mapProductName(returnRequest.getOrderDetail());
         notificationService.sendNotificationToUser(
@@ -585,10 +609,19 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
     @Transactional
     public ReturnRequestResponse shipperFail(int returnId, ShipperReturnActionRequest request) {
         Integer currentUserId = SecurityUtils.getCurrentUserId();
-        ReturnRequest returnRequest = findReturnRequestById(returnId);
+        User shipper = userRepository.findById(currentUserId)
+                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
+        com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(shipper);
+        ReturnRequest returnRequest = lockReturnRequestById(returnId);
 
         if (returnRequest.getShipper() == null || !Objects.equals(returnRequest.getShipper().getId(), currentUserId)) {
             throw new AppException(ErrorCode.SHIPPER_NOT_ASSIGNED_TO_RETURN);
+        }
+        if (returnRequest.getStatus() != ReturnStatus.RETURN_SHIPPING && returnRequest.getStatus() != ReturnStatus.RETURN_PICKED_UP) {
+            throw new AppException(ErrorCode.INVALID_RETURN_STATUS);
+        }
+        if (request == null || request.getNote() == null || request.getNote().isBlank()) {
+            throw new AppException(ErrorCode.FAIL_REASON_REQUIRED);
         }
 
         String proofUrl = requireProofImage(request);
@@ -597,25 +630,25 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
             validateReturnGeofence(
                     returnId,
                     currentUserId,
-                    request != null ? request.getLatitude() : null,
-                    request != null ? request.getLongitude() : null,
+                    request.getLatitude(),
+                    request.getLongitude(),
                     failOrder.getShippingLatitude(),
                     failOrder.getShippingLongitude(),
                     failOrder.getShippingAddress());
-        } else if (returnRequest.getStatus() == ReturnStatus.RETURN_PICKED_UP) {
+        } else {
             String shopAddress = returnRequest.getShop() != null ? returnRequest.getShop().getAddress() : null;
             validateReturnGeofence(
                     returnId,
                     currentUserId,
-                    request != null ? request.getLatitude() : null,
-                    request != null ? request.getLongitude() : null,
+                    request.getLatitude(),
+                    request.getLongitude(),
                     failOrder.getShopLatitude(),
                     failOrder.getShopLongitude(),
                     shopAddress);
         }
         saveShipperProofImage(returnRequest, proofUrl);
-        String note = request != null && request.getNote() != null && !request.getNote().isBlank()
-                ? request.getNote().trim() : "Giao nhận hàng hoàn không thành công";
+        String rawNote = request.getNote().trim();
+        String note = rawNote.substring(0, Math.min(rawNote.length(), 500));
 
         // Giai đoạn 1: Chưa lấy được hàng từ Người mua (RETURN_SHIPPING) -> Huỷ trả hàng, hoàn lại cước cho Shop
         if (returnRequest.getStatus() == ReturnStatus.RETURN_SHIPPING) {
@@ -690,13 +723,17 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
     @Transactional
     public ReturnRequestResponse cancelReturnRequest(int returnId) {
         Integer currentUserId = SecurityUtils.getCurrentUserId();
-        ReturnRequest returnRequest = findReturnRequestById(returnId);
+        ReturnRequest returnRequest = lockReturnRequestById(returnId);
 
         if (!Objects.equals(returnRequest.getBuyer().getId(), currentUserId)) {
             throw new AppException(ErrorCode.RETURN_UNAUTHORIZED);
         }
 
         if (returnRequest.getStatus() != ReturnStatus.PENDING && returnRequest.getStatus() != ReturnStatus.DISPUTED) {
+            throw new AppException(ErrorCode.INVALID_RETURN_STATUS);
+        }
+        // Không cho Buyer tự huỷ nếu shipper đã nhận/lấy hàng (tránh thất thoát hàng đang trên xe)
+        if (returnRequest.getPickedUpAt() != null || returnRequest.getShipper() != null) {
             throw new AppException(ErrorCode.INVALID_RETURN_STATUS);
         }
 
@@ -806,7 +843,7 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
     @Override
     @Transactional
     public void autoResolveAdminApprovedReturn(int returnId) {
-        ReturnRequest returnRequest = returnRequestRepository.findById(returnId).orElse(null);
+        ReturnRequest returnRequest = returnRequestRepository.findByIdForUpdate(returnId).orElse(null);
         if (returnRequest == null || returnRequest.getStatus() != ReturnStatus.ADMIN_APPROVED) {
             return;
         }
@@ -815,8 +852,8 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
         returnRequest.setReturnShippingFee(BigDecimal.ZERO);
         returnRequest.setStatus(ReturnStatus.COMPLETED);
         returnRequest.setShopResponse("Quá 24 giờ Shop không chọn phương án thu hồi hàng, hệ thống tự động hoàn tiền cho người mua (khách không cần gửi lại hàng).");
+        returnRequestRepository.saveAndFlush(returnRequest);
         processRefundSettlement(order, returnRequest);
-        returnRequestRepository.save(returnRequest);
 
         String prodName = returnRequestMapper.mapProductName(returnRequest.getOrderDetail());
         notificationService.sendNotificationToUser(
@@ -843,6 +880,11 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
 
     private ReturnRequest findReturnRequestById(int returnId) {
         return returnRequestRepository.findById(returnId)
+                .orElseThrow(() -> new AppException(ErrorCode.RETURN_REQUEST_NOT_FOUND));
+    }
+
+    private ReturnRequest lockReturnRequestById(int returnId) {
+        return returnRequestRepository.findByIdForUpdate(returnId)
                 .orElseThrow(() -> new AppException(ErrorCode.RETURN_REQUEST_NOT_FOUND));
     }
 
@@ -930,7 +972,7 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
     }
 
     private String requireProofImage(ShipperReturnActionRequest request) {
-        if (request == null || request.getProofImageUrl() == null || request.getProofImageUrl().isBlank()) {
+        if (request == null || !GeoUtils.isValidHttpUrl(request.getProofImageUrl())) {
             throw new AppException(ErrorCode.DELIVERY_PROOF_REQUIRED);
         }
         return request.getProofImageUrl().trim();
@@ -944,12 +986,15 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
             Double targetLat,
             Double targetLng,
             String targetAddress) {
+        if (geofenceRadiusMeters <= 0) {
+            return;
+        }
         Double destLat = targetLat;
         Double destLng = targetLng;
         if ((destLat == null || destLng == null) && targetAddress != null && !targetAddress.isBlank()) {
             try {
                 double[] coords = googleMapService.geocodeAddress(targetAddress);
-                if (coords != null && coords.length == 2) {
+                if (coords != null && coords.length == 2 && GeoUtils.isValidCoordinate(coords[0], coords[1])) {
                     destLat = coords[0];
                     destLng = coords[1];
                 }
@@ -957,31 +1002,35 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
                 log.warn("[Geofence] Cannot geocode address '{}' for return #{}: {}", targetAddress, returnId, e.getMessage());
             }
         }
+        if (!GeoUtils.isValidCoordinate(destLat, destLng)) {
+            return;
+        }
 
         Double shipperLat = reqLat;
         Double shipperLng = reqLng;
-        if (shipperLat == null || shipperLng == null) {
-            double[] lastPos = shipperService.getLastPosition(shipperId);
-            if (lastPos != null && lastPos.length == 2) {
-                shipperLat = lastPos[0];
-                shipperLng = lastPos[1];
+        if ((shipperLat != null || shipperLng != null) && !GeoUtils.isValidCoordinate(shipperLat, shipperLng)) {
+            throw new AppException(ErrorCode.DELIVERY_LOCATION_REQUIRED);
+        }
+        if (shipperLat == null) {
+            double[] freshPos = shipperService.getFreshPosition(shipperId);
+            if (freshPos != null && freshPos.length == 2 && GeoUtils.isValidCoordinate(freshPos[0], freshPos[1])) {
+                shipperLat = freshPos[0];
+                shipperLng = freshPos[1];
             }
         }
 
-        if (destLat != null && destLng != null && geofenceRadiusMeters > 0) {
-            if (shipperLat == null || shipperLng == null) {
-                throw new AppException(ErrorCode.DELIVERY_LOCATION_REQUIRED);
-            }
-            double dist = GeoUtils.haversineMeters(shipperLat, shipperLng, destLat, destLng);
-            if (dist > geofenceRadiusMeters) {
-                throw new AppException(ErrorCode.DELIVERY_GEOFENCE_EXCEEDED,
-                        ErrorCode.DELIVERY_GEOFENCE_EXCEEDED.getMessage(),
-                        java.util.Map.of(
-                                "currentDistanceMeters", Math.round(dist),
-                                "allowedRadiusMeters", Math.round(geofenceRadiusMeters),
-                                "destinationAddress", targetAddress != null ? targetAddress : ""
-                        ));
-            }
+        if (!GeoUtils.isValidCoordinate(shipperLat, shipperLng)) {
+            throw new AppException(ErrorCode.DELIVERY_LOCATION_REQUIRED);
+        }
+        double dist = GeoUtils.haversineMeters(shipperLat, shipperLng, destLat, destLng);
+        if (dist > geofenceRadiusMeters) {
+            throw new AppException(ErrorCode.DELIVERY_GEOFENCE_EXCEEDED,
+                    ErrorCode.DELIVERY_GEOFENCE_EXCEEDED.getMessage(),
+                    java.util.Map.of(
+                            "currentDistanceMeters", Math.round(dist),
+                            "allowedRadiusMeters", Math.round(geofenceRadiusMeters),
+                            "destinationAddress", targetAddress != null ? targetAddress : ""
+                    ));
         }
     }
 

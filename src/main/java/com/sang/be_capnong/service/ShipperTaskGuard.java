@@ -2,10 +2,12 @@ package com.sang.be_capnong.service;
 
 import com.sang.be_capnong.entity.HubTrip;
 import com.sang.be_capnong.entity.PreOrder;
+import com.sang.be_capnong.entity.User;
 import com.sang.be_capnong.enums.HubTripStatus;
 import com.sang.be_capnong.enums.OrderStatus;
 import com.sang.be_capnong.enums.PreOrderStatus;
 import com.sang.be_capnong.enums.ReturnStatus;
+import com.sang.be_capnong.enums.UserStatus;
 import com.sang.be_capnong.exception.AppException;
 import com.sang.be_capnong.exception.ErrorCode;
 import com.sang.be_capnong.repository.HubTripRepository;
@@ -50,6 +52,18 @@ public class ShipperTaskGuard {
     private final HubTripRepository hubTripRepository;
     private final UserRepository userRepository;
 
+    public static void requireActiveShipper(User user) {
+        if (user == null) {
+            throw new AppException(ErrorCode.USER_NOT_EXISTED);
+        }
+        if (user.getStatus() == UserStatus.LOCKED) {
+            throw new AppException(ErrorCode.USER_LOCKED);
+        }
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            throw new AppException(ErrorCode.USER_NOT_ACTIVE);
+        }
+    }
+
     public static boolean isExecutingHubTrip(HubTrip trip, LocalDate today) {
         if (trip == null || trip.getStatus() == null) {
             return false;
@@ -79,18 +93,41 @@ public class ShipperTaskGuard {
 
     public void ensureCanExecuteHubTrip(int shipperId, Integer currentTripId) {
         if (userRepository != null) {
-            userRepository.findByIdForUpdate(shipperId);
+            userRepository.findByIdForUpdate(shipperId).ifPresent(ShipperTaskGuard::requireActiveShipper);
         }
         boolean hasOrder = orderRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_ORDER_STATUSES);
         boolean hasReturn = returnRequestRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_RETURN_STATUSES);
         boolean hasPreOrder = preOrderRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_PRE_ORDER_STATUSES);
+        boolean hasUnreturnedPreOrder = hasPendingDamagedReturn(shipperId);
         boolean hasOtherExecutingTrip = hubTripRepository
                 .findByDriver_IdAndStatusIn(shipperId, List.of(HubTripStatus.ARRIVED_AT_SITE, HubTripStatus.IN_TRANSIT))
                 .stream()
                 .anyMatch(t -> currentTripId == null || t.getTripId() != currentTripId);
-        if (hasOrder || hasReturn || hasPreOrder || hasOtherExecutingTrip) {
-            throwBusy(shipperId, TaskKind.HUB_TRIP, describeBusy(hasOrder, hasReturn, hasOtherExecutingTrip, hasPreOrder));
+        if (hasOrder || hasReturn || hasPreOrder || hasUnreturnedPreOrder || hasOtherExecutingTrip) {
+            throwBusy(shipperId, TaskKind.HUB_TRIP, describeBusy(hasOrder, hasReturn, hasOtherExecutingTrip, hasPreOrder, hasUnreturnedPreOrder));
         }
+    }
+
+    /** Kiểm tra trước khi lấy hàng chiến dịch tại Hub: không bị trùng chuyến xe tải đến ngày chạy hôm nay hoặc đơn thường/hoàn trả */
+    public void ensureCanPickupPreOrder(int shipperId) {
+        if (userRepository != null) {
+            userRepository.findByIdForUpdate(shipperId).ifPresent(ShipperTaskGuard::requireActiveShipper);
+        }
+        LocalDate today = LocalDate.now(com.sang.be_capnong.BE_CapNong.VN_ZONE);
+        boolean hasOrder = orderRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_ORDER_STATUSES);
+        boolean hasReturn = returnRequestRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_RETURN_STATUSES);
+        boolean hasUnreturnedPreOrder = hasPendingDamagedReturn(shipperId);
+        boolean hasExecutingHubTrip = hubTripRepository.findByDriver_IdAndStatusIn(shipperId, ACTIVE_HUB_TRIP_STATUSES)
+                .stream()
+                .anyMatch(t -> isExecutingHubTrip(t, today));
+        if (hasOrder || hasReturn || hasExecutingHubTrip || hasUnreturnedPreOrder) {
+            throwBusy(shipperId, TaskKind.CAMPAIGN_PRE_ORDER, describeBusy(hasOrder, hasReturn, hasExecutingHubTrip, false, hasUnreturnedPreOrder));
+        }
+    }
+
+    private boolean hasPendingDamagedReturn(int shipperId) {
+        return preOrderRepository.existsByShipper_IdAndStatusAndReturnToHubRequiredTrueAndReturnedToHubAtIsNull(
+                shipperId, PreOrderStatus.FAILED);
     }
 
     public void ensureCanAccept(int shipperId, TaskKind target) {
@@ -103,11 +140,12 @@ public class ShipperTaskGuard {
 
     private void ensureCanAccept(int shipperId, TaskKind target, Integer targetHubId, LocalDate targetPickupDate, Integer excludeTripId) {
         if (userRepository != null) {
-            userRepository.findByIdForUpdate(shipperId);
+            userRepository.findByIdForUpdate(shipperId).ifPresent(ShipperTaskGuard::requireActiveShipper);
         }
         LocalDate today = LocalDate.now(com.sang.be_capnong.BE_CapNong.VN_ZONE);
         boolean hasOrder = orderRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_ORDER_STATUSES);
         boolean hasReturn = returnRequestRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_RETURN_STATUSES);
+        boolean hasUnreturnedPreOrder = hasPendingDamagedReturn(shipperId);
         List<HubTrip> heldTrips = hubTripRepository.findByDriver_IdAndStatusIn(shipperId, ACTIVE_HUB_TRIP_STATUSES).stream()
                 .filter(t -> excludeTripId == null || t.getTripId() != excludeTripId)
                 .toList();
@@ -126,8 +164,8 @@ public class ShipperTaskGuard {
             boolean isFutureScheduled = targetPickupDate != null && targetPickupDate.isAfter(today);
             if (!isFutureScheduled) {
                 boolean hasPreOrder = preOrderRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_PRE_ORDER_STATUSES);
-                if (hasOrder || hasReturn || hasPreOrder) {
-                    throwBusy(shipperId, target, describeBusy(hasOrder, hasReturn, false, hasPreOrder));
+                if (hasOrder || hasReturn || hasPreOrder || hasUnreturnedPreOrder) {
+                    throwBusy(shipperId, target, describeBusy(hasOrder, hasReturn, false, hasPreOrder, hasUnreturnedPreOrder));
                 }
             }
             return;
@@ -135,14 +173,14 @@ public class ShipperTaskGuard {
 
         if (target != TaskKind.CAMPAIGN_PRE_ORDER) {
             boolean hasPreOrder = preOrderRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_PRE_ORDER_STATUSES);
-            if (hasOrder || hasReturn || hasExecutingHubTrip || hasPreOrder) {
-                throwBusy(shipperId, target, describeBusy(hasOrder, hasReturn, hasExecutingHubTrip, hasPreOrder));
+            if (hasOrder || hasReturn || hasExecutingHubTrip || hasPreOrder || hasUnreturnedPreOrder) {
+                throwBusy(shipperId, target, describeBusy(hasOrder, hasReturn, hasExecutingHubTrip, hasPreOrder, hasUnreturnedPreOrder));
             }
             return;
         }
 
-        if (hasOrder || hasReturn || hasExecutingHubTrip) {
-            throwBusy(shipperId, target, describeBusy(hasOrder, hasReturn, hasExecutingHubTrip, false));
+        if (hasOrder || hasReturn || hasExecutingHubTrip || hasUnreturnedPreOrder) {
+            throwBusy(shipperId, target, describeBusy(hasOrder, hasReturn, hasExecutingHubTrip, false, hasUnreturnedPreOrder));
         }
 
         List<PreOrder> held = preOrderRepository.findByShipper_IdAndStatusIn(shipperId, ACTIVE_PRE_ORDER_STATUSES);
@@ -161,10 +199,11 @@ public class ShipperTaskGuard {
         }
     }
 
-    private String describeBusy(boolean hasOrder, boolean hasReturn, boolean hasHubTrip, boolean hasPreOrder) {
+    private String describeBusy(boolean hasOrder, boolean hasReturn, boolean hasHubTrip, boolean hasPreOrder, boolean hasUnreturnedPreOrder) {
         if (hasOrder) return "đơn hàng đang giao";
         if (hasReturn) return "đơn hoàn trả đang xử lý";
         if (hasHubTrip) return "chuyến xe chở hàng ra hub";
+        if (hasUnreturnedPreOrder) return "đơn chiến dịch hỏng cần hoàn về Hub";
         if (hasPreOrder) return "đơn chiến dịch tại hub";
         return "nhiệm vụ khác";
     }

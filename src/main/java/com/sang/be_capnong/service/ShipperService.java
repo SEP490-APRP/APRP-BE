@@ -23,6 +23,9 @@ public interface ShipperService {
     /** Vị trí gần nhất của shipper (lat, lng), null nếu chưa có */
     double[] getLastPosition(int shipperId);
 
+    /** Vị trí GPS gần nhất còn tươi (<= 2 phút, chưa tắt GPS, toạ độ hợp lệ) dùng đối soát geofence */
+    double[] getFreshPosition(int shipperId);
+
     /** Scheduler: shipper mất heartbeat quá hạn -> chuyển offline. Trả về số shipper bị chuyển */
     int markStaleShippersOffline();
 

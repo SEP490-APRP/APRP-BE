@@ -180,6 +180,9 @@ public interface CampaignService {
     /** Hub xác nhận đã nhận lại hàng hoàn từ shipper giao thất bại do hàng hỏng/có vấn đề */
     PreOrderResponse confirmFailedReturnAtHub(int hubId, int preOrderId);
 
+    /** Admin chiến dịch xác nhận đã nhận lại hàng hoàn tại điểm tập kết (đơn giao thẳng không qua Hub) */
+    PreOrderResponse confirmFailedReturnAtSite(int campaignId, int preOrderId);
+
     /** Đơn giao tận nơi gắn với một hub (đang tới, chờ shipper, đang giao, đã giao), kèm mã QR thùng */
     List<PreOrderResponse> getHubOrders(int hubId);
 

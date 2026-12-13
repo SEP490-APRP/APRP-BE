@@ -68,6 +68,10 @@ public class ShipperServiceImpl implements ShipperService {
     @Transactional
     public void goOnlineCurrentShipper(ShipperStatusRequest request) {
         User shipper = getCurrentUser();
+        com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(shipper);
+        if (request == null || !com.sang.be_capnong.util.GeoUtils.isValidCoordinate(request.getLatitude(), request.getLongitude())) {
+            throw new AppException(ErrorCode.DELIVERY_LOCATION_REQUIRED);
+        }
         ShipperLocation location = findOrNew(shipper);
         boolean wasOnline = Boolean.TRUE.equals(location.getOnline());
         LocalDateTime now = LocalDateTime.now();
@@ -124,7 +128,20 @@ public class ShipperServiceImpl implements ShipperService {
     public double[] getLastPosition(int shipperId) {
         return userRepository.findById(shipperId)
                 .flatMap(shipperLocationRepository::findFirstByShipperOrderByUpdatedAtDesc)
-                .filter(l -> l.getLatitude() != null && l.getLongitude() != null)
+                .filter(l -> com.sang.be_capnong.util.GeoUtils.isValidCoordinate(l.getLatitude(), l.getLongitude()))
+                .map(l -> new double[]{l.getLatitude(), l.getLongitude()})
+                .orElse(null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public double[] getFreshPosition(int shipperId) {
+        LocalDateTime freshCutoff = LocalDateTime.now().minusMinutes(2);
+        return userRepository.findById(shipperId)
+                .flatMap(shipperLocationRepository::findFirstByShipperOrderByUpdatedAtDesc)
+                .filter(l -> !Boolean.TRUE.equals(l.getGpsOff()))
+                .filter(l -> l.getUpdatedAt() != null && !l.getUpdatedAt().isBefore(freshCutoff))
+                .filter(l -> com.sang.be_capnong.util.GeoUtils.isValidCoordinate(l.getLatitude(), l.getLongitude()))
                 .map(l -> new double[]{l.getLatitude(), l.getLongitude()})
                 .orElse(null);
     }

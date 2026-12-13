@@ -102,6 +102,7 @@ public class ReturnRequestController {
      * Shipper nhận đơn giao hàng hoàn trả
      */
     @PostMapping("/{id}/shipper/accept")
+    @PreAuthorize("hasRole('SHIPPER')")
     public ApiResponse<ReturnRequestResponse> shipperAccept(@PathVariable("id") int id) {
         log.info("Shipper accept return delivery for id={}", id);
         return ApiResponse.<ReturnRequestResponse>builder()
@@ -113,6 +114,7 @@ public class ReturnRequestController {
      * Shipper xác nhận đã lấy hàng hoàn từ Người mua
      */
     @PostMapping("/{id}/shipper/pickup")
+    @PreAuthorize("hasRole('SHIPPER')")
     public ApiResponse<ReturnRequestResponse> shipperPickup(
             @PathVariable("id") int id,
             @RequestBody(required = false) ShipperReturnActionRequest request
@@ -127,6 +129,7 @@ public class ReturnRequestController {
      * Shipper xác nhận đã giao hàng hoàn trả về cho Shop
      */
     @PostMapping("/{id}/shipper/deliver")
+    @PreAuthorize("hasRole('SHIPPER')")
     public ApiResponse<ReturnRequestResponse> shipperDeliver(
             @PathVariable("id") int id,
             @RequestBody(required = false) ShipperReturnActionRequest request
@@ -141,6 +144,7 @@ public class ReturnRequestController {
      * Shipper báo cáo giao/nhận hàng hoàn thất bại
      */
     @PostMapping("/{id}/shipper/fail")
+    @PreAuthorize("hasRole('SHIPPER')")
     public ApiResponse<ReturnRequestResponse> shipperFail(
             @PathVariable("id") int id,
             @RequestBody(required = false) ShipperReturnActionRequest request
@@ -204,6 +208,7 @@ public class ReturnRequestController {
      * Danh sách đơn hoàn hàng do Shipper đang phụ trách
      */
     @GetMapping("/shipper/my-returns")
+    @PreAuthorize("hasRole('SHIPPER')")
     public ApiResponse<PageResponse<ReturnRequestResponse>> getMyShipperReturns(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
@@ -218,6 +223,7 @@ public class ReturnRequestController {
      * Danh sách đơn hoàn hàng đang chờ shipper nhận vận chuyển
      */
     @GetMapping("/shipper/available")
+    @PreAuthorize("hasRole('SHIPPER')")
     public ApiResponse<PageResponse<ReturnRequestResponse>> getAvailableReturnOrders(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size

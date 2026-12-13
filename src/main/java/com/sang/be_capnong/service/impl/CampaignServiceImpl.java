@@ -1806,6 +1806,7 @@ public class CampaignServiceImpl implements CampaignService {
             shipper = userRepository.findById(request.getShipperId())
                     .filter(u -> u.getRole() != null && "SHIPPER".equalsIgnoreCase(u.getRole().getName()))
                     .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
+            com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(shipper);
         }
         com.sang.be_capnong.entity.DeliveryHub chosenHub = request.getHubId() != null ? hubService.find(request.getHubId()) : null;
         List<Integer> sortedIds = request.getPreOrderIds().stream().filter(Objects::nonNull).distinct().sorted().toList();
@@ -1925,6 +1926,13 @@ public class CampaignServiceImpl implements CampaignService {
         p.setStatus(PreOrderStatus.PROCESSING);
         p.setShipper(null);
         p.setPickedUpAt(null);
+        p.setFailReason(null);
+        p.setPodImageUrl(null);
+        p.setReturnToHubRequired(false);
+        p.setReturnedToHubAt(null);
+        p.setReturnedToHubBy(null);
+        p.setHubReceivedAt(null);
+        p.setHubReceivedBy(null);
         p.setRetryCount((p.getRetryCount() == null ? 0 : p.getRetryCount()) + 1);
         p.setUpdatedAt(now);
         PreOrder saved = preOrderRepository.save(p);
@@ -1982,6 +1990,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Transactional
     public PreOrderResponse acceptPreOrder(int preOrderId) {
         User shipper = currentUser();
+        com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(shipper);
         userRepository.findByIdForUpdate(shipper.getId());
         PreOrder p = lockPreOrder(preOrderId);
         requireClaimable(p, shipper);
@@ -1999,6 +2008,8 @@ public class CampaignServiceImpl implements CampaignService {
     @Transactional
     public PreOrderResponse pickupPreOrder(int preOrderId, com.sang.be_capnong.dto.request.campaign.PreOrderCrateRequest request) {
         User shipper = currentUser();
+        com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(shipper);
+        shipperTaskGuard.ensureCanPickupPreOrder(shipper.getId());
         PreOrder p = lockPreOrder(preOrderId);
         requireHeld(p, shipper);
         requireReceived(p);
@@ -2035,6 +2046,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Transactional
     public PreOrderResponse releasePreOrder(int preOrderId) {
         User shipper = currentUser();
+        com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(shipper);
         PreOrder p = lockPreOrder(preOrderId);
         requireHeld(p, shipper);
         escrowService.releaseShipperCod(p, "shipper bỏ nhận đơn");
@@ -2055,10 +2067,14 @@ public class CampaignServiceImpl implements CampaignService {
     @Transactional
     public PreOrderResponse rejectPreOrderAtHub(int preOrderId, com.sang.be_capnong.dto.request.campaign.ShipperHubRejectRequest request) {
         User shipper = currentUser();
+        com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(shipper);
         PreOrder p = lockPreOrder(preOrderId);
         requireHeld(p, shipper);
         if (request == null || isBlank(request.getReason())) {
-            throw new AppException(ErrorCode.CAMPAIGN_INVALID_DATA);
+            throw new AppException(ErrorCode.FAIL_REASON_REQUIRED);
+        }
+        if (!GeoUtils.isValidHttpUrl(request.getPhotoUrl())) {
+            throw new AppException(ErrorCode.PRE_ORDER_POD_REQUIRED);
         }
         Double reqLat = request.getLatitude();
         Double reqLng = request.getLongitude();
@@ -2075,10 +2091,8 @@ public class CampaignServiceImpl implements CampaignService {
         escrowService.releaseShipperCod(p, "shipper từ chối nhận tại hub do hàng không hợp lệ");
         p.setCodReservedAmount(null);
         p.setShipper(null);
-        p.setHubIssueNote("Shipper " + nvl(shipper.getFullName(), "#" + shipper.getId()) + " báo hàng không hợp lệ: " + request.getReason().trim());
-        if (request.getPhotoUrl() != null && !request.getPhotoUrl().isBlank()) {
-            p.setPodImageUrl(request.getPhotoUrl().trim());
-        }
+        p.setHubIssueNote(truncate500("Shipper " + nvl(shipper.getFullName(), "#" + shipper.getId()) + " báo hàng không hợp lệ: " + request.getReason().trim()));
+        p.setPodImageUrl(request.getPhotoUrl().trim());
         p.setHubReceivedAt(null);
         p.setUpdatedAt(now);
         preOrderRepository.save(p);
@@ -2188,6 +2202,10 @@ public class CampaignServiceImpl implements CampaignService {
         boolean qrSettlement = "QR_TRANSFER".equals(method);
         adminScopeService.requireCanAccessHub(hubId);
         com.sang.be_capnong.entity.DeliveryHub hub = hubService.find(hubId);
+        // Khoá theo đúng thứ tự Campaign -> PreOrder -> Deposit tránh deadlock
+        PreOrder preview = preOrderRepository.findById(preOrderId)
+                .orElseThrow(() -> new AppException(ErrorCode.PRE_ORDER_NOT_FOUND));
+        Campaign c = lockCampaign(preview.getCampaign().getCampaignId());
         PreOrder p = lockPreOrder(preOrderId);
         requireAtHub(p, hubId);
         if (p.getHubReceivedAt() != null) {
@@ -2201,7 +2219,6 @@ public class CampaignServiceImpl implements CampaignService {
         int issueCrates = p.getHubIssueCrates();
         int oldQty = p.getCrateQuantity();
         int canServe = Math.max(0, oldQty - issueCrates);
-        Campaign c = lockCampaign(p.getCampaign().getCampaignId());
         CampaignDeposit d = depositRepository.findByPreOrderIdForUpdate(p.getPreOrderId()).orElse(null);
         List<Integer> weights = com.sang.be_capnong.util.CrateSplitter.decodeWeights(p.getCrateWeights(), p.getCrateSize(), oldQty);
         List<Integer> keptWeights = weights.subList(0, Math.min(canServe, weights.size()));
@@ -2374,6 +2391,10 @@ public class CampaignServiceImpl implements CampaignService {
     public PreOrderResponse confirmFailedReturnAtHub(int hubId, int preOrderId) {
         adminScopeService.requireCanAccessHub(hubId);
         com.sang.be_capnong.entity.DeliveryHub hub = hubService.find(hubId);
+        // Khoá theo đúng thứ tự Campaign -> PreOrder -> Deposit tránh deadlock
+        PreOrder preview = preOrderRepository.findById(preOrderId)
+                .orElseThrow(() -> new AppException(ErrorCode.PRE_ORDER_NOT_FOUND));
+        Campaign c = lockCampaign(preview.getCampaign().getCampaignId());
         PreOrder p = lockPreOrder(preOrderId);
         if (p.getStatus() != PreOrderStatus.FAILED
                 || !Boolean.TRUE.equals(p.getReturnToHubRequired())
@@ -2381,23 +2402,43 @@ public class CampaignServiceImpl implements CampaignService {
                 || p.getHub() == null || p.getHub().getHubId() != hubId) {
             throw new AppException(ErrorCode.PRE_ORDER_INVALID_STATUS);
         }
+        return settleConfirmedDamagedReturn(c, p, "Hub " + hub.getName());
+    }
+
+    @Override
+    @Transactional
+    public PreOrderResponse confirmFailedReturnAtSite(int campaignId, int preOrderId) {
+        adminScopeService.requireCanAccessCampaign(campaignId);
+        Campaign c = lockCampaign(campaignId);
+        PreOrder p = lockPreOrder(preOrderId);
+        if (p.getCampaign() == null || p.getCampaign().getCampaignId() != campaignId
+                || p.getHub() != null
+                || p.getStatus() != PreOrderStatus.FAILED
+                || !Boolean.TRUE.equals(p.getReturnToHubRequired())
+                || p.getReturnedToHubAt() != null) {
+            throw new AppException(ErrorCode.PRE_ORDER_INVALID_STATUS);
+        }
+        String siteLabel = nvl(c.getCollectionSiteName(), "điểm tập kết");
+        return settleConfirmedDamagedReturn(c, p, siteLabel);
+    }
+
+    private PreOrderResponse settleConfirmedDamagedReturn(Campaign c, PreOrder p, String locationLabel) {
         User admin = currentUser();
         LocalDateTime now = LocalDateTime.now();
-        Campaign c = lockCampaign(p.getCampaign().getCampaignId());
         CampaignDeposit d = depositRepository.findByPreOrderIdForUpdate(p.getPreOrderId()).orElse(null);
 
-        // 1. Nhả ký quỹ COD & trả cước lượt giao thất bại cho shipper sau khi đã trả hàng về hub
+        // 1. Nhả ký quỹ COD & trả cước lượt giao thất bại cho shipper sau khi đã trả hàng về hub / điểm tập kết
         User shipper = p.getShipper();
         if (shipper != null) {
             if (p.getCodReservedAmount() != null) {
-                escrowService.releaseShipperCod(p, "đã hoàn hàng hỏng về hub");
+                escrowService.releaseShipperCod(p, "đã hoàn hàng hỏng về " + locationLabel);
                 p.setCodReservedAmount(null);
             }
             BigDecimal tripFee = shipperGrossFee(p, shipper).multiply(failedTripRate).setScale(0, RoundingMode.HALF_UP);
-            BigDecimal earned = escrowService.payShipper(p, tripFee, shipperFeeRate, "lượt giao thất bại (đã hoàn hàng về hub)");
+            BigDecimal earned = escrowService.payShipper(p, tripFee, shipperFeeRate, "lượt giao thất bại (đã hoàn hàng)");
             p.setShipperIncomeAmount(nz(p.getShipperIncomeAmount()).add(earned));
-            notify(shipper, "Hub đã xác nhận nhận lại hàng hoàn",
-                    "Hub " + hub.getName() + " đã nhận lại đơn " + p.getCode()
+            notify(shipper, "Đã xác nhận nhận lại hàng hoàn",
+                    locationLabel + " đã nhận lại đơn " + p.getCode()
                             + ". Ký quỹ COD đã được giải phóng và cước lượt giao đã cộng vào ví của bạn.");
         }
 
@@ -2411,7 +2452,7 @@ public class CampaignServiceImpl implements CampaignService {
             depositRepository.save(d);
         }
         p.setStatus(PreOrderStatus.CANCELLED);
-        p.setCancelReason("Hoàn hàng về hub do hàng hỏng / có vấn đề" + noteSuffix(p.getFailReason()));
+        p.setCancelReason(truncate500("Hoàn hàng về " + locationLabel + " do hàng hỏng / có vấn đề" + noteSuffix(p.getFailReason())));
         p.setCancelledAt(now);
         p.setReturnedToHubAt(now);
         p.setReturnedToHubBy(hubActorLabel(admin));
@@ -2424,7 +2465,7 @@ public class CampaignServiceImpl implements CampaignService {
         campaignRepository.save(c);
 
         notify(p.getBuyer(), "Đã hoàn cọc do hàng hỏng khi giao",
-                "Đơn " + p.getCode() + " đã được shipper hoàn về hub " + hub.getName()
+                "Đơn " + p.getCode() + " đã được shipper hoàn về " + locationLabel
                         + noteSuffix(p.getFailReason()) + ". " + plain(refund) + "đ tiền cọc đã được hoàn vào ví CapNong của bạn.");
         return toPreOrderResponse(p);
     }
@@ -2463,6 +2504,7 @@ public class CampaignServiceImpl implements CampaignService {
             throw new AppException(ErrorCode.PRE_ORDER_BATCH_INVALID);
         }
         User shipper = currentUser();
+        com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(shipper);
         userRepository.findByIdForUpdate(shipper.getId());
         // Khoá theo thứ tự User -> mã đơn tăng dần để đồng bộ lock hierarchy với dispatchPreOrders
         List<PreOrder> orders = request.getPreOrderIds().stream().filter(java.util.Objects::nonNull).distinct().sorted()
@@ -2542,8 +2584,12 @@ public class CampaignServiceImpl implements CampaignService {
 
     private BigDecimal carryingKg(User shipper) {
         return preOrderRepository.findByShipper_IdOrderByUpdatedAtDesc(shipper.getId()).stream()
-                // Tính cả đơn đã nhận nhưng chưa lấy khỏi hub
-                .filter(p -> p.getStatus() == PreOrderStatus.SHIPPING || p.getStatus() == PreOrderStatus.READY)
+                // Tính cả đơn đã nhận chưa lấy khỏi hub và đơn hỏng đang phải hoàn về hub
+                .filter(p -> p.getStatus() == PreOrderStatus.SHIPPING
+                        || p.getStatus() == PreOrderStatus.READY
+                        || (p.getStatus() == PreOrderStatus.FAILED
+                        && Boolean.TRUE.equals(p.getReturnToHubRequired())
+                        && p.getReturnedToHubAt() == null))
                 .map(p -> nz(p.getTotalKg())).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
@@ -2578,8 +2624,8 @@ public class CampaignServiceImpl implements CampaignService {
     @Transactional
     public PreOrderResponse deliverPreOrder(int preOrderId, PreOrderDeliveryRequest request) {
         PreOrder p = lockAssignedPreOrder(preOrderId);
-        // Bắt buộc ảnh giao hàng làm bằng chứng khi có tranh chấp
-        if (request == null || isBlank(request.getPodImageUrl())) {
+        // Bắt buộc ảnh giao hàng hợp lệ (http/https) làm bằng chứng khi có tranh chấp
+        if (request == null || !GeoUtils.isValidHttpUrl(request.getPodImageUrl())) {
             throw new AppException(ErrorCode.PRE_ORDER_POD_REQUIRED);
         }
         User shipper = p.getShipper();
@@ -2588,7 +2634,7 @@ public class CampaignServiceImpl implements CampaignService {
                 (lat, lng) -> { p.setShippingLatitude(lat); p.setShippingLongitude(lng); });
         LocalDateTime now = LocalDateTime.now();
         p.setStatus(PreOrderStatus.DELIVERED);
-        p.setPodImageUrl(request.getPodImageUrl());
+        p.setPodImageUrl(request.getPodImageUrl().trim());
         p.setDeliveredAt(now);
         p.setUpdatedAt(now);
         escrowService.recordRemainingCollected(p);
@@ -2612,19 +2658,21 @@ public class CampaignServiceImpl implements CampaignService {
         if (request == null || isBlank(request.getReason())) {
             throw new AppException(ErrorCode.FAIL_REASON_REQUIRED);
         }
+        // Bắt buộc ảnh bằng chứng (http/https) cho mọi trường hợp giao thất bại (cả hàng hỏng lẫn lỗi khách)
+        if (!GeoUtils.isValidHttpUrl(request.getPodImageUrl())) {
+            throw new AppException(ErrorCode.PRE_ORDER_POD_REQUIRED);
+        }
         User shipper = p.getShipper();
         Double reqLat = request.getLatitude();
         Double reqLng = request.getLongitude();
         validatePreOrderGeofence(p, shipper, reqLat, reqLng,
                 p.getShippingLatitude(), p.getShippingLongitude(), p.getShippingAddress(),
                 (lat, lng) -> { p.setShippingLatitude(lat); p.setShippingLongitude(lng); });
-        String reason = request.getReason().trim();
-        String pod = request.getPodImageUrl();
-        boolean damagedReturn = Boolean.TRUE.equals(request.getDamagedReturn())
-                || isDamagedFailReason(reason);
-        if (damagedReturn && isBlank(pod)) {
-            throw new AppException(ErrorCode.PRE_ORDER_POD_REQUIRED);
-        }
+        String reason = truncate500(request.getReason().trim());
+        String pod = request.getPodImageUrl().trim();
+        boolean damagedReturn = request.getDamagedReturn() != null
+                ? Boolean.TRUE.equals(request.getDamagedReturn())
+                : isDamagedFailReason(reason);
         LocalDateTime now = LocalDateTime.now();
         p.setStatus(PreOrderStatus.FAILED);
         p.setFailReason(reason);
@@ -2635,24 +2683,26 @@ public class CampaignServiceImpl implements CampaignService {
         p.setUpdatedAt(now);
 
         if (damagedReturn) {
-            // Hàng hỏng / có vấn đề: giữ ký quỹ COD cho tới khi shipper hoàn hàng về hub và Admin Hub xác nhận
+            // Hàng hỏng / có vấn đề: giữ ký quỹ COD cho tới khi shipper hoàn hàng về hub/điểm tập kết và Admin xác nhận
             preOrderRepository.save(p);
             syncRemainingPreOrderPhase(shipper, reqLat, reqLng);
             broadcastPreOrderStateAfterCommit(p.getPreOrderId());
-            String hubName = p.getHub() != null ? p.getHub().getName() : "hub";
-            notify(p.getBuyer(), "Giao thất bại do hàng hỏng — đang hoàn về hub",
+            String returnLocation = p.getHub() != null
+                    ? p.getHub().getName()
+                    : nvl(p.getCampaign().getCollectionSiteName(), "điểm tập kết");
+            notify(p.getBuyer(), "Giao thất bại do hàng hỏng — đang hoàn về " + (p.getHub() != null ? "hub" : "điểm tập kết"),
                     "Shipper không giao được đơn " + p.getCode() + noteSuffix(p.getFailReason())
-                            + " Hàng đang được hoàn về " + hubName + " để kiểm nhận và hoàn 100% tiền cọc ("
+                            + " Hàng đang được hoàn về " + returnLocation + " để kiểm nhận và hoàn 100% tiền cọc ("
                             + plain(p.getDepositAmount()) + "đ) vào ví CapNong của bạn.");
             if (p.getHub() != null) {
                 Integer hId = p.getHub().getHubId();
                 userRepository.findByRole_NameAndStatusAndManagedHub_HubId("ADMIN", com.sang.be_capnong.enums.UserStatus.ACTIVE, hId)
                         .forEach(a -> notify(a, "Đơn chiến dịch hoàn về hub do hàng hỏng",
-                                "Shipper đang hoàn đơn " + p.getCode() + " về " + hubName + noteSuffix(p.getFailReason())
+                                "Shipper đang hoàn đơn " + p.getCode() + " về " + returnLocation + noteSuffix(p.getFailReason())
                                         + " Vui lòng kiểm tra và xác nhận khi nhận lại hàng."));
             }
             notifyAdmins("Đơn chiến dịch giao thất bại do hàng hỏng",
-                    "Đơn " + p.getCode() + " đang được shipper hoàn về " + hubName + noteSuffix(p.getFailReason()),
+                    "Đơn " + p.getCode() + " đang được shipper hoàn về " + returnLocation + noteSuffix(p.getFailReason()),
                     p.getCampaign().getCampaignId());
             return toPreOrderResponse(p);
         }
@@ -2803,14 +2853,18 @@ public class CampaignServiceImpl implements CampaignService {
         }
     }
 
-    private boolean isDamagedFailReason(String reason) {
+    private static final java.util.regex.Pattern DAMAGED_REASON_PATTERN = java.util.regex.Pattern.compile(
+            "(?<![\\p{L}])(hỏng|hong|hư|dập|thối|nát|mốc|vấn đề|van de|lỗi hàng)(?![\\p{L}])",
+            java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
+
+    static boolean isDamagedFailReason(String reason) {
         if (isBlank(reason)) return false;
-        String lower = reason.toLowerCase(java.util.Locale.ROOT);
-        return lower.contains("hỏng") || lower.contains("hong")
-                || lower.contains("hư") || lower.contains("dập")
-                || lower.contains("thối") || lower.contains("nát")
-                || lower.contains("mốc") || lower.contains("vấn đề")
-                || lower.contains("van de") || lower.contains("lỗi hàng");
+        return DAMAGED_REASON_PATTERN.matcher(reason.trim()).find();
+    }
+
+    private static String truncate500(String s) {
+        if (s == null) return null;
+        return s.length() <= 500 ? s : s.substring(0, 500);
     }
 
     // ═════════════════════════════ NỀN ═════════════════════════════
@@ -3303,8 +3357,10 @@ public class CampaignServiceImpl implements CampaignService {
     }
 
     private PreOrder lockAssignedPreOrder(int id) {
+        User shipper = currentUser();
+        com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(shipper);
         PreOrder p = lockPreOrder(id);
-        if (p.getShipper() == null || p.getShipper().getId() != currentUser().getId()) {
+        if (p.getShipper() == null || p.getShipper().getId() != shipper.getId()) {
             throw new AppException(ErrorCode.PRE_ORDER_NOT_OWNER);
         }
         // SHIPPING: shipper đã lấy hàng khỏi hub. READY + pickedUpAt: đơn cũ nhận trước khi có trạng thái SHIPPING

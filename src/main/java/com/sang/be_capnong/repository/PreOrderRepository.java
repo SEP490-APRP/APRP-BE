@@ -45,6 +45,10 @@ public interface PreOrderRepository extends JpaRepository<PreOrder, Integer> {
 
     List<PreOrder> findByShipper_IdAndStatusIn(int shipperId, Collection<PreOrderStatus> statuses);
 
+    boolean existsByShipper_IdAndStatusAndReturnToHubRequiredTrueAndReturnedToHubAtIsNull(int shipperId, PreOrderStatus status);
+
+    List<PreOrder> findByShipper_IdAndStatusAndReturnToHubRequiredTrueAndReturnedToHubAtIsNull(int shipperId, PreOrderStatus status);
+
     /** Số kg đang giữ chỗ (chờ cọc) để không cho đặt vượt mục tiêu */
     @Query("select coalesce(sum(p.totalKg), 0) from PreOrder p where p.campaign.campaignId = :campaignId "
             + "and p.status = com.sang.be_capnong.enums.PreOrderStatus.PENDING")

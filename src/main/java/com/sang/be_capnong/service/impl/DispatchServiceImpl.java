@@ -40,7 +40,8 @@ public class DispatchServiceImpl implements DispatchService {
     public static final String TYPE_NEW_ORDER = "NEW_ORDER";
     public static final String TYPE_ORDER_TAKEN = "ORDER_TAKEN";
 
-    private static final List<OrderStatus> BUSY_STATUSES = List.of(OrderStatus.SHIPPING, OrderStatus.PICKED_UP);
+    private static final List<OrderStatus> BUSY_STATUSES = List.of(
+            OrderStatus.SHIPPING, OrderStatus.PICKED_UP, OrderStatus.RETURNING_TO_SHOP);
 
     private final OrderRepository orderRepository;
     private final ShipperLocationRepository shipperLocationRepository;
@@ -54,6 +55,14 @@ public class DispatchServiceImpl implements DispatchService {
     @Lazy
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sang.be_capnong.repository.HubTripRepository hubTripRepository;
+
+    @Lazy
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sang.be_capnong.repository.ReturnRequestRepository returnRequestRepository;
+
+    @Lazy
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sang.be_capnong.repository.PreOrderRepository preOrderRepository;
 
     /** Tự gọi qua proxy để REQUIRES_NEW có hiệu lực */
     @Lazy
@@ -118,6 +127,22 @@ public class DispatchServiceImpl implements DispatchService {
         List<DispatchOffer> offers = new ArrayList<>();
         for (ShipperLocation loc : shipperLocationRepository.findOnlineSince(now.minusSeconds(heartbeatTimeoutSeconds))) {
             User shipper = loc.getShipper();
+            if (shipper == null || excluded.contains(shipper.getId())) continue;
+            if (shipper.getStatus() != com.sang.be_capnong.enums.UserStatus.ACTIVE) continue;
+            if (returnRequestRepository != null && returnRequestRepository.existsByShipper_IdAndStatusIn(
+                    shipper.getId(),
+                    List.of(com.sang.be_capnong.enums.ReturnStatus.RETURN_SHIPPING,
+                            com.sang.be_capnong.enums.ReturnStatus.RETURN_PICKED_UP))) {
+                continue;
+            }
+            if (preOrderRepository != null && (preOrderRepository.existsByShipper_IdAndStatusIn(
+                    shipper.getId(),
+                    List.of(com.sang.be_capnong.enums.PreOrderStatus.READY,
+                            com.sang.be_capnong.enums.PreOrderStatus.SHIPPING))
+                    || preOrderRepository.existsByShipper_IdAndStatusAndReturnToHubRequiredTrueAndReturnedToHubAtIsNull(
+                    shipper.getId(), com.sang.be_capnong.enums.PreOrderStatus.FAILED))) {
+                continue;
+            }
             if (excluded.contains(shipper.getId()) || shipper.getStatus() != UserStatus.ACTIVE
                     || loc.getLatitude() == null || loc.getLongitude() == null) {
                 continue;
