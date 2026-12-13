@@ -80,6 +80,10 @@ public class DamageClaimServiceImpl implements DamageClaimService {
         if (kg.compareTo(left) > 0) {
             throw new AppException(ErrorCode.DAMAGE_CLAIM_KG_EXCEEDED);
         }
+        String rawVideoUrl = request.getVideoUrl() == null ? null : request.getVideoUrl().trim();
+        final String videoUrl = (rawVideoUrl == null || rawVideoUrl.isEmpty())
+                ? null
+                : (rawVideoUrl.length() > 1000 ? rawVideoUrl.substring(0, 1000) : rawVideoUrl);
         String reason = request.getReason() == null ? null : request.getReason().trim();
         PreOrderDamageClaim c = claimRepository.save(PreOrderDamageClaim.builder()
                 .preOrder(p)
@@ -87,18 +91,20 @@ public class DamageClaimServiceImpl implements DamageClaimService {
                 .status(DamageClaimStatus.PENDING)
                 .claimedKg(kg.setScale(2, RoundingMode.HALF_UP))
                 .photoUrls(String.join(",", photos))
+                .videoUrl(videoUrl)
                 .reason(reason == null || reason.isEmpty() ? null : (reason.length() > 500 ? reason.substring(0, 500) : reason))
                 .createdAt(LocalDateTime.now())
                 .build());
+        // Chỉ thông báo cho Admin tổng (Admin chiến dịch lẻ không có quyền xem đơn hoàn/báo hư)
         java.util.LinkedHashMap<Integer, User> adminRecipients = new java.util.LinkedHashMap<>();
         userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", com.sang.be_capnong.enums.UserStatus.ACTIVE)
-                .forEach(a -> adminRecipients.put(a.getId(), a));
-        userRepository.findByRole_NameAndStatusAndManagedCampaign_CampaignId(
-                        "ADMIN", com.sang.be_capnong.enums.UserStatus.ACTIVE, p.getCampaign().getCampaignId())
+                .stream()
+                .filter(a -> a.getManagedCampaign() == null)
                 .forEach(a -> adminRecipients.put(a.getId(), a));
         adminRecipients.values().forEach(a -> notify(a, "Báo hàng hư đơn chiến dịch",
-                "Đơn " + p.getCode() + " báo hư " + plain(c.getClaimedKg()) + " kg, kèm " + photos.size() + " ảnh. Vào chiến dịch \""
-                        + p.getCampaign().getTitle() + "\" > tab Báo hư để xem."));
+                "Đơn " + p.getCode() + " báo hư " + plain(c.getClaimedKg()) + " kg, kèm " + photos.size() + " ảnh"
+                        + (videoUrl != null ? " + 1 video" : "") + ". Vào quản trị khiếu nại chiến dịch \""
+                        + p.getCampaign().getTitle() + "\" để xem."));
         return toResponse(c);
     }
 
@@ -115,7 +121,7 @@ public class DamageClaimServiceImpl implements DamageClaimService {
     @Override
     @Transactional(readOnly = true)
     public List<DamageClaimResponse> campaignClaims(int campaignId) {
-        adminScopeService.requireCanAccessCampaign(campaignId);
+        adminScopeService.requireSystemAdmin();
         return claimRepository.findByPreOrder_Campaign_CampaignIdOrderByCreatedAtDesc(campaignId).stream().map(this::toResponse).toList();
     }
 
@@ -201,6 +207,7 @@ public class DamageClaimServiceImpl implements DamageClaimService {
                 .status(c.getStatus().name())
                 .claimedKg(c.getClaimedKg())
                 .photoUrls(c.getPhotoUrls() == null || c.getPhotoUrls().isBlank() ? List.of() : Arrays.asList(c.getPhotoUrls().split(",")))
+                .videoUrl(c.getVideoUrl())
                 .reason(c.getReason())
                 .approvedKg(c.getApprovedKg())
                 .refundAmount(c.getRefundAmount())

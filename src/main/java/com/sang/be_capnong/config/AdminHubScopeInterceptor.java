@@ -28,12 +28,12 @@ public class AdminHubScopeInterceptor implements HandlerInterceptor {
     static final Pattern HUB_INCOMING_TRIPS_GET = Pattern.compile("^/admin/hubs/\\d+/incoming-trips$");
     static final Pattern HUB_TRIP_TRACKING_GET = Pattern.compile("^/admin/hub-trips/\\d+/tracking$");
     static final Pattern HUB_ORDERS_RECEIVE = Pattern.compile("^/admin/hubs/\\d+/orders/receive$");
-    static final Pattern HUB_ORDER_ISSUE = Pattern.compile("^/admin/hubs/\\d+/orders/\\d+/(issue|confirm-issue|clear-issue)$");
+    static final Pattern HUB_ORDER_ISSUE = Pattern.compile("^/admin/hubs/\\d+/orders/\\d+/(issue|confirm-issue|clear-issue|confirm-return)$");
 
     // Campaign Admin allow-list patterns (Option B: full operational control on assigned campaign;
-    // strictly blocks create, cancel, approve/reject damage claims, home banners, proposals, hubs write, finance)
+    // strictly blocks create, cancel, view/approve/reject damage claims, home banners, proposals, hubs write, finance)
     static final Pattern CAMP_GET = Pattern.compile(
-            "^/admin/campaigns(/\\d+(/(registrations|pre-orders|shortfall-preview|dispatch-board|hub-trips|damage-claims|nearby-shops|shop-search))?|/hub-trip-fee-config|/hub-options)?$"
+            "^/admin/campaigns(/\\d+(/(registrations|pre-orders|shortfall-preview|dispatch-board|hub-trips|nearby-shops|shop-search))?|/hub-trip-fee-config|/hub-options)?$"
     );
     static final Pattern CAMP_PUT = Pattern.compile(
             "^/admin/campaigns(/\\d+(/(banner|hub-trips))?|/pre-orders/\\d+/crates)$"
