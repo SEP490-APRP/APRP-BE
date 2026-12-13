@@ -105,6 +105,9 @@ public class PreOrderResponse {
     java.util.List<Integer> packedCrates;
     String podImageUrl;
     String failReason;
+    Boolean returnToHubRequired;
+    LocalDateTime returnedToHubAt;
+    String returnedToHubBy;
     String cancelReason;
     Integer originalCrateQuantity;
     BigDecimal shortfallRefundAmount;

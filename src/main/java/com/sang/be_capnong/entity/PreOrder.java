@@ -146,6 +146,11 @@ public class PreOrder {
     @Column(length = 500)
     String failReason;
 
+    /** Shipper giao thất bại do hàng hỏng/có vấn đề -> bắt buộc hoàn hàng về Hub */
+    Boolean returnToHubRequired;
+    LocalDateTime returnedToHubAt;
+    String returnedToHubBy;
+
     @Column(length = 500)
     String cancelReason;
 

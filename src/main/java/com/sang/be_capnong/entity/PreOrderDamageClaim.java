@@ -50,6 +50,10 @@ public class PreOrderDamageClaim {
     @Column(length = 2000, nullable = false)
     String photoUrls;
 
+    /** Video mở thùng / cân hàng hư (tùy chọn, Cloudinary URL) */
+    @Column(length = 1000)
+    String videoUrl;
+
     @Column(length = 500)
     String reason;
 
