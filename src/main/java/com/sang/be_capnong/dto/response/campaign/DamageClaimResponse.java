@@ -25,6 +25,7 @@ public class DamageClaimResponse {
     String status;
     BigDecimal claimedKg;
     List<String> photoUrls;
+    String videoUrl;
     String reason;
     BigDecimal approvedKg;
     BigDecimal refundAmount;

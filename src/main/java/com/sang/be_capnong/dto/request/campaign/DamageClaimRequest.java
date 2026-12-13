@@ -15,5 +15,6 @@ import java.util.List;
 public class DamageClaimRequest {
     BigDecimal claimedKg;
     List<String> photoUrls;
+    String videoUrl;
     String reason;
 }

@@ -90,6 +90,14 @@ public class AdminDeliveryHubController {
                 .result(campaignService.clearHubIssue(id, preOrderId)).build();
     }
 
+    @Operation(summary = "Hub xác nhận đã nhận lại hàng hoàn từ shipper giao thất bại do hàng hỏng/có vấn đề (nhả COD, hoàn 100% cọc Buyer)")
+    @PutMapping("/{id}/orders/{preOrderId}/confirm-return")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<com.sang.be_capnong.dto.response.campaign.PreOrderResponse> confirmFailedReturn(@PathVariable int id, @PathVariable int preOrderId) {
+        return ApiResponse.<com.sang.be_capnong.dto.response.campaign.PreOrderResponse>builder()
+                .result(campaignService.confirmFailedReturnAtHub(id, preOrderId)).build();
+    }
+
     @Operation(summary = "Thêm hub")
     @PostMapping("")
     @PreAuthorize("hasRole('ADMIN')")
