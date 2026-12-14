@@ -33,4 +33,6 @@ public class CampaignProposalRequest {
     String siteAddress;
     Double siteLatitude;
     Double siteLongitude;
+    /** Chữ ký điện tử Bên B (Shop khởi xướng) dạng PNG base64 DataURL */
+    String shopSignature;
 }

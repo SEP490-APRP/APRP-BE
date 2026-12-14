@@ -45,6 +45,8 @@ public class CampaignProposalResponse {
     BigDecimal minSubmitKg;
     String adminNote;
     LocalDateTime reviewedAt;
+    String shopSignature;
+    LocalDateTime shopSignedAt;
     Integer campaignId;
     String campaignCode;
     String campaignStatus;

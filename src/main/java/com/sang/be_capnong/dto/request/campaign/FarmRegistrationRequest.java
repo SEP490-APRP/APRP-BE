@@ -26,4 +26,6 @@ public class FarmRegistrationRequest {
     Boolean priceCommitted;
     /** DAYS_2_3 | DAYS_3_4 | DAYS_5_6 */
     ShelfLifeTier shelfLifeTier;
+    /** Chữ ký điện tử Bên B (Nhà vườn) dạng PNG base64 DataURL */
+    String shopSignature;
 }

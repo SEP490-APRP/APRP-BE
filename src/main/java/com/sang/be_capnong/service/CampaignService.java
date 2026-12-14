@@ -147,6 +147,8 @@ public interface CampaignService {
 
     List<FarmRegistrationResponse> getMyRegistrations();
 
+    FarmRegistrationResponse signRegistrationContract(int registrationId, String signature);
+
     // ── Shipper ──
     List<PreOrderResponse> getReadyForPickup();
 

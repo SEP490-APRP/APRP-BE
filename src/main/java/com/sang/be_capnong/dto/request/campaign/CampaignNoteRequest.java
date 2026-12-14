@@ -11,4 +11,6 @@ import lombok.experimental.FieldDefaults;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class CampaignNoteRequest {
     String note;
+    /** Chữ ký điện tử Bên A (nếu Admin duyệt lô hàng) */
+    String adminSignature;
 }

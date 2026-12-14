@@ -16,4 +16,6 @@ public class ProposalApproveRequest {
     List<Integer> proposalIds;
     CampaignUpsertRequest campaign;
     String note;
+    /** Chữ ký điện tử Bên A (Admin CapNong) dạng PNG base64 DataURL */
+    String adminSignature;
 }

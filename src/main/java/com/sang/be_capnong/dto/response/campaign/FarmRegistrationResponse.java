@@ -41,6 +41,10 @@ public class FarmRegistrationResponse {
     String status;
     String reviewNote;
     LocalDateTime reviewedAt;
+    String adminSignature;
+    LocalDateTime adminSignedAt;
+    String shopSignature;
+    LocalDateTime shopSignedAt;
     BigDecimal allocatedVolumeKg;
     BigDecimal receivedWeightKg;
     BigDecimal rejectedWeightKg;
@@ -50,6 +54,8 @@ public class FarmRegistrationResponse {
     BigDecimal countedWeightKg;
     /** Kg thiếu so với phân bổ (0 nếu đủ) */
     BigDecimal shortfallKg;
+    /** Kg nhận bổ sung thêm tại điểm tập kết */
+    BigDecimal supplementKg;
     Boolean qualityPassed;
     List<String> intakePhotoUrls;
     String intakeNote;

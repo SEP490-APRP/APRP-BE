@@ -362,15 +362,22 @@ public class CampaignProposalServiceImpl implements CampaignProposalService {
                     : (c.getStartDate() != null ? c.getStartDate().minusDays(1) : LocalDate.now());
             LocalDateTime now = LocalDateTime.now();
 
+            boolean hasAdminSig = p.getAdminSignature() != null && !p.getAdminSignature().isBlank();
+            boolean hasShopSig = p.getInitiator().getId() == me.getId()
+                    && p.getShopSignature() != null && !p.getShopSignature().isBlank();
             CampaignFarmRegistration reg = CampaignFarmRegistration.builder()
                     .campaign(c)
                     .shop(me)
                     .surplusVolumeKg(scale2(kg))
                     .harvestDate(harvest)
                     .note("Nhà vườn chấp thuận điều chỉnh từ đề xuất " + p.getCode())
-                    .status(FarmRegistrationStatus.APPROVED)
+                    .status(hasShopSig || !hasAdminSig ? FarmRegistrationStatus.APPROVED : FarmRegistrationStatus.AWAITING_SIGNATURE)
                     .reviewNote("Chấp thuận điều chỉnh của Admin")
                     .reviewedAt(now)
+                    .adminSignature(p.getAdminSignature())
+                    .adminSignedAt(p.getAdminSignedAt())
+                    .shopSignature(hasShopSig ? p.getShopSignature() : null)
+                    .shopSignedAt(hasShopSig ? p.getShopSignedAt() : null)
                     .productName(p.getProductName())
                     .productImageUrls(p.getPhotoUrls())
                     .proposedPricePerKg(scale2(c.getRescuePricePerKg()))
@@ -484,11 +491,14 @@ public class CampaignProposalServiceImpl implements CampaignProposalService {
                 .orElseThrow(() -> new AppException(ErrorCode.PROPOSAL_NOT_FOUND));
         LocalDateTime now = LocalDateTime.now();
         String note = trim(req.getNote(), 500);
+        String adminSig = req.getAdminSignature() != null && !req.getAdminSignature().isBlank() ? req.getAdminSignature().trim() : null;
         for (CampaignProposal p : proposals) {
             p.setStatus(CampaignProposalStatus.APPROVED);
             p.setCampaign(campaign);
             p.setReviewedBy(admin);
             p.setReviewedAt(now);
+            p.setAdminSignature(adminSig);
+            p.setAdminSignedAt(adminSig != null ? now : null);
             p.setAdminNote(note);
             p.setUpdatedAt(now);
             proposalRepository.save(p);
@@ -506,13 +516,20 @@ public class CampaignProposalServiceImpl implements CampaignProposalService {
             String publish = cr.getPublishAt() != null ? " Bài đăng dự kiến lên lúc " + fmtDateTime(cr.getPublishAt()) + "." : "";
 
             if (changes.isEmpty()) {
-                // TRƯỜNG HỢP 1: ADMIN GIỮ NGUYÊN MỌI THÔNG SỐ -> TỰ ĐỘNG ĐĂNG KÝ CHO SHOP
-                autoRegisterProposalMembers(campaign, p);
+                // TRƯỜNG HỢP 1: ADMIN GIỮ NGUYÊN MỌI THÔNG SỐ -> TẠO LÔ CHỜ SHOP KÝ HỢP ĐỒNG ĐIỆN TỬ (HOẶC DUYỆT NẾU CHƯA CÓ CHỮ KÝ)
+                autoRegisterProposalMembers(campaign, p, adminSig, now);
 
-                String title = "Đề xuất chiến dịch đã được duyệt (Tự động đăng ký)";
+                boolean initiatorPreSigned = p.getShopSignature() != null && !p.getShopSignature().isBlank();
+                String title = (adminSig != null && !initiatorPreSigned)
+                        ? "Đề xuất đã được duyệt — Chờ bạn ký hợp đồng điện tử"
+                        : "Đề xuất chiến dịch đã được duyệt";
                 String body = "Đề xuất " + p.getCode() + " đã được CapNong duyệt nguyên bản thành chiến dịch \"" + created.getTitle() + "\"" + merged + "."
                         + " Toàn bộ thông số (giá, thời gian, điểm tập kết) được giữ nguyên."
-                        + " Vườn bạn đã có sẵn trong danh sách đăng ký tham gia chiến dịch!"
+                        + (initiatorPreSigned
+                                ? " Hợp đồng điện tử đã có đủ chữ ký 2 bên và lô hàng của bạn đã được tiếp nhận!"
+                                : adminSig != null
+                                        ? " CapNong đã ký hợp đồng Bên A — vui lòng vào tab Đăng ký của tôi để xem và ký điện tử xác nhận lô hàng!"
+                                        : " Vườn bạn đã có sẵn trong danh sách đăng ký tham gia chiến dịch!")
                         + publish;
                 for (CampaignProposalMember m : memberRepository.findByProposal_ProposalIdOrderByMemberIdAsc(p.getProposalId())) {
                     if (m.getStatus() != ProposalMemberStatus.ACCEPTED) continue;
@@ -618,6 +635,10 @@ public class CampaignProposalServiceImpl implements CampaignProposalService {
         if (lat != null && lng != null && (Math.abs(lat) > 90 || Math.abs(lng) > 180)) errors.put("site", "Vị trí ghim trên bản đồ không hợp lệ");
         p.setSiteLatitude(lat);
         p.setSiteLongitude(lng);
+        if (r.getShopSignature() != null && !r.getShopSignature().isBlank()) {
+            p.setShopSignature(r.getShopSignature().trim());
+            p.setShopSignedAt(LocalDateTime.now());
+        }
         throwFieldErrors(errors);
     }
 
@@ -780,6 +801,8 @@ public class CampaignProposalServiceImpl implements CampaignProposalService {
                 .minSubmitKg(MIN_SUBMIT_KG)
                 .adminNote(owner || admin ? p.getAdminNote() : null)
                 .reviewedAt(p.getReviewedAt())
+                .shopSignature(owner || admin ? p.getShopSignature() : null)
+                .shopSignedAt(owner || admin ? p.getShopSignedAt() : null)
                 .campaignId(c == null ? null : c.getCampaignId())
                 .campaignCode(c == null ? null : c.getCode())
                 .campaignStatus(c == null ? null : c.getStatus().name())
@@ -1048,9 +1071,10 @@ public class CampaignProposalServiceImpl implements CampaignProposalService {
         return v == null ? BigDecimal.ZERO : v.setScale(2, RoundingMode.HALF_UP);
     }
 
-    private void autoRegisterProposalMembers(Campaign campaign, CampaignProposal p) {
+    private void autoRegisterProposalMembers(Campaign campaign, CampaignProposal p, String adminSignature, LocalDateTime signedAt) {
         List<CampaignProposalMember> members = memberRepository.findByProposal_ProposalIdOrderByMemberIdAsc(p.getProposalId());
         LocalDateTime now = LocalDateTime.now();
+        boolean requireShopSignature = adminSignature != null && !adminSignature.isBlank();
         for (CampaignProposalMember m : members) {
             if (m.getStatus() != ProposalMemberStatus.ACCEPTED) continue;
             User shop = m.getShop();
@@ -1063,15 +1087,21 @@ public class CampaignProposalServiceImpl implements CampaignProposalService {
             LocalDate harvest = p.getHarvestFrom() != null ? p.getHarvestFrom()
                     : (campaign.getStartDate() != null ? campaign.getStartDate().minusDays(1) : LocalDate.now());
 
+            boolean hasShopSig = p.getInitiator() != null && p.getInitiator().getId() == shop.getId()
+                    && p.getShopSignature() != null && !p.getShopSignature().isBlank();
             CampaignFarmRegistration reg = CampaignFarmRegistration.builder()
                     .campaign(campaign)
                     .shop(shop)
                     .surplusVolumeKg(scale2(kg))
                     .harvestDate(harvest)
                     .note("Đăng ký tự động từ đề xuất " + p.getCode() + " (Admin duyệt nguyên bản)")
-                    .status(FarmRegistrationStatus.APPROVED)
+                    .status(hasShopSig || !requireShopSignature ? FarmRegistrationStatus.APPROVED : FarmRegistrationStatus.AWAITING_SIGNATURE)
                     .reviewNote("Tự động duyệt theo đề xuất " + p.getCode())
                     .reviewedAt(now)
+                    .adminSignature(adminSignature)
+                    .adminSignedAt(requireShopSignature ? signedAt : null)
+                    .shopSignature(hasShopSig ? p.getShopSignature() : null)
+                    .shopSignedAt(hasShopSig ? p.getShopSignedAt() : null)
                     .productName(p.getProductName())
                     .productImageUrls(p.getPhotoUrls())
                     .proposedPricePerKg(scale2(campaign.getRescuePricePerKg()))

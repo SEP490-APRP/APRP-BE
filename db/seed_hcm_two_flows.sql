@@ -314,13 +314,19 @@ VALUES
 SET @camp := LAST_INSERT_ID();
 UPDATE campaigns SET evaluated_at = cutoff_at, call_posted_at = publish_at, published_at = publish_at WHERE campaign_id = @camp;
 
+-- Chữ ký điện tử mẫu cho các lô chiến dịch đã duyệt
+SET @seed_admin_sig := 'data:image/png;base64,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';
+SET @seed_shop_sig := 'data:image/png;base64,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';
+
 -- 4 nhà vườn đã được chia đủ 2.890 kg, chưa cân
 INSERT INTO campaign_farm_registrations
- (campaign_id, shop_id, surplus_volume_kg, harvest_date, note, status, review_note, reviewed_at, product_name, product_image_urls,
+ (campaign_id, shop_id, surplus_volume_kg, harvest_date, note, status, review_note, reviewed_at,
+  admin_signature, admin_signed_at, shop_signature, shop_signed_at, product_name, product_image_urls,
   proposed_price_per_kg, agreed_price_per_kg, price_committed, shelf_life_tier, allocated_volume_kg,
   received_weight_kg, rejected_weight_kg, accepted_weight_kg, quality_passed, intake_note, intake_at,
   payout_amount, paid_out_at, created_at, updated_at)
-SELECT @camp, s.id, v.kg, @today - INTERVAL 4 DAY, NULL, 'APPROVED', NULL, @now - INTERVAL 6 DAY, 'Khoai lang mật',
+SELECT @camp, s.id, v.kg, @today - INTERVAL 4 DAY, NULL, 'APPROVED', NULL, @now - INTERVAL 6 DAY,
+       @seed_admin_sig, @now - INTERVAL 6 DAY, @seed_shop_sig, @now - INTERVAL 6 DAY, 'Khoai lang mật',
        'https://res.cloudinary.com/dkfolzb8m/image/upload/v1796553872/products/l5k9ebhetz1ixfvmzhcf.jpg',
        15000, 15000, 1, 'DAYS_5_6', v.kg, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, @now - INTERVAL 6 DAY, @now
 FROM users s
@@ -431,11 +437,13 @@ UPDATE campaigns SET evaluated_at = cutoff_at, call_posted_at = publish_at, publ
 
 -- 4 nhà vườn cụm Thủ Đức đã được chia đủ 1.200 kg với đủ 3 mức bảo quản (Gấp 2–3 ngày, Ưu tiên 3–4 ngày, Thường 5–6 ngày), chưa cân
 INSERT INTO campaign_farm_registrations
- (campaign_id, shop_id, surplus_volume_kg, harvest_date, note, status, review_note, reviewed_at, product_name, product_image_urls,
+ (campaign_id, shop_id, surplus_volume_kg, harvest_date, note, status, review_note, reviewed_at,
+  admin_signature, admin_signed_at, shop_signature, shop_signed_at, product_name, product_image_urls,
   proposed_price_per_kg, agreed_price_per_kg, price_committed, shelf_life_tier, allocated_volume_kg,
   received_weight_kg, rejected_weight_kg, accepted_weight_kg, quality_passed, intake_note, intake_at,
   payout_amount, paid_out_at, created_at, updated_at)
-SELECT @camp2, s.id, v.kg, @today - INTERVAL 1 DAY, NULL, 'APPROVED', NULL, @now - INTERVAL 3 DAY, 'Xoài cát',
+SELECT @camp2, s.id, v.kg, @today - INTERVAL 1 DAY, NULL, 'APPROVED', NULL, @now - INTERVAL 3 DAY,
+       @seed_admin_sig, @now - INTERVAL 3 DAY, @seed_shop_sig, @now - INTERVAL 5 DAY, 'Xoài cát',
        'https://images.unsplash.com/photo-1553279768-865429fa0078?auto=format&fit=crop&w=1000&q=80,https://images.unsplash.com/photo-1619566636858-adf3ef46400b?auto=format&fit=crop&w=800&q=80',
        22000, 22000, 1, v.tier, v.kg, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, @now - INTERVAL 5 DAY, @now
 FROM users s
@@ -540,10 +548,12 @@ VALUES
 SET @camp3 := LAST_INSERT_ID();
 
 INSERT INTO campaign_farm_registrations
- (campaign_id, shop_id, surplus_volume_kg, harvest_date, note, status, review_note, reviewed_at, product_name, product_image_urls,
+ (campaign_id, shop_id, surplus_volume_kg, harvest_date, note, status, review_note, reviewed_at,
+  admin_signature, admin_signed_at, shop_signature, shop_signed_at, product_name, product_image_urls,
   proposed_price_per_kg, agreed_price_per_kg, price_committed, shelf_life_tier, allocated_volume_kg,
   created_at, updated_at)
-SELECT @camp3, s.id, v.kg, @today + INTERVAL 5 DAY, 'Cam sành cắt vườn trong ngày, bao ngọt mọng nước', 'APPROVED', NULL, @now - INTERVAL 2 DAY, 'Cam sành',
+SELECT @camp3, s.id, v.kg, @today + INTERVAL 5 DAY, 'Cam sành cắt vườn trong ngày, bao ngọt mọng nước', 'APPROVED', NULL, @now - INTERVAL 2 DAY,
+       @seed_admin_sig, @now - INTERVAL 2 DAY, @seed_shop_sig, @now - INTERVAL 2 DAY, 'Cam sành',
        'https://images.unsplash.com/photo-1611080626919-7cf5a9dbab5b?auto=format&fit=crop&w=800&q=80,https://images.unsplash.com/photo-1547514701-42782101795e?auto=format&fit=crop&w=800&q=80',
        14000, 14000, 1, 'DAYS_5_6', v.kg, @now - INTERVAL 2 DAY, @now
 FROM users s
@@ -912,11 +922,13 @@ SET @camp4 := LAST_INSERT_ID();
 
 -- 2 lô nhà vườn đã cân đạt chuẩn 400 kg, chưa chi trả (paid_out_at = NULL)
 INSERT INTO campaign_farm_registrations
- (campaign_id, shop_id, surplus_volume_kg, harvest_date, note, status, review_note, reviewed_at, product_name, product_image_urls,
+ (campaign_id, shop_id, surplus_volume_kg, harvest_date, note, status, review_note, reviewed_at,
+  admin_signature, admin_signed_at, shop_signature, shop_signed_at, product_name, product_image_urls,
   proposed_price_per_kg, agreed_price_per_kg, price_committed, shelf_life_tier, allocated_volume_kg,
   received_weight_kg, rejected_weight_kg, accepted_weight_kg, quality_passed, intake_note, intake_at,
   payout_amount, paid_out_at, created_at, updated_at)
-SELECT @camp4, s.id, v.kg, @today - INTERVAL 6 DAY, NULL, 'APPROVED', NULL, @now - INTERVAL 7 DAY, 'Bưởi da xanh',
+SELECT @camp4, s.id, v.kg, @today - INTERVAL 6 DAY, NULL, 'APPROVED', NULL, @now - INTERVAL 7 DAY,
+       @seed_admin_sig, @now - INTERVAL 7 DAY, @seed_shop_sig, @now - INTERVAL 9 DAY, 'Bưởi da xanh',
        'https://res.cloudinary.com/dfp44sbsj/image/upload/v1773917344/brands/c2i9gkbkl8vx7iwulwsz.png',
        20000, 20000, 1, v.tier, v.kg, v.kg, 0, v.kg, 1, 'Đạt chuẩn, đủ kg', @now - INTERVAL 4 DAY, NULL, NULL, @now - INTERVAL 9 DAY, @now
 FROM users s

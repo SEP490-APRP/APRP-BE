@@ -95,6 +95,16 @@ public class CampaignProposal {
 
     LocalDateTime reviewedAt;
 
+    @Column(columnDefinition = "LONGTEXT")
+    String adminSignature;
+
+    LocalDateTime adminSignedAt;
+
+    @Column(columnDefinition = "LONGTEXT")
+    String shopSignature;
+
+    LocalDateTime shopSignedAt;
+
     /** Chiến dịch được tạo khi duyệt; nhiều đơn gộp lại thì cùng trỏ về 1 chiến dịch */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "campaign_id")
