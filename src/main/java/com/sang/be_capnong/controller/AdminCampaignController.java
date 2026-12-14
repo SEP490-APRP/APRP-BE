@@ -257,6 +257,14 @@ public class AdminCampaignController {
         return ApiResponse.<PreOrderResponse>builder().result(campaignService.retryPreOrder(preOrderId)).build();
     }
 
+    @Operation(summary = "Xác nhận nhận lại hàng hoàn tại điểm tập kết cho đơn giao thẳng bị hỏng khi giao")
+    @PutMapping("/{id}/pre-orders/{preOrderId}/confirm-return")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<PreOrderResponse> confirmFailedReturnAtSite(@PathVariable int id, @PathVariable int preOrderId) {
+        return ApiResponse.<PreOrderResponse>builder()
+                .result(campaignService.confirmFailedReturnAtSite(id, preOrderId)).build();
+    }
+
     @Operation(summary = "Các chuyến xe chở hàng ra hub của chiến dịch (kèm tài xế đã nhận)")
     @GetMapping("/{id}/hub-trips")
     @PreAuthorize("hasRole('ADMIN')")

@@ -38,4 +38,22 @@ public final class GeoUtils {
         if (roadKm <= 0) return 0;
         return (int) Math.max(1, Math.ceil(roadKm / AVG_SPEED_KMH * 60));
     }
+
+    /** Kiểm tra cặp toạ độ GPS hợp lệ (hữu hạn, trong [-90,90]x[-180,180] và khác (0,0)) */
+    public static boolean isValidCoordinate(Double lat, Double lng) {
+        return lat != null && lng != null
+                && Double.isFinite(lat) && Double.isFinite(lng)
+                && lat >= -90.0 && lat <= 90.0
+                && lng >= -180.0 && lng <= 180.0
+                && !(Math.abs(lat) < 1e-6 && Math.abs(lng) < 1e-6);
+    }
+
+    /** Kiểm tra URL ảnh bằng chứng hợp lệ (http:// hoặc https://, tối đa 1000 ký tự) */
+    public static boolean isValidHttpUrl(String url) {
+        if (url == null) return false;
+        String trimmed = url.trim();
+        if (trimmed.isEmpty() || trimmed.length() > 1000) return false;
+        String lower = trimmed.toLowerCase(java.util.Locale.ROOT);
+        return lower.startsWith("http://") || lower.startsWith("https://");
+    }
 }

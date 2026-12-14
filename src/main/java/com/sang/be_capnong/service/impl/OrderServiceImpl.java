@@ -1154,10 +1154,11 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     @Override
     public OrderResponse markOrderAsShipping(int orderId) {
+        User currentUser = getCurrentUser();
+        com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(currentUser);
         // Khoá dòng đơn: 2 shipper bấm nhận cùng lúc thì người sau thấy đơn đã có chủ
         Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
-        User currentUser = getCurrentUser();
         // Flow: READY -> SHIPPING
         if (order.getShipper() != null && order.getShipper().getId() != currentUser.getId()) {
             throw new AppException(ErrorCode.ORDER_ALREADY_TAKEN);
@@ -1189,9 +1190,11 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     @Override
     public OrderResponse markOrderAsPickedUp(int orderId, DeliverOrderRequest request) {
-        Order order = findOrderById(orderId);
         User currentUser = getCurrentUser();
-        if (order.getShipper() != null && !Objects.equals(order.getShipper().getId(), currentUser.getId())) {
+        com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(currentUser);
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        if (order.getShipper() == null || !Objects.equals(order.getShipper().getId(), currentUser.getId())) {
             throw new AppException(ErrorCode.UNAUTHORIZED);
         }
         // Flow: SHIPPING -> PICKED_UP
@@ -1231,13 +1234,15 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     @Override
     public OrderResponse markOrderAsDelivered(int orderId, DeliverOrderRequest request) {
-        Order order = findOrderById(orderId);
         User currentUser = getCurrentUser();
-        if (order.getShipper() != null && !Objects.equals(order.getShipper().getId(), currentUser.getId())) {
+        com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(currentUser);
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        if (order.getShipper() == null || !Objects.equals(order.getShipper().getId(), currentUser.getId())) {
             throw new AppException(ErrorCode.UNAUTHORIZED);
         }
-        // Flow: PICKED_UP / SHIPPING -> DELIVERED
-        if (order.getStatus() != OrderStatus.PICKED_UP && order.getStatus() != OrderStatus.SHIPPING) {
+        // Flow bắt buộc: PICKED_UP -> DELIVERED (không cho bỏ qua bước lấy hàng & geofence nhà vườn)
+        if (order.getStatus() != OrderStatus.PICKED_UP) {
             log.error("Invalid state transition to DELIVERED for order id {}. Current status: {}", orderId, order.getStatus());
             throw new AppException(ErrorCode.INVALID_ORDER_STATE);
         }
@@ -1361,7 +1366,8 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     @Override
     public OrderResponse markOrderAsCancelled(int orderId) {
-        Order order = findOrderById(orderId);
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
         User currentUser = getCurrentUser();
         boolean isBuyer = order.getBuyer() != null && Objects.equals(order.getBuyer().getId(), currentUser.getId());
         boolean isShop = order.getShop() != null && Objects.equals(order.getShop().getId(), currentUser.getId());
@@ -1441,9 +1447,11 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     @Override
     public OrderResponse markOrderAsFailed(int orderId, FailOrderRequest request) {
-        Order order = findOrderById(orderId);
         User currentUser = getCurrentUser();
-        if (order.getShipper() != null && !Objects.equals(order.getShipper().getId(), currentUser.getId())) {
+        com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(currentUser);
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        if (order.getShipper() == null || !Objects.equals(order.getShipper().getId(), currentUser.getId())) {
             throw new AppException(ErrorCode.UNAUTHORIZED);
         }
         // Đơn đang SHIPPING hoặc PICKED_UP mới có thể báo giao thất bại
@@ -1509,8 +1517,7 @@ public class OrderServiceImpl implements OrderService {
 
         if (wasPickedUp) {
             // Đã lấy hàng khỏi vườn: chuyển sang RETURNING_TO_SHOP.
-            // Mở khóa ký quỹ COD (nếu có) nhưng CHƯA hoàn tiền / chưa hủy holds cho tới khi Shop xác nhận đã nhận lại hàng.
-            walletService.releaseCodReserve(order.getOrderId(), "giao thất bại, đang hoàn hàng về shop");
+            // Giữ nguyên ký quỹ COD cho tới khi shipper hoàn hàng về nhà vườn và nhà vườn xác nhận (confirmReturnReceived -> settleFailedReturnOrder).
             order.setStatus(OrderStatus.RETURNING_TO_SHOP);
             Order saved = orderRepository.save(order);
             userService.handleDeliveryFailed(saved, request.getReason());
@@ -1553,8 +1560,10 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     @Override
     public OrderResponse returnOrderToShop(int orderId, DeliverOrderRequest request) {
-        Order order = findOrderById(orderId);
         User currentUser = getCurrentUser();
+        com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(currentUser);
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
         if (order.getShipper() == null || !Objects.equals(order.getShipper().getId(), currentUser.getId())) {
             throw new AppException(ErrorCode.UNAUTHORIZED);
         }
@@ -1606,7 +1615,8 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     @Override
     public OrderResponse confirmReturnReceived(int orderId) {
-        Order order = findOrderById(orderId);
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
         User currentUser = getCurrentUser();
         if (order.getShop() == null || !Objects.equals(order.getShop().getId(), currentUser.getId())) {
             throw new AppException(ErrorCode.UNAUTHORIZED);
@@ -1629,7 +1639,8 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     @Override
     public OrderResponse markOrderAsCompleted(int orderId) {
-        Order order = findOrderById(orderId);
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
         User currentUser = getCurrentUser();
         if (order.getBuyer() == null || !Objects.equals(order.getBuyer().getId(), currentUser.getId())) {
             throw new AppException(ErrorCode.UNAUTHORIZED);
@@ -1640,7 +1651,9 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     @Override
     public OrderResponse autoCompleteOrder(int orderId) {
-        return completeAndSettle(findOrderById(orderId));
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        return completeAndSettle(order);
     }
 
     /** DELIVERED -> COMPLETED rồi chia tiền vào ví trong cùng 1 transaction (lỗi thì rollback cả hai) */
@@ -1820,6 +1833,7 @@ public class OrderServiceImpl implements OrderService {
     @Override
     public Page<OrderResponse> getReadyOrders(int page, int size, Double latitude, Double longitude) {
         User shipper = getCurrentUser();
+        com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(shipper);
         if (!shipperService.isOnline(shipper.getId())) {
             throw new AppException(ErrorCode.SHIPPER_NOT_ONLINE);
         }
@@ -2055,12 +2069,16 @@ public class OrderServiceImpl implements OrderService {
             Double targetLng,
             String targetAddress,
             java.util.function.BiConsumer<Double, Double> onGeocoded) {
+        if (geofenceRadiusMeters <= 0) {
+            return;
+        }
         Double destLat = targetLat;
         Double destLng = targetLng;
         if ((destLat == null || destLng == null) && targetAddress != null && !targetAddress.isBlank()) {
             try {
                 double[] coords = googleMapService.geocodeAddress(targetAddress);
-                if (coords != null && coords.length == 2) {
+                if (coords != null && coords.length == 2
+                        && com.sang.be_capnong.util.GeoUtils.isValidCoordinate(coords[0], coords[1])) {
                     destLat = coords[0];
                     destLng = coords[1];
                     if (onGeocoded != null) {
@@ -2071,34 +2089,42 @@ public class OrderServiceImpl implements OrderService {
                 log.warn("[Geofence] Cannot geocode address '{}' for order #{}: {}", targetAddress, orderId, e.getMessage());
             }
         }
+        if (!com.sang.be_capnong.util.GeoUtils.isValidCoordinate(destLat, destLng)) {
+            return;
+        }
 
         Double shipperLat = reqLat;
         Double shipperLng = reqLng;
-        if (shipperLat == null || shipperLng == null) {
-            double[] lastPos = shipperService.getLastPosition(shipperId);
-            if (lastPos != null && lastPos.length == 2) {
-                shipperLat = lastPos[0];
-                shipperLng = lastPos[1];
+        if ((shipperLat != null || shipperLng != null)
+                && !com.sang.be_capnong.util.GeoUtils.isValidCoordinate(shipperLat, shipperLng)) {
+            log.warn("[Geofence] Action blocked for order #{}: Shipper #{} provided invalid/partial coords ({}, {})",
+                    orderId, shipperId, shipperLat, shipperLng);
+            throw new AppException(ErrorCode.DELIVERY_LOCATION_REQUIRED);
+        }
+        if (shipperLat == null) {
+            double[] freshPos = shipperService.getFreshPosition(shipperId);
+            if (freshPos != null && freshPos.length == 2
+                    && com.sang.be_capnong.util.GeoUtils.isValidCoordinate(freshPos[0], freshPos[1])) {
+                shipperLat = freshPos[0];
+                shipperLng = freshPos[1];
             }
         }
 
-        if (destLat != null && destLng != null && geofenceRadiusMeters > 0) {
-            if (shipperLat == null || shipperLng == null) {
-                log.warn("[Geofence] Action blocked for order #{}: Shipper #{} location unknown", orderId, shipperId);
-                throw new AppException(ErrorCode.DELIVERY_LOCATION_REQUIRED);
-            }
-            double distanceMeters = com.sang.be_capnong.util.GeoUtils.haversineMeters(shipperLat, shipperLng, destLat, destLng);
-            if (distanceMeters > geofenceRadiusMeters) {
-                log.warn("[Geofence] Action blocked for order #{}: Shipper #{} is {}m away from '{}' (allowed: {}m)",
-                        orderId, shipperId, Math.round(distanceMeters), targetAddress, Math.round(geofenceRadiusMeters));
-                throw new AppException(ErrorCode.DELIVERY_GEOFENCE_EXCEEDED,
-                        ErrorCode.DELIVERY_GEOFENCE_EXCEEDED.getMessage(),
-                        Map.of(
-                                "currentDistanceMeters", Math.round(distanceMeters),
-                                "allowedRadiusMeters", Math.round(geofenceRadiusMeters),
-                                "destinationAddress", targetAddress != null ? targetAddress : ""
-                        ));
-            }
+        if (!com.sang.be_capnong.util.GeoUtils.isValidCoordinate(shipperLat, shipperLng)) {
+            log.warn("[Geofence] Action blocked for order #{}: Shipper #{} location unknown/stale", orderId, shipperId);
+            throw new AppException(ErrorCode.DELIVERY_LOCATION_REQUIRED);
+        }
+        double distanceMeters = com.sang.be_capnong.util.GeoUtils.haversineMeters(shipperLat, shipperLng, destLat, destLng);
+        if (distanceMeters > geofenceRadiusMeters) {
+            log.warn("[Geofence] Action blocked for order #{}: Shipper #{} is {}m away from '{}' (allowed: {}m)",
+                    orderId, shipperId, Math.round(distanceMeters), targetAddress, Math.round(geofenceRadiusMeters));
+            throw new AppException(ErrorCode.DELIVERY_GEOFENCE_EXCEEDED,
+                    ErrorCode.DELIVERY_GEOFENCE_EXCEEDED.getMessage(),
+                    Map.of(
+                            "currentDistanceMeters", Math.round(distanceMeters),
+                            "allowedRadiusMeters", Math.round(geofenceRadiusMeters),
+                            "destinationAddress", targetAddress != null ? targetAddress : ""
+                    ));
         }
     }
 

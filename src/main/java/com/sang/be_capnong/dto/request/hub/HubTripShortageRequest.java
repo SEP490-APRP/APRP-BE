@@ -9,4 +9,6 @@ import lombok.experimental.FieldDefaults;
 public class HubTripShortageRequest {
     String note;
     String photoUrl;
+    Double latitude;
+    Double longitude;
 }

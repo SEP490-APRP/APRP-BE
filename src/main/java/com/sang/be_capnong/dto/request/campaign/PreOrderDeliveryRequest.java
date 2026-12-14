@@ -12,6 +12,8 @@ import lombok.experimental.FieldDefaults;
 public class PreOrderDeliveryRequest {
     String podImageUrl;
     String reason;
+    Double latitude;
+    Double longitude;
     /** true nếu giao thất bại do hàng hỏng / có vấn đề -> shipper phải hoàn hàng về Hub */
     Boolean damagedReturn;
 }

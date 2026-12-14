@@ -12,4 +12,6 @@ import lombok.experimental.FieldDefaults;
 public class ShipperHubRejectRequest {
     String photoUrl;
     String reason;
+    Double latitude;
+    Double longitude;
 }

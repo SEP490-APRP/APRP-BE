@@ -22,7 +22,8 @@
 --   taixe3@gmail.com         -> Tài xế xe tải 1 tấn dự phòng (test bị chiếm/đổi tài xế)
 --   giaohang1@gmail.com      -> Shipper nhận đơn thường / thông báo
 --   giaohang2@gmail.com      -> Shipper đang giữ TEST-QA-PO-06 tại Hub Thủ Đức (test rejectAtHub)
---   giaohang3@gmail.com      -> Shipper đang giữ/giao đơn ở TEST-QA-BUYER
+--   giaohang3@gmail.com      -> Shipper đang giữ QA-ST-10 (chờ lấy ở Hub) + đang giao QA-ST-11 & QA-ST-11B
+--   giaohang4@gmail.com      -> Shipper rảnh, dùng test tab Nhận đơn gom QA-ST-09 & QA-ST-09B tại Hub Thủ Đức
 --   buyer1@gmail.com         -> Buyer đặt đơn trong TEST-QA-FLOW
 --   buyer5@gmail.com         -> Buyer showcase đủ 15 trạng thái PreOrder tại TEST-QA-BUYER
 --   shop1@gmail.com          -> Nhà vườn test deep-link thông báo /shop/campaigns trên Mobile
@@ -58,6 +59,7 @@ SET @tx8 := (SELECT id FROM users WHERE email = 'taixe8@gmail.com' LIMIT 1);
 SET @gh1 := (SELECT id FROM users WHERE email = 'giaohang1@gmail.com' LIMIT 1);
 SET @gh2 := (SELECT id FROM users WHERE email = 'giaohang2@gmail.com' LIMIT 1);
 SET @gh3 := (SELECT id FROM users WHERE email = 'giaohang3@gmail.com' LIMIT 1);
+SET @gh4 := (SELECT id FROM users WHERE email = 'giaohang4@gmail.com' LIMIT 1);
 
 SET @hub_td := (SELECT hub_id FROM delivery_hubs WHERE name = 'Hub Thủ Đức' LIMIT 1);
 SET @hub_bt := (SELECT hub_id FROM delivery_hubs WHERE name = 'Hub Bình Thạnh' LIMIT 1);
@@ -142,8 +144,16 @@ UPDATE shipper_locations
  WHERE shipper_id IN (@tx1, @tx3, @tx8);
 
 UPDATE shipper_locations
-   SET online = 1, gps_off = 0, last_seen_at = @now, updated_at = @now
- WHERE shipper_id IN (@gh2, @gh3);
+   SET order_id = NULL, hub_trip_id = NULL, delivery_phase = NULL,
+       online = 1, gps_off = 0, last_seen_at = @now, updated_at = @now,
+       latitude = 10.8510, longitude = 106.7725
+ WHERE shipper_id = @gh2;
+
+UPDATE shipper_locations
+   SET order_id = NULL, hub_trip_id = NULL, delivery_phase = NULL,
+       online = 1, gps_off = 0, last_seen_at = @now, updated_at = @now,
+       latitude = 10.8550, longitude = 106.7680
+ WHERE shipper_id IN (@gh3, @gh4);
 
 UPDATE users
    SET status = 'ACTIVE', vehicle_type = 'TRUCK_1T'
@@ -252,13 +262,13 @@ VALUES
 -- PO-06: Đơn đã về Hub Thủ Đức & giao cho giaohang2@gmail.com (chưa lấy khỏi Hub -> test giaohang2 bấm Từ chối nhận hàng không hợp lệ / rejectAtHub)
 INSERT INTO pre_orders
  (code, campaign_id, buyer_id, source_registration_id, crate_size, crate_quantity, crate_weights, total_kg, unit_price, total_amount,
-  deposit_amount, remaining_amount, recipient_name, recipient_phone, shipping_address, shipping_latitude, shipping_longitude, fulfillment_method,
+  deposit_amount, remaining_amount, cod_reserved_amount, recipient_name, recipient_phone, shipping_address, shipping_latitude, shipping_longitude, fulfillment_method,
   delivery_ward, shipping_distance_km, shipping_base_fee, shipping_fee, shipping_discount_amount, retry_count,
   hub_id, delivery_zone, shipper_id, hub_delivery_pay, hub_received_at, hub_received_by, qr_code,
   status, deposit_paid_at, packed_at, ready_at, created_at, updated_at)
 VALUES
 ('TEST-QA-PO-06', @qa_flow, @buyer1, @reg_flow, 'KG_10', 2, '10,10', 20, 20000, 400000,
- 141000, 329000, 'Ngô Gia Sang (Test Reject Hub)', '0911000001', '88 Phạm Văn Đồng, Linh Đông, Thủ Đức', 10.8440, 106.7600, 'DELIVERY',
+ 141000, 329000, 329000, 'Ngô Gia Sang (Test Reject Hub)', '0911000001', '88 Phạm Văn Đồng, Linh Đông, Thủ Đức', 10.8440, 106.7600, 'DELIVERY',
  'Phường Linh Đông', 3.0, 20000, 70000, 0, 0,
  @hub_td, 'Hub Thủ Đức', @gh2, 20000, @now - INTERVAL 30 MINUTE, 'Trực Hub Thủ Đức', 'QR-TEST-QA-PO-06',
  'READY', @now - INTERVAL 2 DAY, @now - INTERVAL 2 HOUR, @now - INTERVAL 1 HOUR, @now - INTERVAL 2 DAY, @now);
@@ -476,34 +486,63 @@ SET @st09 := LAST_INSERT_ID();
 INSERT INTO campaign_deposits (pre_order_id, amount, status, held_at, created_at, updated_at)
 VALUES (@st09, 153000, 'HELD_IN_ESCROW', @now - INTERVAL 2 DAY, @now - INTERVAL 2 DAY, @now);
 
--- ST-10: SHIPPER_ASSIGNED (hub_received_at != null, shipper_id = giaohang3, picked_up_at = null -> ẩn nút Gọi Hub, hiện Gọi Shipper)
+-- ST-09B: WAITING_SHIPPER (thêm 1 đơn unassigned tại Hub Thủ Đức để test gom nhiều đơn trong tab Nhận đơn)
 INSERT INTO pre_orders
  (code, campaign_id, buyer_id, source_registration_id, crate_size, crate_quantity, crate_weights, total_kg, unit_price, total_amount,
   deposit_amount, remaining_amount, recipient_name, recipient_phone, shipping_address, shipping_latitude, shipping_longitude, fulfillment_method,
+  delivery_ward, shipping_base_fee, shipping_fee, shipping_discount_amount, retry_count, hub_id, delivery_zone,
+  hub_received_at, hub_received_by, qr_code, status, deposit_paid_at, packed_at, ready_at, created_at, updated_at)
+VALUES
+('QA-ST-09B', @qa_buyer, @buyer4, @reg_buyer, 'KG_10', 1, '10', 10, 22000, 220000,
+ 66000, 179000, 'Phạm Thị Ngọc Ánh', '0911000004', '18 Đặng Văn Bi, Trường Thọ, Thủ Đức', 10.8428, 106.7625, 'DELIVERY',
+ 'Phường Trường Thọ', 16000, 25000, 0, 0, @hub_td, 'Hub Thủ Đức',
+ @now - INTERVAL 55 MINUTE, 'Trực Hub Thủ Đức', 'QR-QA-ST-09B', 'READY', @now - INTERVAL 2 DAY, @now - INTERVAL 5 HOUR, @now - INTERVAL 4 HOUR, @now - INTERVAL 2 DAY, @now);
+INSERT INTO campaign_deposits (pre_order_id, amount, status, held_at, created_at, updated_at)
+VALUES (LAST_INSERT_ID(), 66000, 'HELD_IN_ESCROW', @now - INTERVAL 2 DAY, @now - INTERVAL 2 DAY, @now);
+
+-- ST-10: SHIPPER_ASSIGNED (hub_received_at != null, shipper_id = giaohang3, picked_up_at = null -> test điểm H chờ lấy hàng ở Hub trên map)
+INSERT INTO pre_orders
+ (code, campaign_id, buyer_id, source_registration_id, crate_size, crate_quantity, crate_weights, total_kg, unit_price, total_amount,
+  deposit_amount, remaining_amount, cod_reserved_amount, recipient_name, recipient_phone, shipping_address, shipping_latitude, shipping_longitude, fulfillment_method,
   delivery_ward, shipping_base_fee, shipping_fee, shipping_discount_amount, retry_count, hub_id, delivery_zone, shipper_id,
   hub_received_at, hub_received_by, qr_code, status, deposit_paid_at, packed_at, ready_at, created_at, updated_at)
 VALUES
 ('QA-ST-10', @qa_buyer, @buyer5, @reg_buyer, 'KG_10', 2, '10,10', 20, 22000, 440000,
- 153000, 357000, 'Đỗ Minh Khoa', '0911000005', '12 Đường số 7, Thủ Đức', 10.8620, 106.7760, 'DELIVERY',
- 'Phường Linh Trung', 15000, 70000, 0, 0, @hub_td, 'Hub Thủ Đức', @gh3,
+ 153000, 357000, 357000, 'Đỗ Minh Khoa (Khách 3)', '0911000005', '15 Lê Văn Việt, Hiệp Phú, Thủ Đức', 10.8442, 106.7945, 'DELIVERY',
+ 'Phường Hiệp Phú', 18000, 70000, 0, 0, @hub_td, 'Hub Thủ Đức', @gh3,
  @now - INTERVAL 1 HOUR, 'Trực Hub Thủ Đức', 'QR-QA-ST-10', 'READY', @now - INTERVAL 2 DAY, @now - INTERVAL 5 HOUR, @now - INTERVAL 4 HOUR, @now - INTERVAL 2 DAY, @now);
 INSERT INTO campaign_deposits (pre_order_id, amount, status, held_at, created_at, updated_at)
 VALUES (LAST_INSERT_ID(), 153000, 'HELD_IN_ESCROW', @now - INTERVAL 2 DAY, @now - INTERVAL 2 DAY, @now);
 
--- ST-11: OUT_FOR_DELIVERY (SHIPPING)
+-- ST-11: OUT_FOR_DELIVERY (SHIPPING) - Khách 1 của giaohang3 (giữ @buyer5 để buyer5 có đủ 15 trạng thái showcase)
 INSERT INTO pre_orders
  (code, campaign_id, buyer_id, source_registration_id, crate_size, crate_quantity, crate_weights, total_kg, unit_price, total_amount,
-  deposit_amount, remaining_amount, recipient_name, recipient_phone, shipping_address, shipping_latitude, shipping_longitude, fulfillment_method,
+  deposit_amount, remaining_amount, cod_reserved_amount, recipient_name, recipient_phone, shipping_address, shipping_latitude, shipping_longitude, fulfillment_method,
   delivery_ward, shipping_base_fee, shipping_fee, shipping_discount_amount, retry_count, hub_id, delivery_zone, shipper_id,
   hub_received_at, hub_received_by, picked_up_at, qr_code, status, deposit_paid_at, packed_at, ready_at, created_at, updated_at)
 VALUES
 ('QA-ST-11', @qa_buyer, @buyer5, @reg_buyer, 'KG_10', 2, '10,10', 20, 22000, 440000,
- 153000, 357000, 'Đỗ Minh Khoa', '0911000005', '12 Đường số 7, Thủ Đức', 10.8620, 106.7760, 'DELIVERY',
+ 153000, 357000, 357000, 'Đỗ Minh Khoa (Khách 1)', '0911000005', '48 Hoàng Diệu 2, Linh Trung, Thủ Đức', 10.8578, 106.7634, 'DELIVERY',
  'Phường Linh Trung', 15000, 70000, 0, 0, @hub_td, 'Hub Thủ Đức', @gh3,
  @now - INTERVAL 2 HOUR, 'Trực Hub Thủ Đức', @now - INTERVAL 20 MINUTE, 'QR-QA-ST-11', 'SHIPPING',
  @now - INTERVAL 2 DAY, @now - INTERVAL 5 HOUR, @now - INTERVAL 4 HOUR, @now - INTERVAL 2 DAY, @now);
 INSERT INTO campaign_deposits (pre_order_id, amount, status, held_at, created_at, updated_at)
 VALUES (LAST_INSERT_ID(), 153000, 'HELD_IN_ESCROW', @now - INTERVAL 2 DAY, @now - INTERVAL 2 DAY, @now);
+
+-- ST-11B: OUT_FOR_DELIVERY (SHIPPING) - Khách 2 của giaohang3 (test lộ trình gom nhiều điểm Khách 1 -> Khách 2 -> Khách 3)
+INSERT INTO pre_orders
+ (code, campaign_id, buyer_id, source_registration_id, crate_size, crate_quantity, crate_weights, total_kg, unit_price, total_amount,
+  deposit_amount, remaining_amount, cod_reserved_amount, recipient_name, recipient_phone, shipping_address, shipping_latitude, shipping_longitude, fulfillment_method,
+  delivery_ward, shipping_base_fee, shipping_fee, shipping_discount_amount, retry_count, hub_id, delivery_zone, shipper_id,
+  hub_received_at, hub_received_by, picked_up_at, qr_code, status, deposit_paid_at, packed_at, ready_at, created_at, updated_at)
+VALUES
+('QA-ST-11B', @qa_buyer, @buyer2, @reg_buyer, 'KG_10', 1, '10', 10, 22000, 220000,
+ 66000, 179000, 179000, 'Trần Thảo Vy (Khách 2)', '0911000002', '128 Kha Vạn Cân, Linh Tây, Thủ Đức', 10.8645, 106.7542, 'DELIVERY',
+ 'Phường Linh Tây', 17000, 25000, 0, 0, @hub_td, 'Hub Thủ Đức', @gh3,
+ @now - INTERVAL 2 HOUR, 'Trực Hub Thủ Đức', @now - INTERVAL 18 MINUTE, 'QR-QA-ST-11B', 'SHIPPING',
+ @now - INTERVAL 2 DAY, @now - INTERVAL 5 HOUR, @now - INTERVAL 4 HOUR, @now - INTERVAL 2 DAY, @now);
+INSERT INTO campaign_deposits (pre_order_id, amount, status, held_at, created_at, updated_at)
+VALUES (LAST_INSERT_ID(), 66000, 'HELD_IN_ESCROW', @now - INTERVAL 2 DAY, @now - INTERVAL 2 DAY, @now);
 
 -- ST-12: DELIVERED + Bị giảm thùng khi kiểm tại Hub (2/3 thùng, đã hoàn cọc dư -> hiện tab Hoàn tiền / Báo hư & timeline giảm thùng)
 INSERT INTO pre_orders
@@ -589,10 +628,18 @@ INSERT INTO user_notifications (user_id, notification_id, is_read, is_deleted) V
 (@shop1, @noti_shop, 0, 0),
 (@buyer5, @noti_buyer, 0, 0);
 
--- Đồng bộ lại số dư ký quỹ ví sàn
+-- Đồng bộ lại số dư ký quỹ ví sàn và ví shipper/tài xế QA để chạy lại script nhiều lần không bị kẹt cod_reserved
 UPDATE wallets
    SET frozen_balance = (SELECT COALESCE(SUM(amount), 0) FROM campaign_deposits WHERE status = 'HELD_IN_ESCROW')
  WHERE type = 'PLATFORM';
+
+UPDATE wallets w
+   SET w.cod_reserved = COALESCE((SELECT SUM(COALESCE(o.cod_reserved_amount, 0)) FROM orders o WHERE o.shipper_id = w.user_id AND o.status IN ('SHIPPING', 'PICKED_UP')), 0)
+                      + COALESCE((SELECT SUM(COALESCE(p.cod_reserved_amount, 0)) FROM pre_orders p WHERE p.shipper_id = w.user_id AND p.status IN ('READY', 'SHIPPING')), 0)
+                      + COALESCE((SELECT SUM(GREATEST(COALESCE(ht.deposit_amount, 0) - COALESCE(ht.deposit_released_amount, 0), 0)) FROM hub_trips ht WHERE ht.driver_id = w.user_id AND ht.deposit_released_at IS NULL AND ht.status IN ('IN_TRANSIT', 'DELIVERED')), 0),
+       w.total_balance = GREATEST(w.total_balance, 50000000),
+       w.update_at = @now
+ WHERE w.user_id IN (@gh1, @gh2, @gh3, @gh4, @tx1, @tx3, @tx8) AND w.type = 'SHIPPER';
 
 SET SQL_SAFE_UPDATES = @old_safe;
 

@@ -13,4 +13,6 @@ import java.util.List;
 public class PreOrderCrateRequest {
     /** Mọi thùng đã đóng của đơn (1..số thùng), thay cho lần trước */
     List<Integer> crates;
+    Double latitude;
+    Double longitude;
 }

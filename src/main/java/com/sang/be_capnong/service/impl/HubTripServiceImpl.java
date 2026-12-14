@@ -100,6 +100,14 @@ public class HubTripServiceImpl implements HubTripService {
     @lombok.experimental.NonFinal
     com.sang.be_capnong.service.campaign.HubTripTrackingService hubTripTrackingService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @lombok.experimental.NonFinal
+    com.sang.be_capnong.repository.WalletRepository walletRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @lombok.experimental.NonFinal
+    com.sang.be_capnong.service.GoogleMapService googleMapService;
+
     /** Phí dịch vụ trên cước xe ra hub: mặc định 0, tài xế nhận đủ cước theo bảng giá xe tải */
     @Value("${capnong.campaign.hubtrip.fee-rate:0}")
     @lombok.experimental.NonFinal
@@ -252,6 +260,7 @@ public class HubTripServiceImpl implements HubTripService {
 
             User effectiveDriver = chosen != null ? chosen : t.getDriver();
             if (effectiveDriver != null) {
+                com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(effectiveDriver);
                 requireCapacity(effectiveDriver, t.getTotalKg(), vehKg);
                 shipperTaskGuard.ensureCanAcceptHubTrip(effectiveDriver.getId(), effectivePickup, t.getTripId() > 0 ? t.getTripId() : null);
             }
@@ -264,7 +273,16 @@ public class HubTripServiceImpl implements HubTripService {
             if (driverChanged) {
                 User old = t.getDriver();
                 t.setDriver(chosen);
-                if (t.getStatus() != HubTripStatus.ARRIVED_AT_SITE) {
+                if (t.getStatus() == HubTripStatus.ARRIVED_AT_SITE) {
+                    // Đổi tài xế khi chuyến đã check-in tại điểm tập kết: đặt lại ACCEPTED & xoá trạng thái kiểm thùng cũ
+                    t.setStatus(HubTripStatus.ACCEPTED);
+                    t.setArrivedAtSiteAt(null);
+                    t.setLoadedBoxes(null);
+                    t.setShortageNote(null);
+                    t.setShortagePhotoUrl(null);
+                    t.setShortageReportedAt(null);
+                    t.setShortageResolution(null);
+                } else {
                     t.setStatus(HubTripStatus.ACCEPTED);
                 }
                 t.setAcceptedAt(now);
@@ -424,6 +442,11 @@ public class HubTripServiceImpl implements HubTripService {
         }
         shipperTaskGuard.ensureCanAcceptHubTrip(me.getId(), t.getPickupDate());
         requireCapacity(me, t.getTotalKg(), t.getVehicleKg());
+        if (walletRepository != null) {
+            walletRepository.findFirstByUser_IdAndType(me.getId(), "SHIPPER")
+                    .filter(w -> w.getTotalBalance() != null && w.getTotalBalance().signum() < 0)
+                    .ifPresent(w -> { throw new AppException(ErrorCode.WALLET_HAS_DEBT); });
+        }
         LocalDateTime now = LocalDateTime.now();
         t.setDriver(me);
         t.setStatus(HubTripStatus.ACCEPTED);
@@ -558,7 +581,7 @@ public class HubTripServiceImpl implements HubTripService {
     @Transactional
     public HubTripResponse reportShortage(int tripId, HubTripShortageRequest request) {
         HubTrip t = lockMine(tripId);
-        findDriver(currentUserId());
+        User driver = findDriver(currentUserId());
         if (t.getStatus() == HubTripStatus.ACCEPTED) throw new AppException(ErrorCode.HUB_TRIP_NOT_ARRIVED_SITE);
         if (t.getStatus() != HubTripStatus.ARRIVED_AT_SITE) throw new AppException(ErrorCode.HUB_TRIP_INVALID_STATUS);
         if (!t.isConfirmed()) throw new AppException(ErrorCode.HUB_TRIP_NOT_CONFIRMED);
@@ -569,6 +592,10 @@ public class HubTripServiceImpl implements HubTripService {
             throw new AppException(ErrorCode.CAMPAIGN_INVALID_DATA);
         }
         String photo = requirePhoto(request.getPhotoUrl());
+        Campaign camp = t.getCampaign();
+        validateTripGeofence(t, driver, request.getLatitude(), request.getLongitude(),
+                camp.getCollectionSiteLatitude(), camp.getCollectionSiteLongitude(),
+                camp.getCollectionSiteAddress() != null ? camp.getCollectionSiteAddress() : camp.getCollectionSiteName());
         List<HubTripBox> boxes = boxesOf(t);
         int missing = boxes.stream().mapToInt(b -> Math.max(0, b.getCrates() - b.getLoaded().size())).sum();
         if (missing <= 0) throw new AppException(ErrorCode.CAMPAIGN_INVALID_DATA);
@@ -954,7 +981,7 @@ public class HubTripServiceImpl implements HubTripService {
 
     /** Ảnh làm bằng chứng khi hàng thiếu / hư giữa điểm tập kết, xe và hub */
     private static String requirePhoto(String url) {
-        if (url == null || url.isBlank() || url.trim().length() > 500) throw new AppException(ErrorCode.HUB_PHOTO_REQUIRED);
+        if (!GeoUtils.isValidHttpUrl(url) || url.trim().length() > 500) throw new AppException(ErrorCode.HUB_PHOTO_REQUIRED);
         return url.trim();
     }
 
@@ -1292,15 +1319,31 @@ public class HubTripServiceImpl implements HubTripService {
 
     private void validateTripGeofence(HubTrip t, User driver, Double reqLat, Double reqLng,
             Double targetLat, Double targetLng, String targetAddress) {
-        if (targetLat == null || targetLng == null || geofenceRadiusMeters <= 0) {
+        if (geofenceRadiusMeters <= 0) {
+            return;
+        }
+        Double destLat = targetLat;
+        Double destLng = targetLng;
+        if ((destLat == null || destLng == null) && targetAddress != null && !targetAddress.isBlank() && googleMapService != null) {
+            try {
+                double[] coords = googleMapService.geocodeAddress(targetAddress);
+                if (coords != null && coords.length == 2 && GeoUtils.isValidCoordinate(coords[0], coords[1])) {
+                    destLat = coords[0];
+                    destLng = coords[1];
+                }
+            } catch (Exception e) {
+                log.warn("[Geofence] Geocode failed for HubTrip #{} address '{}': {}", t.getTripId(), targetAddress, e.getMessage());
+            }
+        }
+        if (!GeoUtils.isValidCoordinate(destLat, destLng)) {
             return;
         }
         Double shipperLat = reqLat;
         Double shipperLng = reqLng;
-        if (shipperLat != null && shipperLng != null && !isValidCoordinate(shipperLat, shipperLng)) {
+        if ((shipperLat != null || shipperLng != null) && !GeoUtils.isValidCoordinate(shipperLat, shipperLng)) {
             throw new AppException(ErrorCode.DELIVERY_LOCATION_REQUIRED);
         }
-        if (shipperLat == null || shipperLng == null) {
+        if (shipperLat == null) {
             LocalDateTime freshCutoff = LocalDateTime.now().minusMinutes(2);
             ShipperLocation loc = shipperLocationRepository.findTopByHubTrip_TripIdOrderByUpdatedAtDesc(t.getTripId())
                     .filter(l -> l.getShipper() != null && l.getShipper().getId() == driver.getId())
@@ -1308,15 +1351,15 @@ public class HubTripServiceImpl implements HubTripService {
                     .filter(l -> !Boolean.TRUE.equals(l.getGpsOff()))
                     .filter(l -> l.getUpdatedAt() != null && !l.getUpdatedAt().isBefore(freshCutoff))
                     .orElse(null);
-            if (loc != null && isValidCoordinate(loc.getLatitude(), loc.getLongitude())) {
+            if (loc != null && GeoUtils.isValidCoordinate(loc.getLatitude(), loc.getLongitude())) {
                 shipperLat = loc.getLatitude();
                 shipperLng = loc.getLongitude();
             }
         }
-        if (shipperLat == null || shipperLng == null) {
+        if (!GeoUtils.isValidCoordinate(shipperLat, shipperLng)) {
             throw new AppException(ErrorCode.DELIVERY_LOCATION_REQUIRED);
         }
-        double distanceMeters = GeoUtils.haversineMeters(shipperLat, shipperLng, targetLat, targetLng);
+        double distanceMeters = GeoUtils.haversineMeters(shipperLat, shipperLng, destLat, destLng);
         if (distanceMeters > geofenceRadiusMeters) {
             log.warn("[Geofence] HubTrip #{} blocked for driver #{}: {}m away from '{}' (allowed {}m)",
                     t.getTripId(), driver.getId(), Math.round(distanceMeters), targetAddress, Math.round(geofenceRadiusMeters));
