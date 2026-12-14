@@ -95,16 +95,21 @@ public class DamageClaimServiceImpl implements DamageClaimService {
                 .reason(reason == null || reason.isEmpty() ? null : (reason.length() > 500 ? reason.substring(0, 500) : reason))
                 .createdAt(LocalDateTime.now())
                 .build());
-        // Chỉ thông báo cho Admin tổng (Admin chiến dịch lẻ không có quyền xem đơn hoàn/báo hư)
+        // Thông báo cho Admin tổng và Admin Hub phụ trách đơn hàng (Admin chiến dịch lẻ vẫn không có quyền xem đơn hoàn/báo hư)
         java.util.LinkedHashMap<Integer, User> adminRecipients = new java.util.LinkedHashMap<>();
         userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", com.sang.be_capnong.enums.UserStatus.ACTIVE)
                 .stream()
                 .filter(a -> a.getManagedCampaign() == null)
                 .forEach(a -> adminRecipients.put(a.getId(), a));
+        if (p.getHub() != null) {
+            userRepository.findByRole_NameAndStatusAndManagedHub_HubId("ADMIN", com.sang.be_capnong.enums.UserStatus.ACTIVE, p.getHub().getHubId())
+                    .forEach(a -> adminRecipients.put(a.getId(), a));
+        }
         adminRecipients.values().forEach(a -> notify(a, "Báo hàng hư đơn chiến dịch",
                 "Đơn " + p.getCode() + " báo hư " + plain(c.getClaimedKg()) + " kg, kèm " + photos.size() + " ảnh"
-                        + (videoUrl != null ? " + 1 video" : "") + ". Vào quản trị khiếu nại chiến dịch \""
-                        + p.getCampaign().getTitle() + "\" để xem."));
+                        + (videoUrl != null ? " + 1 video" : "") + ". Vào quản trị khiếu nại"
+                        + (a.getManagedHub() != null ? " tại Hub " + a.getManagedHub().getName() : " chiến dịch \"" + p.getCampaign().getTitle() + "\"")
+                        + " để xem và xử lý."));
         return toResponse(c);
     }
 
@@ -128,18 +133,27 @@ public class DamageClaimServiceImpl implements DamageClaimService {
     @Override
     @Transactional(readOnly = true)
     public List<DamageClaimResponse> allClaims() {
-        adminScopeService.requireSystemAdmin();
+        AdminScopeService.AdminScopeType scope = adminScopeService.currentScope();
+        if (scope == AdminScopeService.AdminScopeType.CAMPAIGN_ADMIN) {
+            throw new AppException(ErrorCode.CAMPAIGN_ACTION_ADMIN_ONLY);
+        }
+        if (scope == AdminScopeService.AdminScopeType.HUB_ADMIN) {
+            int hubId = adminScopeService.currentManagedHubId()
+                    .orElseThrow(() -> new AppException(ErrorCode.HUB_ACCESS_DENIED));
+            return claimRepository.findByPreOrder_Hub_HubIdOrderByCreatedAtDesc(hubId)
+                    .stream().map(this::toResponse).toList();
+        }
         return claimRepository.findAll(org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "createdAt"))
                 .stream().map(this::toResponse).toList();
     }
 
-    /** Admin duyệt: sàn trả tiền phần hư từ ví sàn vào ví người mua */
+    /** Admin tổng hoặc Admin Hub phụ trách đơn duyệt: sàn trả tiền phần hư từ ví sàn vào ví người mua */
     @Override
     @Transactional
     public DamageClaimResponse approve(int claimId, DamageClaimReviewRequest request) {
-        adminScopeService.requireSystemAdmin();
         PreOrderDamageClaim c = pending(claimId);
         PreOrder p = c.getPreOrder();
+        requireCanReviewClaim(p);
         BigDecimal kg = request != null && request.getApprovedKg() != null ? request.getApprovedKg() : c.getClaimedKg();
         if (kg.signum() <= 0 || kg.compareTo(c.getClaimedKg()) > 0) {
             throw new AppException(ErrorCode.DAMAGE_CLAIM_INVALID);
@@ -160,17 +174,32 @@ public class DamageClaimServiceImpl implements DamageClaimService {
     @Override
     @Transactional
     public DamageClaimResponse reject(int claimId, DamageClaimReviewRequest request) {
-        adminScopeService.requireSystemAdmin();
         if (request == null || request.getNote() == null || request.getNote().isBlank()) {
             throw new AppException(ErrorCode.DAMAGE_CLAIM_NOTE_REQUIRED);
         }
         PreOrderDamageClaim c = pending(claimId);
+        requireCanReviewClaim(c.getPreOrder());
         c.setStatus(DamageClaimStatus.REJECTED);
         review(c, request);
         notify(c.getPreOrder().getBuyer(), "Báo hàng hư bị từ chối",
                 "Yêu cầu báo hư đơn " + c.getPreOrder().getCode() + " bị từ chối: " + c.getAdminNote()
                         + ". Nếu còn trong hạn, bạn có thể gửi lại với ảnh rõ hơn.");
         return toResponse(c);
+    }
+
+    /** Cho phép Admin tổng và Admin Hub (đúng hub của đơn hàng) xử lý khiếu nại hàng hư; chặn Admin chiến dịch lẻ */
+    private void requireCanReviewClaim(PreOrder p) {
+        AdminScopeService.AdminScopeType scope = adminScopeService.currentScope();
+        if (scope == AdminScopeService.AdminScopeType.CAMPAIGN_ADMIN) {
+            throw new AppException(ErrorCode.CAMPAIGN_ACTION_ADMIN_ONLY);
+        }
+        if (scope == AdminScopeService.AdminScopeType.HUB_ADMIN) {
+            int managedHubId = adminScopeService.currentManagedHubId()
+                    .orElseThrow(() -> new AppException(ErrorCode.HUB_ACCESS_DENIED));
+            if (p == null || p.getHub() == null || !Integer.valueOf(managedHubId).equals(p.getHub().getHubId())) {
+                throw new AppException(ErrorCode.HUB_ACCESS_DENIED);
+            }
+        }
     }
 
     private PreOrderDamageClaim pending(int claimId) {
@@ -200,6 +229,8 @@ public class DamageClaimServiceImpl implements DamageClaimService {
                 .preOrderCode(p.getCode())
                 .campaignId(p.getCampaign().getCampaignId())
                 .campaignTitle(p.getCampaign().getTitle())
+                .hubId(p.getHub() != null ? p.getHub().getHubId() : null)
+                .hubName(p.getHub() != null ? p.getHub().getName() : null)
                 .buyerName(p.getRecipientName() != null ? p.getRecipientName() : p.getBuyer().getFullName())
                 .buyerPhone(p.getRecipientPhone())
                 .orderKg(p.getTotalKg())

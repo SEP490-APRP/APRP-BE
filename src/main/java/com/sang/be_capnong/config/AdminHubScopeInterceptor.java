@@ -28,7 +28,8 @@ public class AdminHubScopeInterceptor implements HandlerInterceptor {
     static final Pattern HUB_INCOMING_TRIPS_GET = Pattern.compile("^/admin/hubs/\\d+/incoming-trips$");
     static final Pattern HUB_TRIP_TRACKING_GET = Pattern.compile("^/admin/hub-trips/\\d+/tracking$");
     static final Pattern HUB_ORDERS_RECEIVE = Pattern.compile("^/admin/hubs/\\d+/orders/receive$");
-    static final Pattern HUB_ORDER_ISSUE = Pattern.compile("^/admin/hubs/\\d+/orders/\\d+/(issue|confirm-issue|clear-issue|confirm-return)$");
+    static final Pattern HUB_ORDER_ISSUE = Pattern.compile("^/admin/hubs/\\d+/orders/\\d+/(issue|confirm-issue|clear-issue|confirm-return|reject-return)$");
+    static final Pattern HUB_DAMAGE_CLAIM_REVIEW = Pattern.compile("^/admin/campaigns/damage-claims/\\d+/(approve|reject)$");
 
     // Campaign Admin allow-list patterns (Option B: full operational control on assigned campaign;
     // strictly blocks create, cancel, view/approve/reject damage claims, home banners, proposals, hubs write, finance)
@@ -117,8 +118,9 @@ public class AdminHubScopeInterceptor implements HandlerInterceptor {
         if (isAllowedCommonSubAdmin(method, path)) {
             return true;
         }
-        // Điểm trung chuyển (Hub): chỉ được xem hub của mình và thao tác nhận hàng / báo sự cố / theo dõi xe tới hub
+        // Điểm trung chuyển (Hub): chỉ được xem hub của mình và thao tác nhận hàng / báo sự cố / theo dõi xe tới hub / duyệt đơn hoàn hàng hư của hub mình
         if ("GET".equalsIgnoreCase(method) && ("/admin/hubs".equals(path)
+                || "/admin/campaigns/damage-claims".equals(path)
                 || HUB_ORDERS_GET.matcher(path).matches()
                 || HUB_INCOMING_TRIPS_GET.matcher(path).matches()
                 || HUB_TRIP_TRACKING_GET.matcher(path).matches())) {
@@ -126,6 +128,9 @@ public class AdminHubScopeInterceptor implements HandlerInterceptor {
         }
         if ("PUT".equalsIgnoreCase(method)
                 && (HUB_ORDERS_RECEIVE.matcher(path).matches() || HUB_ORDER_ISSUE.matcher(path).matches())) {
+            return true;
+        }
+        if ("POST".equalsIgnoreCase(method) && HUB_DAMAGE_CLAIM_REVIEW.matcher(path).matches()) {
             return true;
         }
         return false;
