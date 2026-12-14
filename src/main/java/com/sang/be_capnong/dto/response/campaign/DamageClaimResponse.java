@@ -18,6 +18,8 @@ public class DamageClaimResponse {
     String preOrderCode;
     Integer campaignId;
     String campaignTitle;
+    Integer hubId;
+    String hubName;
     String buyerName;
     String buyerPhone;
     BigDecimal orderKg;

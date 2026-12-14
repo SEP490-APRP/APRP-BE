@@ -98,6 +98,18 @@ public class AdminDeliveryHubController {
                 .result(campaignService.confirmFailedReturnAtHub(id, preOrderId)).build();
     }
 
+    @Operation(summary = "Hub từ chối xác nhận nhận lại hàng hoàn (yêu cầu shipper kiểm tra/bàn giao lại)")
+    @PutMapping("/{id}/orders/{preOrderId}/reject-return")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<com.sang.be_capnong.dto.response.campaign.PreOrderResponse> rejectFailedReturn(
+            @PathVariable int id,
+            @PathVariable int preOrderId,
+            @RequestBody(required = false) java.util.Map<String, String> body) {
+        String note = body != null ? body.getOrDefault("note", body.get("reason")) : null;
+        return ApiResponse.<com.sang.be_capnong.dto.response.campaign.PreOrderResponse>builder()
+                .result(campaignService.rejectFailedReturnAtHub(id, preOrderId, note)).build();
+    }
+
     @Operation(summary = "Thêm hub")
     @PostMapping("")
     @PreAuthorize("hasRole('ADMIN')")

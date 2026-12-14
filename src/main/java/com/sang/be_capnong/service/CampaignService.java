@@ -177,8 +177,14 @@ public interface CampaignService {
     /** Hủy báo thiếu/hư để đưa đơn về trạng thái bình thường */
     PreOrderResponse clearHubIssue(int hubId, int preOrderId);
 
+    /** Shipper tới Hub (đạt GPS <= 500m) bấm Đã hoàn hàng, chờ Admin Hub xác nhận/từ chối */
+    PreOrderResponse handoverFailedReturn(int preOrderId, com.sang.be_capnong.dto.request.campaign.PreOrderDeliveryRequest request);
+
     /** Hub xác nhận đã nhận lại hàng hoàn từ shipper giao thất bại do hàng hỏng/có vấn đề */
     PreOrderResponse confirmFailedReturnAtHub(int hubId, int preOrderId);
+
+    /** Hub từ chối xác nhận hàng hoàn (yêu cầu shipper kiểm tra/bàn giao lại) */
+    PreOrderResponse rejectFailedReturnAtHub(int hubId, int preOrderId, String note);
 
     /** Admin chiến dịch xác nhận đã nhận lại hàng hoàn tại điểm tập kết (đơn giao thẳng không qua Hub) */
     PreOrderResponse confirmFailedReturnAtSite(int campaignId, int preOrderId);

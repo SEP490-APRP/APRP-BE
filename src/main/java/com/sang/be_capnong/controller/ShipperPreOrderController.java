@@ -92,4 +92,11 @@ public class ShipperPreOrderController {
     public ApiResponse<PreOrderResponse> fail(@PathVariable int id, @RequestBody(required = false) PreOrderDeliveryRequest request) {
         return ApiResponse.<PreOrderResponse>builder().result(campaignService.failPreOrder(id, request)).build();
     }
+
+    @Operation(summary = "Shipper tới Hub (kiểm tra GPS <= 500m) xác nhận đã hoàn hàng về Hub")
+    @PutMapping("/{id}/return-handover")
+    @PreAuthorize("hasRole('SHIPPER')")
+    public ApiResponse<PreOrderResponse> handoverReturn(@PathVariable int id, @RequestBody(required = false) PreOrderDeliveryRequest request) {
+        return ApiResponse.<PreOrderResponse>builder().result(campaignService.handoverFailedReturn(id, request)).build();
+    }
 }

@@ -19,6 +19,8 @@ public interface PreOrderDamageClaimRepository extends JpaRepository<PreOrderDam
 
     List<PreOrderDamageClaim> findByPreOrder_Campaign_CampaignIdOrderByCreatedAtDesc(int campaignId);
 
+    List<PreOrderDamageClaim> findByPreOrder_Hub_HubIdOrderByCreatedAtDesc(int hubId);
+
     boolean existsByPreOrder_PreOrderIdAndStatus(int preOrderId, DamageClaimStatus status);
 
     long countByPreOrder_Campaign_CampaignIdAndStatus(int campaignId, DamageClaimStatus status);

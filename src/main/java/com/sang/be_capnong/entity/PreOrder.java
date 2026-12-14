@@ -148,6 +148,10 @@ public class PreOrder {
 
     /** Shipper giao thất bại do hàng hỏng/có vấn đề -> bắt buộc hoàn hàng về Hub */
     Boolean returnToHubRequired;
+    /** Thời điểm shipper tới Hub (đạt GPS) và bấm Đã hoàn hàng */
+    LocalDateTime returnHandedOverAt;
+    @Column(length = 500)
+    String returnRejectedNote;
     LocalDateTime returnedToHubAt;
     String returnedToHubBy;
 

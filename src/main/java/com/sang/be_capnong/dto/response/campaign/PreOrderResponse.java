@@ -106,6 +106,8 @@ public class PreOrderResponse {
     String podImageUrl;
     String failReason;
     Boolean returnToHubRequired;
+    LocalDateTime returnHandedOverAt;
+    String returnRejectedNote;
     LocalDateTime returnedToHubAt;
     String returnedToHubBy;
     String cancelReason;
