@@ -792,7 +792,7 @@ public class WalletServiceImpl implements WalletService {
         }
         amount = money(amount);
         User me = currentUser();
-        if (!hasRole(me, "SHIPPER") && !hasRole(me, "SHOP")) {
+        if (!hasRole(me, "SHIPPER") && !hasRole(me, "SHOP") && !hasRole(me, "BUYER")) {
             throw new AppException(ErrorCode.UNAUTHORIZED);
         }
         Wallet wallet = walletRepository.findById(getMyWallet().getWalletId())

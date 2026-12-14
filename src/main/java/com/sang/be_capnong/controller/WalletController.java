@@ -55,9 +55,9 @@ public class WalletController {
     }
 
     @Operation(summary = "Nạp tiền vào ví qua PayOS",
-            description = "[SHIPPER, SHOP] Tạo link PayOS. Shipper cần số dư khả dụng >= tiền COD mới nhận được đơn COD (ký quỹ).")
+            description = "[SHIPPER, SHOP, BUYER] Tạo link PayOS. Shipper ký quỹ COD, Shop/Buyer nạp tiền dùng trên sàn.")
     @PostMapping("/topups")
-    @PreAuthorize("hasAnyRole('SHIPPER', 'SHOP')")
+    @PreAuthorize("hasAnyRole('SHIPPER', 'SHOP', 'BUYER')")
     public ApiResponse<com.sang.be_capnong.dto.response.wallet.WalletTopupResponse> createTopup(
             @RequestBody com.sang.be_capnong.dto.request.wallet.WalletTopupCreateRequest request) {
         return ApiResponse.<com.sang.be_capnong.dto.response.wallet.WalletTopupResponse>builder()
@@ -66,7 +66,7 @@ public class WalletController {
 
     @Operation(summary = "Lịch sử nạp ví của tôi (20 lệnh gần nhất)")
     @GetMapping("/topups/me")
-    @PreAuthorize("hasAnyRole('SHIPPER', 'SHOP')")
+    @PreAuthorize("hasAnyRole('SHIPPER', 'SHOP', 'BUYER')")
     public ApiResponse<java.util.List<com.sang.be_capnong.dto.response.wallet.WalletTopupResponse>> getMyTopups() {
         return ApiResponse.<java.util.List<com.sang.be_capnong.dto.response.wallet.WalletTopupResponse>>builder()
                 .result(walletService.getMyTopups()).build();
@@ -75,7 +75,7 @@ public class WalletController {
     @Operation(summary = "Kiểm tra lệnh nạp sau khi quay lại từ PayOS",
             description = "Hỏi PayOS; nếu đã trả thì cộng ví ngay (không cần chờ webhook). Gọi nhiều lần an toàn.")
     @PostMapping("/topups/{orderCode}/confirm")
-    @PreAuthorize("hasAnyRole('SHIPPER', 'SHOP', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('SHIPPER', 'SHOP', 'BUYER', 'ADMIN')")
     public ApiResponse<com.sang.be_capnong.dto.response.wallet.WalletTopupResponse> confirmTopup(@PathVariable String orderCode) {
         return ApiResponse.<com.sang.be_capnong.dto.response.wallet.WalletTopupResponse>builder()
                 .result(walletService.confirmTopup(orderCode)).build();
