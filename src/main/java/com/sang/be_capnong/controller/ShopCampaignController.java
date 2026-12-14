@@ -44,4 +44,16 @@ public class ShopCampaignController {
     public ApiResponse<List<FarmRegistrationResponse>> myRegistrations() {
         return ApiResponse.<List<FarmRegistrationResponse>>builder().result(campaignService.getMyRegistrations()).build();
     }
+
+    @Operation(summary = "Nhà vườn ký hợp đồng điện tử (Bên B) để chốt lô hàng tham gia chiến dịch")
+    @PutMapping("/registrations/{registrationId}/sign")
+    @PreAuthorize("hasRole('SHOP')")
+    public ApiResponse<FarmRegistrationResponse> signContract(
+            @PathVariable int registrationId,
+            @RequestBody java.util.Map<String, String> body) {
+        String signature = body != null ? body.get("signature") : null;
+        return ApiResponse.<FarmRegistrationResponse>builder()
+                .result(campaignService.signRegistrationContract(registrationId, signature))
+                .build();
+    }
 }

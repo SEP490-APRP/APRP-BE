@@ -60,6 +60,16 @@ public class CampaignFarmRegistration {
 
     LocalDateTime reviewedAt;
 
+    @Column(columnDefinition = "LONGTEXT")
+    String adminSignature;
+
+    LocalDateTime adminSignedAt;
+
+    @Column(columnDefinition = "LONGTEXT")
+    String shopSignature;
+
+    LocalDateTime shopSignedAt;
+
     // ── Thông tin sản phẩm nhà vườn khai khi đăng ký ──
 
     /** Sản phẩm có sẵn trong gian hàng (tuỳ chọn); null nếu nhà vườn nhập tên mới */

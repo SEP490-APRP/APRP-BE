@@ -301,6 +301,10 @@ public class CampaignServiceImpl implements CampaignService {
         if (decision == FarmRegistrationStatus.APPROVED) {
             // Giá thu mua cố định theo giá admin đăng trong bài chiến dịch, không thương lượng
             r.setAgreedPricePerKg(c.getRescuePricePerKg().setScale(2, RoundingMode.HALF_UP));
+            if (request != null && !isBlank(request.getAdminSignature())) {
+                r.setAdminSignature(request.getAdminSignature().trim());
+                r.setAdminSignedAt(LocalDateTime.now());
+            }
             if (topUp) {
                 // Lô bổ sung chỉ được chia đúng phần còn thiếu, không hơn
                 BigDecimal need = topUpRemaining(c);
@@ -779,7 +783,9 @@ public class CampaignServiceImpl implements CampaignService {
         if (!site.equals(oldSite)) changes.add("điểm tập kết " + nvl(c.getCollectionSiteName(), "") + " " + nvl(c.getCollectionSiteAddress(), ""));
         if (changes.isEmpty()) return;
         for (CampaignFarmRegistration r : registrationRepository.findByCampaign_CampaignIdOrderByCreatedAtAsc(c.getCampaignId())) {
-            if (r.getStatus() != FarmRegistrationStatus.PENDING && r.getStatus() != FarmRegistrationStatus.APPROVED) continue;
+            if (r.getStatus() != FarmRegistrationStatus.PENDING
+                    && r.getStatus() != FarmRegistrationStatus.AWAITING_SIGNATURE
+                    && r.getStatus() != FarmRegistrationStatus.APPROVED) continue;
             String priceNote = "";
             if (priceChanged) {
                 BigDecimal price = c.getRescuePricePerKg().setScale(2, RoundingMode.HALF_UP);
@@ -1336,6 +1342,7 @@ public class CampaignServiceImpl implements CampaignService {
             throw new AppException(ErrorCode.CAMPAIGN_SHELF_LIFE_TOO_SHORT);
         }
         LocalDateTime now = LocalDateTime.now();
+        String shopSig = !isBlank(request.getShopSignature()) ? request.getShopSignature().trim() : null;
         CampaignFarmRegistration r = registrationRepository.save(CampaignFarmRegistration.builder()
                 .campaign(c)
                 .shop(shop)
@@ -1347,6 +1354,8 @@ public class CampaignServiceImpl implements CampaignService {
                 .proposedPricePerKg(c.getRescuePricePerKg().setScale(2, RoundingMode.HALF_UP))
                 .priceCommitted(true)
                 .shelfLifeTier(request.getShelfLifeTier())
+                .shopSignature(shopSig)
+                .shopSignedAt(shopSig != null ? now : null)
                 .status(FarmRegistrationStatus.PENDING)
                 .createdAt(now)
                 .updatedAt(now)
@@ -1595,6 +1604,43 @@ public class CampaignServiceImpl implements CampaignService {
     public List<FarmRegistrationResponse> getMyRegistrations() {
         return registrationRepository.findMineWithExistingCampaign(currentUser().getId()).stream()
                 .map(this::toRegistrationResponse).toList();
+    }
+
+    @Override
+    @Transactional
+    public FarmRegistrationResponse signRegistrationContract(int registrationId, String signature) {
+        if (isBlank(signature)) {
+            throw new AppException(ErrorCode.CAMPAIGN_INVALID_DATA);
+        }
+        User me = currentUser();
+        CampaignFarmRegistration r = findRegistration(registrationId);
+        if (r.getShop() == null || r.getShop().getId() != me.getId()) {
+            throw new AppException(ErrorCode.CAMPAIGN_ACTION_ADMIN_ONLY);
+        }
+        if (r.getStatus() != FarmRegistrationStatus.AWAITING_SIGNATURE
+                && !(r.getStatus() == FarmRegistrationStatus.APPROVED && isBlank(r.getShopSignature()))) {
+            throw new AppException(ErrorCode.CAMPAIGN_INVALID_STATUS);
+        }
+        LocalDateTime now = LocalDateTime.now();
+        r.setShopSignature(signature.trim());
+        r.setShopSignedAt(now);
+        r.setPriceCommitted(Boolean.TRUE);
+        if (r.getStatus() == FarmRegistrationStatus.AWAITING_SIGNATURE) {
+            r.setStatus(FarmRegistrationStatus.APPROVED);
+        }
+        if (r.getReviewedAt() == null) {
+            r.setReviewedAt(now);
+        }
+        r.setUpdatedAt(now);
+        registrationRepository.save(r);
+
+        Campaign c = r.getCampaign();
+        notifyAdmins("Nhà vườn đã ký hợp đồng điện tử",
+                nvl(me.getShopName(), me.getFullName()) + " đã ký hợp đồng điện tử cho lô "
+                        + plain(r.getSurplusVolumeKg()) + " kg (" + nvl(r.getProductName(), c.getTitle())
+                        + ") trong chiến dịch \"" + c.getTitle() + "\".",
+                c.getCampaignId());
+        return toRegistrationResponse(r);
     }
 
     // ═════════════════════════════ CHIA ĐƠN GIAO ═════════════════════════════
@@ -3178,7 +3224,9 @@ public class CampaignServiceImpl implements CampaignService {
         }
         // Mọi lô đang chờ duyệt / đã duyệt chuyển sang "Đã huỷ theo chiến dịch" và báo cho shop
         for (CampaignFarmRegistration r : registrationRepository.findByCampaign_CampaignIdOrderByCreatedAtAsc(c.getCampaignId())) {
-            if (r.getStatus() != FarmRegistrationStatus.APPROVED && r.getStatus() != FarmRegistrationStatus.PENDING) continue;
+            if (r.getStatus() != FarmRegistrationStatus.APPROVED
+                    && r.getStatus() != FarmRegistrationStatus.PENDING
+                    && r.getStatus() != FarmRegistrationStatus.AWAITING_SIGNATURE) continue;
             boolean wasApproved = r.getStatus() == FarmRegistrationStatus.APPROVED;
             r.setStatus(FarmRegistrationStatus.CANCELLED);
             r.setReviewNote("Chiến dịch bị huỷ: " + reason);
@@ -3767,7 +3815,7 @@ public class CampaignServiceImpl implements CampaignService {
                 .campaignCutoffAt(c.getCutoffAt())
                 .collectionSiteName(c.getCollectionSiteName())
                 .collectionSiteAddress(c.getCollectionSiteAddress())
-                .deliveryDate(c.getDeliveryDate())
+                .deliveryDate(c.getDeliveryDate() != null ? c.getDeliveryDate() : c.getStartDate())
                 .shopId(s.getId())
                 .shopName(nvl(s.getShopName(), s.getFullName()))
                 .shopPhone(s.getPhoneNumber())
@@ -3787,6 +3835,10 @@ public class CampaignServiceImpl implements CampaignService {
                 .status(r.getStatus().name())
                 .reviewNote(r.getReviewNote())
                 .reviewedAt(r.getReviewedAt())
+                .adminSignature(r.getAdminSignature())
+                .adminSignedAt(r.getAdminSignedAt())
+                .shopSignature(r.getShopSignature())
+                .shopSignedAt(r.getShopSignedAt())
                 .allocatedVolumeKg(r.getAllocatedVolumeKg())
                 .receivedWeightKg(r.getReceivedWeightKg())
                 .rejectedWeightKg(r.getRejectedWeightKg())
@@ -3794,6 +3846,7 @@ public class CampaignServiceImpl implements CampaignService {
                 .countedWeightKg(r.getIntakeAt() != null ? countedKg(r) : null)
                 .shortfallKg(r.getIntakeAt() != null && r.getAllocatedVolumeKg() != null
                         ? r.getAllocatedVolumeKg().subtract(countedKg(r)).max(BigDecimal.ZERO) : null)
+                .supplementKg(r.getSupplementKg())
                 .qualityPassed(r.getQualityPassed())
                 .intakePhotoUrls(r.getIntakePhotoUrls() == null || r.getIntakePhotoUrls().isBlank()
                         ? List.of() : Arrays.asList(r.getIntakePhotoUrls().split(",")))
