@@ -110,6 +110,7 @@ public class SecurityConfig {
             "/reviews/shop/{id:[0-9]+}",
             "/reviews/shop/{id:[0-9]+}/**",
             "/reviews/mystery-box/**",
+            "/users/shops/{shopId:[0-9]+}/public",
             "/campaigns",
             "/campaigns/home-banners",
             "/campaigns/{id:[0-9]+}",
