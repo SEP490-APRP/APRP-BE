@@ -119,7 +119,11 @@ public class SecurityConfig {
             "/trace/*",
 
             // Phân giải link tiếp thị liên kết (Referral Link Resolve)
-            "/referrals/resolve/**"
+            "/referrals/resolve/**",
+
+            // Cấu hình Chatbot theo vai trò (Guest nhận cấu hình GUEST, user đăng nhập nhận theo role)
+            "/chatbot/config",
+            "/api/v1/chatbot/config"
     };
 
     @Autowired

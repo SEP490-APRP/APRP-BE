@@ -11,6 +11,7 @@ import com.sang.be_capnong.entity.*;
 import com.sang.be_capnong.enums.AiAccountActionType;
 import com.sang.be_capnong.enums.AiItemType;
 import com.sang.be_capnong.enums.AiResponseType;
+import com.sang.be_capnong.enums.ChatbotPersona;
 import com.sang.be_capnong.enums.OrderStatus;
 import com.sang.be_capnong.enums.ReturnStatus;
 import com.sang.be_capnong.enums.WalletStatus;
@@ -26,11 +27,15 @@ import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -69,6 +74,28 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
     WalletTransactionRepository walletTransactionRepository;
     ReturnRequestRepository returnRequestRepository;
     ReturnRequestMapper returnRequestMapper;
+    UserBankAccountRepository userBankAccountRepository;
+    UserHealthConditionRepository userHealthConditionRepository;
+    BuildPlanRepository buildPlanRepository;
+
+    @lombok.experimental.NonFinal
+    TransactionTemplate readOnlyTxTemplate;
+
+    @Autowired(required = false)
+    void setTransactionManager(PlatformTransactionManager transactionManager) {
+        if (transactionManager != null) {
+            TransactionTemplate tpl = new TransactionTemplate(transactionManager);
+            tpl.setReadOnly(true);
+            this.readOnlyTxTemplate = tpl;
+        }
+    }
+
+    private <T> T inReadOnlyTx(java.util.function.Supplier<T> supplier) {
+        if (readOnlyTxTemplate == null) {
+            return supplier.get();
+        }
+        return readOnlyTxTemplate.execute(status -> supplier.get());
+    }
 
     /** Cùng điều kiện với OrderServiceImpl.resolveProductPrice: giảm giá chỉ có hiệu lực trong khoảng ngày khuyến mãi. */
     private boolean isOnSale(Product p) {
@@ -92,10 +119,14 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
     private List<String> allergensOf(Integer userId) {
         if (userId == null) return List.of();
         try {
-            return userAllergyRepository.findByBuyer_Id(userId).stream()
+            List<String> scalarNames = userAllergyRepository.findAllergenNamesByBuyerId(userId);
+            if (scalarNames != null && !scalarNames.isEmpty()) {
+                return scalarNames;
+            }
+            return inReadOnlyTx(() -> userAllergyRepository.findByBuyer_Id(userId).stream()
                     .filter(ua -> ua.getAllergen() != null && ua.getAllergen().getName() != null)
                     .map(ua -> ua.getAllergen().getName())
-                    .toList();
+                    .toList());
         } catch (Exception e) {
             log.warn("Could not load allergies of user {}: {}", userId, e.getMessage());
             return List.of();
@@ -129,6 +160,7 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<ChatbotMessageResponse.ItemOptionDto> searchItems(String keyword, AiItemType preferredType) {
         List<ChatbotMessageResponse.ItemOptionDto> results = new ArrayList<>();
         String cleaned = (keyword != null) ? GeminiChatbotAiClient.cleanSearchKeyword(keyword) : "";
@@ -278,7 +310,7 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
         List<ChatbotMessageResponse.ItemOptionDto> options = new ArrayList<>();
 
         for (AiDetectedIntent.ItemBuyCommand command : commands) {
-            List<ChatbotMessageResponse.ItemOptionDto> matches = searchItems(command.getName(), intent.getItemType());
+            List<ChatbotMessageResponse.ItemOptionDto> matches = inReadOnlyTx(() -> searchItems(command.getName(), intent.getItemType()));
             if (matches.isEmpty()) {
                 notFound.add(command.getName());
                 continue;
@@ -311,7 +343,7 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
         }
 
         if (added.isEmpty() && options.isEmpty() && notes.isEmpty()) {
-            List<ChatbotMessageResponse.ItemOptionDto> suggestions = searchItems(null, AiItemType.PRODUCT);
+            List<ChatbotMessageResponse.ItemOptionDto> suggestions = inReadOnlyTx(() -> searchItems(null, AiItemType.PRODUCT));
             String names = String.join(", ", notFound);
             if (suggestions.isEmpty()) {
                 return ChatbotMessageResponse.text("Rất tiếc, CapNong hiện chưa tìm thấy món '" + names + "' hoặc sản phẩm đang tạm hết hàng.");
@@ -383,15 +415,28 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
         }
 
         int qty = (quantity != null && quantity > 0) ? quantity : 1;
-        ChatbotMessageResponse.ItemOptionDto itemDto = null;
+        ChatbotMessageResponse.ItemOptionDto itemDto = inReadOnlyTx(() -> lookupItemOption(itemId, itemType));
 
+        if (itemDto == null) {
+            return ChatbotMessageResponse.error(switch (itemType) {
+                case PRODUCT -> "Sản phẩm không tồn tại hoặc đã ngừng kinh doanh.";
+                case MYSTERY_BOX -> "Hộp bí ẩn không tồn tại hoặc đã bán hết.";
+                case BUILD_COMBO, COMBO -> "Gói combo không tồn tại hoặc đã ngừng kinh doanh.";
+                default -> "Không tìm thấy thông tin sản phẩm đã chọn.";
+            });
+        }
+
+        return executeAddToCart(itemDto, qty);
+    }
+
+    private ChatbotMessageResponse.ItemOptionDto lookupItemOption(Integer itemId, AiItemType itemType) {
         if (itemType == AiItemType.PRODUCT) {
             Product p = productRepository.findById(itemId).orElse(null);
             if (p == null) {
-                return ChatbotMessageResponse.error("Sản phẩm không tồn tại hoặc đã ngừng kinh doanh.");
+                return null;
             }
             String img = (p.getImages() != null && !p.getImages().isEmpty()) ? p.getImages().get(0).getImageUrl() : null;
-            itemDto = ChatbotMessageResponse.ItemOptionDto.builder()
+            return ChatbotMessageResponse.ItemOptionDto.builder()
                     .itemType(AiItemType.PRODUCT)
                     .itemId(p.getProductId())
                     .name(p.getProductName())
@@ -404,11 +449,11 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
         } else if (itemType == AiItemType.MYSTERY_BOX) {
             MysteryBox mb = mysteryBoxRepository.findById(itemId).orElse(null);
             if (mb == null) {
-                return ChatbotMessageResponse.error("Hộp bí ẩn không tồn tại hoặc đã bán hết.");
+                return null;
             }
             int remaining = (mb.getTotalQuantity() != null ? mb.getTotalQuantity() : 0)
                     - (mb.getSoldQuantity() != null ? mb.getSoldQuantity() : 0);
-            itemDto = ChatbotMessageResponse.ItemOptionDto.builder()
+            return ChatbotMessageResponse.ItemOptionDto.builder()
                     .itemType(AiItemType.MYSTERY_BOX)
                     .itemId(mb.getMysteryId())
                     .name(mb.getBoxType())
@@ -421,11 +466,11 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
         } else if (itemType == AiItemType.BUILD_COMBO || itemType == AiItemType.COMBO) {
             BuildCombo bc = buildComboRepository.findById(itemId).orElse(null);
             if (bc == null) {
-                return ChatbotMessageResponse.error("Gói combo không tồn tại hoặc đã ngừng kinh doanh.");
+                return null;
             }
             int remaining = (bc.getTotalQuantity() != null ? bc.getTotalQuantity() : 0)
                     - (bc.getSoldQuantity() != null ? bc.getSoldQuantity() : 0);
-            itemDto = ChatbotMessageResponse.ItemOptionDto.builder()
+            return ChatbotMessageResponse.ItemOptionDto.builder()
                     .itemType(AiItemType.BUILD_COMBO)
                     .itemId(bc.getComboId())
                     .name(bc.getComboName())
@@ -437,12 +482,7 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
                     .description(bc.getDescription())
                     .build();
         }
-
-        if (itemDto == null) {
-            return ChatbotMessageResponse.error("Không tìm thấy thông tin sản phẩm đã chọn.");
-        }
-
-        return executeAddToCart(itemDto, qty);
+        return null;
     }
 
     /** @return null khi thêm thành công, ngược lại là lý do để hiện cho khách. */
@@ -574,6 +614,19 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             return ChatbotMessageResponse.text("Tôi có thể giúp bạn xem đơn hàng, quản lý ví tiền, cập nhật thông tin cá nhân hoặc xem giỏ hàng.");
         }
 
+        if (actionType != AiAccountActionType.LOGOUT && userId == null) {
+            return ChatbotMessageResponse.builder()
+                    .type(AiResponseType.NAVIGATION)
+                    .message("Bạn cần đăng nhập tài khoản CapNong để xem đơn hàng, ví tiền, giỏ hàng hoặc hồ sơ cá nhân nhé!")
+                    .navigation(ChatbotMessageResponse.NavigationDto.builder()
+                            .url("/dang-nhap")
+                            .label("Đăng nhập ngay")
+                            .routeKey("LOGIN")
+                            .build())
+                    .timestamp(LocalDateTime.now())
+                    .build();
+        }
+
         String lower = (userMessage != null) ? userMessage.toLowerCase() : "";
         boolean isVagueReorderQuery = lower.contains("tuần trước") || lower.contains("tháng trước")
                 || lower.contains("hôm trước") || lower.contains("tuần rồi") || lower.contains("tháng rồi") || lower.contains("năm ngoái")
@@ -602,6 +655,19 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
                         .navigation(ChatbotMessageResponse.NavigationDto.builder()
                                 .url("/my-wallet")
                                 .label("Mở Ví của tôi")
+                                .routeKey("WALLET")
+                                .build())
+                        .timestamp(LocalDateTime.now())
+                        .build();
+
+            case VIEW_RETURNS:
+                return ChatbotMessageResponse.builder()
+                        .type(AiResponseType.NAVIGATION)
+                        .message("Bạn có thể theo dõi các yêu cầu trả hàng / hoàn tiền của mình tại đây nhé.")
+                        .navigation(ChatbotMessageResponse.NavigationDto.builder()
+                                .url("/orders?tab=REFUND")
+                                .label("Xem yêu cầu trả hàng")
+                                .routeKey("RETURNS")
                                 .build())
                         .timestamp(LocalDateTime.now())
                         .build();
@@ -653,6 +719,7 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
     // =========================================================================
 
     @Override
+    @Transactional(readOnly = true)
     public ChatbotMessageResponse trackOrder(Integer orderId, Integer userId) {
         if (userId == null) {
             return ChatbotMessageResponse.builder()
@@ -680,16 +747,24 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             return ChatbotMessageResponse.text("Bạn chưa có đơn hàng nào trên CapNong. Hãy dạo quanh cửa hàng và chọn nông sản giải cứu tươi ngon nhé!");
         }
 
-        String statusDesc;
-        switch (targetOrder.getStatus()) {
-            case PENDING -> statusDesc = "Đang chờ shop xác nhận";
-            case CONFIRMED -> statusDesc = "Nhà vườn đã xác nhận đơn hàng";
-            case READY -> statusDesc = "Nhà vườn đang đóng gói / chờ tài xế";
-            case SHIPPING -> statusDesc = "Tài xế đang trên đường giao hàng 🛵";
-            case COMPLETED -> statusDesc = "Đã giao hàng thành công ✅";
-            case CANCELLED -> statusDesc = "Đơn hàng đã hủy";
-            default -> statusDesc = "Đang xử lý";
-        }
+        OrderStatus status = targetOrder.getStatus();
+        String statusDesc = status == null ? "Đang cập nhật trạng thái đơn hàng" : switch (status) {
+            case AWAITING_PAYMENT -> "Đang chờ thanh toán PayOS (hết hạn sau 30 phút)";
+            case PENDING -> "Đang chờ nhà vườn xác nhận";
+            case PAID -> "Đã thanh toán, chờ nhà vườn xác nhận";
+            case CONFIRMED -> "Nhà vườn đã xác nhận đơn hàng";
+            case READY -> "Nhà vườn đã đóng gói, sẵn sàng bàn giao tài xế";
+            case SHIPPING -> "Tài xế đang trên đường giao hàng 🛵";
+            case PICKED_UP -> "Tài xế đã nhận hàng từ nhà vườn";
+            case DELIVERED -> "Đã giao tới bạn (trong hạn xác nhận/đổi trả 24h)";
+            case COMPLETED -> "Đơn hàng đã hoàn tất ✅";
+            case CANCELLED -> "Đơn hàng đã hủy";
+            case FAILED -> "Giao hàng thất bại";
+            case RETURNING_TO_SHOP -> "Đang hoàn hàng về nhà vườn";
+            case RETURNED_TO_SHOP -> "Đã hoàn hàng về nhà vườn";
+            case REFUND_REQUESTED -> "Đang chờ xử lý hoàn tiền";
+            case REFUNDED -> "Đã hoàn tiền thành công";
+        };
 
         String shopName = targetOrder.getShop() != null
                 ? (targetOrder.getShop().getShopName() != null ? targetOrder.getShop().getShopName() : targetOrder.getShop().getFullName())
@@ -697,7 +772,7 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
 
         ChatbotMessageResponse.OrderTrackingDto dto = ChatbotMessageResponse.OrderTrackingDto.builder()
                 .orderId(targetOrder.getOrderId())
-                .orderStatus(targetOrder.getStatus().name())
+                .orderStatus(status != null ? status.name() : null)
                 .statusDescription(statusDesc)
                 .shopName(shopName)
                 .totalAmount(targetOrder.getTotalAmount())
@@ -719,6 +794,7 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public ChatbotMessageResponse handleReturnGuidance(Integer userId) {
         ChatbotMessageResponse.ReturnGuidanceDto.ReturnGuidanceDtoBuilder dto = ChatbotMessageResponse.ReturnGuidanceDto.builder()
                 .policyTitle("Chính sách trả hàng / hoàn tiền")
@@ -817,6 +893,7 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public ChatbotMessageResponse cancelOrder(Integer orderId, Integer userId) {
         if (userId == null) {
             return ChatbotMessageResponse.builder()
@@ -844,28 +921,37 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             return ChatbotMessageResponse.text("Bạn chưa có đơn hàng nào để hủy trên CapNong.");
         }
 
-        boolean canCancel = targetOrder.getStatus() == OrderStatus.PENDING
-                || targetOrder.getStatus() == OrderStatus.AWAITING_PAYMENT
-                || targetOrder.getStatus() == OrderStatus.PAID
-                || targetOrder.getStatus() == OrderStatus.CONFIRMED;
+        OrderStatus st = targetOrder.getStatus();
+        boolean canCancel = st == OrderStatus.PENDING
+                || st == OrderStatus.AWAITING_PAYMENT
+                || st == OrderStatus.PAID
+                || st == OrderStatus.CONFIRMED
+                || st == OrderStatus.READY;
 
+        String statusLabel = ChatbotVietnameseLabels.orderStatusLabel(st);
         String msg;
         if (canCancel) {
-            msg = "Đơn hàng #" + targetOrder.getOrderId() + " hiện ở trạng thái " + targetOrder.getStatus() + ", shop chưa bàn giao cho shipper nên bạn có thể hủy ngay.";
-        } else if (targetOrder.getStatus() == OrderStatus.SHIPPING || targetOrder.getStatus() == OrderStatus.PICKED_UP) {
-            msg = "Đơn hàng #" + targetOrder.getOrderId() + " đang ở trạng thái " + targetOrder.getStatus() + ", không thể hủy trực tiếp vì tài xế đã lấy hàng và đang trên đường giao.";
-        } else if (targetOrder.getStatus() == OrderStatus.CANCELLED) {
+            msg = "Đơn hàng #" + targetOrder.getOrderId() + " hiện ở trạng thái " + statusLabel + ", nhà vườn chưa bàn giao cho tài xế nên bạn có thể hủy ngay.";
+        } else if (st == OrderStatus.SHIPPING || st == OrderStatus.PICKED_UP) {
+            msg = "Đơn hàng #" + targetOrder.getOrderId() + " đang ở trạng thái " + statusLabel + ", không thể hủy trực tiếp vì tài xế đã lấy hàng và đang trên đường giao.";
+        } else if (st == OrderStatus.CANCELLED) {
             msg = "Đơn hàng #" + targetOrder.getOrderId() + " đã được hủy trước đó.";
         } else {
-            msg = "Đơn hàng #" + targetOrder.getOrderId() + " đang ở trạng thái " + targetOrder.getStatus() + ", không thể hủy trực tiếp vì tài xế đã lấy hàng hoặc đơn đã hoàn tất.";
+            msg = "Đơn hàng #" + targetOrder.getOrderId() + " đang ở trạng thái " + statusLabel + ", không thể hủy trực tiếp vì tài xế đã lấy hàng hoặc đơn đã hoàn tất.";
         }
+
+        boolean onlinePaid = st == OrderStatus.PAID
+                || ((st == OrderStatus.CONFIRMED || st == OrderStatus.READY)
+                && ("PAYOS".equalsIgnoreCase(targetOrder.getPaymentMethod())
+                || "WALLET".equalsIgnoreCase(targetOrder.getPaymentMethod())
+                || (targetOrder.getWalletPaidAmount() != null && targetOrder.getWalletPaidAmount().signum() > 0)));
 
         ChatbotMessageResponse.OrderCancelDto dto = ChatbotMessageResponse.OrderCancelDto.builder()
                 .orderId(targetOrder.getOrderId())
-                .orderStatus(targetOrder.getStatus().name())
+                .orderStatus(st != null ? st.name() : null)
                 .canCancel(canCancel)
                 .message(msg)
-                .refundAmount(targetOrder.getStatus() == OrderStatus.PAID ? targetOrder.getTotalAmount() : null)
+                .refundAmount(onlinePaid ? targetOrder.getTotalAmount() : null)
                 .build();
 
         return ChatbotMessageResponse.builder()
@@ -886,11 +972,13 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public ChatbotMessageResponse buildBudgetCombo(BigDecimal budget, Integer userId) {
         return buildBudgetCombo(budget, null, userId);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public ChatbotMessageResponse buildBudgetCombo(BigDecimal budget, String userMessage, Integer userId) {
         BigDecimal target = (budget != null && budget.compareTo(BigDecimal.valueOf(10000)) >= 0)
                 ? budget
@@ -1015,7 +1103,7 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
         Map<String, ChatbotMessageResponse.ItemOptionDto> extras = new LinkedHashMap<>();
         for (String name : idea.extraIngredients()) {
             if (mentionsAllergen(name, allergens)) continue;
-            for (ChatbotMessageResponse.ItemOptionDto item : searchItems(name, AiItemType.PRODUCT)) {
+            for (ChatbotMessageResponse.ItemOptionDto item : inReadOnlyTx(() -> searchItems(name, AiItemType.PRODUCT))) {
                 if (extras.size() < 3 && !mentionsAllergen(item.getName(), allergens)) {
                     extras.putIfAbsent(item.getItemType() + "-" + item.getItemId(), item);
                 }
@@ -1039,11 +1127,13 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public ChatbotMessageResponse getMysteryBoxQa(Integer userId) {
         return getMysteryBoxQa(null, userId);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public ChatbotMessageResponse getMysteryBoxQa(String userMessage, Integer userId) {
         List<MysteryBox> boxes = mysteryBoxRepository.findAll();
         MysteryBox activeBox = boxes.stream()
@@ -1128,6 +1218,7 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public ChatbotMessageResponse getAvailableVouchers(String filterKeyword, String rawMessage, Integer userId) {
         String query = (rawMessage != null ? rawMessage.toLowerCase() : "") + " " + (filterKeyword != null ? filterKeyword.toLowerCase() : "");
         boolean isFreeshipQuery = query.contains("freeship") || query.contains("miễn phí ship")
@@ -1246,8 +1337,16 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public ChatbotMessageResponse getShippingTips(Integer userId) {
-        CartResponse cart = (userId != null) ? cartService.getMyCart() : null;
+        CartResponse cart = null;
+        if (userId != null) {
+            try {
+                cart = cartService.getMyCart();
+            } catch (Exception e) {
+                log.debug("Could not load cart for shipping tips user {}: {}", userId, e.getMessage());
+            }
+        }
         int shopCount = (cart != null && cart.getShopCarts() != null) ? cart.getShopCarts().size() : 0;
         List<String> names = (cart != null && cart.getShopCarts() != null)
                 ? cart.getShopCarts().stream().map(ShopCartResponse::getShopName).collect(Collectors.toList())
@@ -1314,12 +1413,29 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
 
     @Override
     public ChatbotMessageResponse handleHumanHandover() {
+        return handleHumanHandover(ChatbotPersonaContext.builder().persona(ChatbotPersona.BUYER).build());
+    }
+
+    @Override
+    public ChatbotMessageResponse handleHumanHandover(ChatbotPersonaContext ctx) {
+        ChatbotPersona persona = (ctx != null && ctx.getPersona() != null)
+                ? ctx.getPersona() : ChatbotPersona.GUEST;
+
+        boolean allowP2p = persona == ChatbotPersona.BUYER || persona == ChatbotPersona.SHOP;
+        String note = switch (persona) {
+            case BUYER -> "Bạn có thể nhắn tin trực tiếp với chủ nhà vườn trong mục Tin nhắn.";
+            case SHOP -> "Bạn có thể trao đổi trực tiếp với khách hàng trong mục Tin nhắn hoặc liên hệ đội ngũ CSKH CapNong bên dưới.";
+            case SHIPPER -> "Tài xế vui lòng liên hệ trực tiếp bộ phận Điều phối / CSKH CapNong qua Hotline, Zalo hoặc Email bên dưới.";
+            case HUB_ADMIN, CAMPAIGN_ADMIN, SYSTEM_ADMIN -> "Vui lòng liên hệ Quản trị viên tổng hoặc bộ phận kỹ thuật CapNong qua Hotline hoặc Email hỗ trợ bên dưới.";
+            case GUEST -> "Đăng nhập tài khoản để nhắn tin với nhà vườn, hoặc liên hệ CSKH CapNong qua Hotline, Zalo hoặc Email bên dưới.";
+        };
+
         ChatbotMessageResponse.HumanHandoverDto dto = ChatbotMessageResponse.HumanHandoverDto.builder()
                 .hotline(supportProperties.getHotline())
                 .zaloUrl(supportProperties.getZaloUrl())
                 .email(supportProperties.getEmail())
-                .triggerP2pChat(true)
-                .note("Bạn có thể nhắn tin trực tiếp với chủ nhà vườn trong mục Tin nhắn.")
+                .triggerP2pChat(allowP2p)
+                .note(note)
                 .build();
 
         return ChatbotMessageResponse.builder()
@@ -1331,30 +1447,55 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public ChatbotMessageResponse getRoleGuidance(Integer userId) {
         return getRoleGuidance(null, userId);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public ChatbotMessageResponse getRoleGuidance(String userMessage, Integer userId) {
         User user = (userId != null) ? userRepository.findById(userId).orElse(null) : null;
         String userRole = (user != null && user.getRole() != null) ? user.getRole().getName() : "GUEST";
         boolean isShopRole = "SHOP".equalsIgnoreCase(userRole);
         boolean isShipperRole = "SHIPPER".equalsIgnoreCase(userRole);
+        boolean isAdminRole = "ADMIN".equalsIgnoreCase(userRole);
 
         List<ChatbotMessageResponse.NavigationDto> links = new ArrayList<>();
         String title;
         String desc;
-        String targetRole = isShopRole ? "SHOP" : (isShipperRole ? "SHIPPER" : "GUEST");
+        String targetRole = isAdminRole ? "ADMIN" : (isShopRole ? "SHOP" : (isShipperRole ? "SHIPPER" : "GUEST"));
         String lowerMsg = (userMessage != null) ? userMessage.toLowerCase() : "";
 
         // =========================================================================
         // 1. NHÓM TÍNH NĂNG NHÀ VƯỜN (FARMER / SHOP PORTAL)
         // =========================================================================
 
+        // 1.0. Kết hợp Combo, Túi Mù & Dùng AI viết mô tả sản phẩm
+        if (!isShipperRole && !isAdminRole && isShopRole && (lowerMsg.contains("mô tả") || lowerMsg.contains("ai viết")) && (lowerMsg.contains("combo") || lowerMsg.contains("túi mù"))) {
+            targetRole = "SHOP";
+            title = "Hướng Dẫn Tạo Combo, Túi Mù & Dùng AI Viết Mô Tả Sản Phẩm";
+            desc = "1. Ghép Combo / Túi Mù: Vào tab Sản phẩm -> chọn 'Ghép Combo Bữa Ăn' hoặc 'Túi Mù Nông Sản', chọn nhiều mặt hàng và đặt giá ưu đãi để đẩy tồn kho nhanh.\n"
+                    + "2. Dùng AI viết mô tả: Trong màn Thêm/Sửa sản phẩm, điền tên nông sản và nhấn 'Tạo mô tả AI' để hệ thống tự gợi ý mô tả hấp dẫn, chuẩn dinh dưỡng.\n"
+                    + "3. Kiểm tra lại trọng lượng, nguồn gốc và giá trước khi gửi Admin duyệt.";
+            links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shop?tab=products&action=combo").label("Mở Trình Ghép Combo").routeKey("SHOP_PRODUCTS").build());
+            links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shop?tab=products&action=blindbox").label("Mở Công Cụ Tạo Túi Mù").routeKey("SHOP_PRODUCTS").build());
+            links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shop?tab=products&action=add").label("Thêm Sản Phẩm & Dùng AI Mô Tả").routeKey("SHOP_PRODUCTS").build());
+        }
+        // 1.0b. Dùng AI viết mô tả sản phẩm riêng lẻ
+        else if (!isShipperRole && !isAdminRole && (lowerMsg.contains("ai viết mô tả") || lowerMsg.contains("viết mô tả ai")
+                || (isShopRole && (lowerMsg.contains("mô tả") || lowerMsg.contains("ai viết"))))) {
+            targetRole = "SHOP";
+            title = "Hướng Dẫn Dùng AI Viết Mô Tả Nông Sản";
+            desc = "1. Vào tab Sản phẩm trên Kênh Nhà Vườn -> bấm '+ Thêm sản phẩm' hoặc chỉnh sửa sản phẩm hiện có.\n"
+                    + "2. Nhập tên nông sản, đặc điểm canh tác (VietGAP/hữu cơ/xấu mã) rồi nhấn nút 'Tạo mô tả AI'.\n"
+                    + "3. Chỉnh sửa lại thông tin thu hoạch, bảo quản theo thực tế vườn và lưu để gửi duyệt.";
+            links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shop?tab=products&action=add").label("Mở Form Thêm Sản Phẩm").routeKey("SHOP_PRODUCTS").build());
+            links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shop?tab=products").label("Danh sách Sản phẩm Shop").routeKey("SHOP_PRODUCTS").build());
+        }
         // 1.1. Viết bài / Đăng tin tức / Blog / Góc nhà vườn
-        if (lowerMsg.contains("viết bài") || lowerMsg.contains("đăng tin tức") || lowerMsg.contains("tin tức")
-                || lowerMsg.contains("bài viết") || lowerMsg.contains("blog") || lowerMsg.contains("câu chuyện") || lowerMsg.contains("góc nhà vườn")) {
+        else if (!isShipperRole && !isAdminRole && (lowerMsg.contains("viết bài") || lowerMsg.contains("đăng tin tức") || lowerMsg.contains("tin tức")
+                || lowerMsg.contains("bài viết") || lowerMsg.contains("blog") || lowerMsg.contains("câu chuyện") || lowerMsg.contains("góc nhà vườn"))) {
             targetRole = "SHOP";
             title = "Hướng Dẫn Đăng Tin Tức & Góc Nhà Vườn";
             desc = "1. Truy cập tab Tin Tức & Blog trên Kênh Nhà Vườn.\n"
@@ -1365,9 +1506,9 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shop?tab=overview").label("Về Kênh Nhà Vườn").build());
         }
         // 1.2. Tạo & Phát hành Voucher / Mã giảm giá shop
-        else if (lowerMsg.contains("tạo voucher") || lowerMsg.contains("voucher shop") || lowerMsg.contains("mã giảm giá shop")
+        else if (!isShipperRole && !isAdminRole && (lowerMsg.contains("tạo voucher") || lowerMsg.contains("voucher shop") || lowerMsg.contains("mã giảm giá shop")
                 || lowerMsg.contains("phát hành voucher") || lowerMsg.contains("khuyến mãi shop") || lowerMsg.contains("tạo mã")
-                || (isShopRole && (lowerMsg.contains("voucher") || lowerMsg.contains("mã giảm giá")))) {
+                || (isShopRole && (lowerMsg.contains("voucher") || lowerMsg.contains("mã giảm giá"))))) {
             targetRole = "SHOP";
             title = "Hướng Dẫn Tạo & Phát Hành Voucher Cho Shop";
             desc = "1. Mở tab Mã Giảm Giá trong Kênh Quản Trị Nhà Vườn.\n"
@@ -1378,9 +1519,9 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shop?tab=orders").label("Xem đơn hàng áp voucher").build());
         }
         // 1.3. Đăng bán nông sản mới / Thêm sản phẩm
-        else if (lowerMsg.contains("đăng bán") || lowerMsg.contains("thêm sản phẩm") || lowerMsg.contains("thêm nông sản")
+        else if (!isShipperRole && !isAdminRole && (lowerMsg.contains("đăng bán") || lowerMsg.contains("thêm sản phẩm") || lowerMsg.contains("thêm nông sản")
                 || lowerMsg.contains("đăng nông sản") || lowerMsg.contains("bán nông sản") || lowerMsg.contains("bán rau")
-                || lowerMsg.contains("bán củ") || lowerMsg.contains("thêm mặt hàng")) {
+                || lowerMsg.contains("bán củ") || lowerMsg.contains("thêm mặt hàng"))) {
             targetRole = "SHOP";
             title = "Hướng Dẫn Đăng Bán Nông Sản Mới";
             desc = "1. Vào mục Sản Phẩm & Nông Sản trong Kênh Nhà Vườn.\n"
@@ -1391,8 +1532,8 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shop?tab=orders").label("Đơn hàng mới").build());
         }
         // 1.4. Công cụ Túi mù giải cứu / Blind Box
-        else if (lowerMsg.contains("túi mù") || lowerMsg.contains("công cụ túi mù") || lowerMsg.contains("tạo túi mù")
-                || lowerMsg.contains("blind box") || lowerMsg.contains("hộp bí mật shop") || (isShopRole && lowerMsg.contains("hộp bí ẩn"))) {
+        else if (!isShipperRole && !isAdminRole && (lowerMsg.contains("túi mù") || lowerMsg.contains("công cụ túi mù") || lowerMsg.contains("tạo túi mù")
+                || lowerMsg.contains("blind box") || lowerMsg.contains("hộp bí mật shop") || (isShopRole && lowerMsg.contains("hộp bí ẩn")))) {
             targetRole = "SHOP";
             title = "Công Cụ Tạo Túi Mù Nông Sản Giải Cứu";
             desc = "1. Vào tab Sản phẩm và nhấn công cụ 'Túi Mù Nông Sản'.\n"
@@ -1403,8 +1544,8 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shop?tab=overview").label("Doanh thu tổng").build());
         }
         // 1.5. Công cụ Ghép Combo nông sản bữa ăn
-        else if (lowerMsg.contains("ghép combo") || lowerMsg.contains("tạo combo") || lowerMsg.contains("công cụ combo")
-                || lowerMsg.contains("bán combo") || (isShopRole && lowerMsg.contains("combo"))) {
+        else if (!isShipperRole && !isAdminRole && (lowerMsg.contains("ghép combo") || lowerMsg.contains("tạo combo") || lowerMsg.contains("công cụ combo")
+                || lowerMsg.contains("bán combo") || (isShopRole && lowerMsg.contains("combo")))) {
             targetRole = "SHOP";
             title = "Công Cụ Ghép Combo Nông Sản Bữa Ăn";
             desc = "1. Mở tab Sản phẩm và chọn tính năng 'Ghép Combo Bữa Ăn'.\n"
@@ -1415,8 +1556,8 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shop?tab=orders").label("Xem đơn hàng").build());
         }
         // 1.6. Quản lý danh sách sản phẩm & tồn kho
-        else if (lowerMsg.contains("danh sách sản phẩm") || lowerMsg.contains("tồn kho") || lowerMsg.contains("quản lý sản phẩm")
-                || lowerMsg.contains("sửa giá") || lowerMsg.contains("hết hàng") || (isShopRole && lowerMsg.contains("sản phẩm"))) {
+        else if (!isShipperRole && !isAdminRole && (lowerMsg.contains("danh sách sản phẩm") || lowerMsg.contains("tồn kho") || lowerMsg.contains("quản lý sản phẩm")
+                || lowerMsg.contains("sửa giá") || lowerMsg.contains("hết hàng") || (isShopRole && lowerMsg.contains("sản phẩm")))) {
             targetRole = "SHOP";
             title = "Quản Lý Danh Sách & Tồn Kho Nông Sản";
             desc = "1. Truy cập tab Sản Phẩm để xem toàn bộ danh sách mặt hàng đang mở bán.\n"
@@ -1427,9 +1568,9 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shop?tab=orders").label("Xem đơn hàng").build());
         }
         // 1.7. Xử lý đơn hàng & chuẩn bị hàng
-        else if (lowerMsg.contains("xử lý đơn") || lowerMsg.contains("chuẩn bị hàng") || lowerMsg.contains("đóng gói")
+        else if (!isShipperRole && !isAdminRole && (lowerMsg.contains("xử lý đơn") || lowerMsg.contains("chuẩn bị hàng") || lowerMsg.contains("đóng gói")
                 || lowerMsg.contains("giao shipper") || lowerMsg.contains("đơn hàng của shop") || lowerMsg.contains("đơn hàng nhà vườn")
-                || (isShopRole && (lowerMsg.contains("đơn hàng") || lowerMsg.contains("chuẩn bị đơn")))) {
+                || (isShopRole && (lowerMsg.contains("đơn hàng") || lowerMsg.contains("chuẩn bị đơn"))))) {
             targetRole = "SHOP";
             title = "Quản Lý & Chuẩn Bị Đơn Hàng Nhà Vườn";
             desc = "1. Mở tab Đơn Hàng để xem danh sách các đơn mới đang chờ chuẩn bị.\n"
@@ -1440,9 +1581,9 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shop?tab=disputes").label("Khiếu nại khách hàng").build());
         }
         // 1.8. Ví doanh thu & Rút tiền về ngân hàng
-        else if (lowerMsg.contains("rút tiền doanh thu") || lowerMsg.contains("ví shop") || lowerMsg.contains("ví nhà vườn")
+        else if (!isShipperRole && !isAdminRole && (lowerMsg.contains("rút tiền doanh thu") || lowerMsg.contains("ví shop") || lowerMsg.contains("ví nhà vườn")
                 || lowerMsg.contains("tiền bán hàng") || lowerMsg.contains("doanh thu nhà vườn")
-                || (isShopRole && (lowerMsg.contains("rút tiền") || lowerMsg.contains("ví") || lowerMsg.contains("doanh thu")))) {
+                || (isShopRole && (lowerMsg.contains("rút tiền") || lowerMsg.contains("ví") || lowerMsg.contains("doanh thu"))))) {
             targetRole = "SHOP";
             title = "Ví Doanh Thu & Rút Tiền Về Ngân Hàng";
             desc = "1. Truy cập tab Ví Tiền & Doanh Thu trong Kênh Nhà Vườn.\n"
@@ -1453,8 +1594,8 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shop?tab=overview").label("Báo cáo doanh thu").build());
         }
         // 1.9. Khiếu nại & Yêu cầu hoàn tiền
-        else if (lowerMsg.contains("khiếu nại shop") || lowerMsg.contains("tranh chấp shop")
-                || (isShopRole && (lowerMsg.contains("khiếu nại") || lowerMsg.contains("đổi trả") || lowerMsg.contains("hoàn tiền") || lowerMsg.contains("tranh chấp")))) {
+        else if (!isShipperRole && !isAdminRole && (lowerMsg.contains("khiếu nại shop") || lowerMsg.contains("tranh chấp shop")
+                || (isShopRole && (lowerMsg.contains("khiếu nại") || lowerMsg.contains("đổi trả") || lowerMsg.contains("hoàn tiền") || lowerMsg.contains("tranh chấp"))))) {
             targetRole = "SHOP";
             title = "Xử Lý Khiếu Nại & Yêu Cầu Hoàn Tiền";
             desc = "1. Vào tab Khiếu Nại để xem các yêu cầu đổi trả hoặc bồi thường từ khách mua.\n"
@@ -1465,8 +1606,8 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shop?tab=orders").label("Xem chi tiết đơn hàng").build());
         }
         // 1.10. Nhắn tin trực tiếp với khách mua
-        else if (lowerMsg.contains("chat với khách") || lowerMsg.contains("tin nhắn khách") || lowerMsg.contains("hộp thư shop")
-                || (isShopRole && (lowerMsg.contains("tin nhắn") || lowerMsg.contains("chat") || lowerMsg.contains("trò chuyện")))) {
+        else if (!isShipperRole && !isAdminRole && (lowerMsg.contains("chat với khách") || lowerMsg.contains("tin nhắn khách") || lowerMsg.contains("hộp thư shop")
+                || (isShopRole && (lowerMsg.contains("tin nhắn") || lowerMsg.contains("chat") || lowerMsg.contains("trò chuyện"))))) {
             targetRole = "SHOP";
             title = "Hộp Thư Trực Tiếp Với Khách Hàng";
             desc = "1. Truy cập tab Tin Nhắn để kết nối trực tiếp với người mua nông sản.\n"
@@ -1477,7 +1618,7 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shop?tab=reviews").label("Xem đánh giá shop").build());
         }
         // 1.11. Đánh giá & Phản hồi khách hàng
-        else if (lowerMsg.contains("đánh giá shop") || (isShopRole && (lowerMsg.contains("đánh giá") || lowerMsg.contains("review") || lowerMsg.contains("nhận xét") || lowerMsg.contains("số sao")))) {
+        else if (!isShipperRole && !isAdminRole && (lowerMsg.contains("đánh giá shop") || (isShopRole && (lowerMsg.contains("đánh giá") || lowerMsg.contains("review") || lowerMsg.contains("nhận xét") || lowerMsg.contains("số sao"))))) {
             targetRole = "SHOP";
             title = "Đánh Giá & Nhận Xét Từ Khách Hàng";
             desc = "1. Chọn tab Đánh Giá để xem tất cả phản hồi và số sao từ người mua.\n"
@@ -1488,8 +1629,8 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shop?tab=overview").label("Dashboard tổng quan").build());
         }
         // 1.12. Hồ sơ nhà vườn & Tọa độ lấy hàng
-        else if (lowerMsg.contains("tọa độ vườn") || lowerMsg.contains("vị trí lấy hàng") || lowerMsg.contains("đổi địa chỉ vườn")
-                || (isShopRole && (lowerMsg.contains("địa chỉ vườn") || lowerMsg.contains("hồ sơ") || lowerMsg.contains("tọa độ") || lowerMsg.contains("gps")))) {
+        else if (!isShipperRole && !isAdminRole && (lowerMsg.contains("tọa độ vườn") || lowerMsg.contains("vị trí lấy hàng") || lowerMsg.contains("đổi địa chỉ vườn")
+                || (isShopRole && (lowerMsg.contains("địa chỉ vườn") || lowerMsg.contains("hồ sơ") || lowerMsg.contains("tọa độ") || lowerMsg.contains("gps"))))) {
             targetRole = "SHOP";
             title = "Cài Đặt Hồ Sơ Nhà Vườn & Vị Trí Lấy Hàng";
             desc = "1. Truy cập tab Hồ Sơ Shop để cập nhật tên nhà vườn, câu chuyện thương hiệu và ảnh bìa.\n"
@@ -1505,9 +1646,9 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
         // =========================================================================
 
         // 2.1. Bật trực tuyến & Nhận đơn hàng mới
-        else if (lowerMsg.contains("bật trực tuyến") || lowerMsg.contains("bật nhận đơn") || lowerMsg.contains("nhận chuyến")
+        else if (!isShopRole && !isAdminRole && (lowerMsg.contains("bật trực tuyến") || lowerMsg.contains("bật nhận đơn") || lowerMsg.contains("nhận chuyến")
                 || lowerMsg.contains("ngoại tuyến") || lowerMsg.contains("tìm chuyến") || lowerMsg.contains("bật app")
-                || (isShipperRole && (lowerMsg.contains("đơn mới") || lowerMsg.contains("trực tuyến") || lowerMsg.contains("nhận đơn")))) {
+                || (isShipperRole && (lowerMsg.contains("đơn mới") || lowerMsg.contains("trực tuyến") || lowerMsg.contains("nhận đơn"))))) {
             targetRole = "SHIPPER";
             title = "Bật Trực Tuyến & Nhận Đơn Hàng Mới";
             desc = "1. Truy cập Cổng Tài Xế và gạt nút trạng thái sang 'Trực tuyến'.\n"
@@ -1518,9 +1659,9 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shipper?tab=profile").label("Hồ sơ & Tiền COD").build());
         }
         // 2.2. Quy trình giao nhận & Xác nhận lấy hàng
-        else if (lowerMsg.contains("đơn đang giao") || lowerMsg.contains("xác nhận lấy hàng") || lowerMsg.contains("chụp ảnh giao hàng")
+        else if (!isShopRole && !isAdminRole && (lowerMsg.contains("đơn đang giao") || lowerMsg.contains("xác nhận lấy hàng") || lowerMsg.contains("chụp ảnh giao hàng")
                 || lowerMsg.contains("giao thành công") || lowerMsg.contains("giao thất bại")
-                || (isShipperRole && (lowerMsg.contains("đang giao") || lowerMsg.contains("lấy hàng") || lowerMsg.contains("giao hàng")))) {
+                || (isShipperRole && (lowerMsg.contains("đang giao") || lowerMsg.contains("lấy hàng") || lowerMsg.contains("giao hàng"))))) {
             targetRole = "SHIPPER";
             title = "Quy Trình Giao Hàng & Xác Nhận 2 Chặng";
             desc = "1. Đến nhà vườn, kiểm tra thùng hàng nông sản và bấm 'Xác nhận đã lấy hàng'.\n"
@@ -1531,8 +1672,8 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shipper?tab=profile").label("Kiểm tra tiền thu COD").build());
         }
         // 2.3. Bản đồ chỉ đường dẫn live
-        else if (lowerMsg.contains("bản đồ tài xế") || lowerMsg.contains("lộ trình giao") || lowerMsg.contains("chỉ đường shipper")
-                || (isShipperRole && (lowerMsg.contains("bản đồ") || lowerMsg.contains("lộ trình") || lowerMsg.contains("chỉ đường") || lowerMsg.contains("map")))) {
+        else if (!isShopRole && !isAdminRole && (lowerMsg.contains("bản đồ tài xế") || lowerMsg.contains("lộ trình giao") || lowerMsg.contains("chỉ đường shipper")
+                || (isShipperRole && (lowerMsg.contains("bản đồ") || lowerMsg.contains("lộ trình") || lowerMsg.contains("chỉ đường") || lowerMsg.contains("map"))))) {
             targetRole = "SHIPPER";
             title = "Bản Đồ Lộ Trình Giao Hàng Trực Tiếp";
             desc = "1. Chọn tab 'Đang Giao' trên Cổng Tài Xế.\n"
@@ -1543,21 +1684,21 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shipper?tab=profile").label("Hồ sơ tài xế").build());
         }
         // 2.4. Tiền COD, Ví ký quỹ & Rút tiền tài xế
-        else if (lowerMsg.contains("tiền cod") || lowerMsg.contains("rút cod") || lowerMsg.contains("rút tiền cod")
+        else if (!isShopRole && !isAdminRole && (lowerMsg.contains("tiền cod") || lowerMsg.contains("rút cod") || lowerMsg.contains("rút tiền cod")
                 || lowerMsg.contains("ký quỹ") || lowerMsg.contains("ứng tiền")
-                || (isShipperRole && (lowerMsg.contains("rút tiền") || lowerMsg.contains("ví") || lowerMsg.contains("tiền mặt")))) {
+                || (isShipperRole && (lowerMsg.contains("rút tiền") || lowerMsg.contains("ví") || lowerMsg.contains("tiền mặt"))))) {
             targetRole = "SHIPPER";
             title = "Quản Lý Tiền Thu COD & Ví Ký Quỹ Tài Xế";
             desc = "1. Truy cập tab 'Hồ sơ & COD' trên Cổng Tài Xế.\n"
                     + "2. Theo dõi tổng số tiền mặt COD đã thu từ khách mua trong ngày.\n"
                     + "3. Quản lý hạn mức công nợ và rút tiền hoa hồng giao nhận về tài khoản ngân hàng.";
-            links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shipper?tab=profile").label("Quản Lý COD & Ví Tài Xế").build());
+            links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shipper?tab=wallet").label("Quản Lý COD & Ví Tài Xế").routeKey("WALLET").build());
             links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shipper?tab=delivering").label("Đơn đang giao").build());
             links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shipper?tab=new").label("Bật nhận chuyến").build());
         }
         // 2.5. Hồ sơ cá nhân tài xế
-        else if (lowerMsg.contains("hồ sơ tài xế") || lowerMsg.contains("biển số xe")
-                || (isShipperRole && (lowerMsg.contains("hồ sơ") || lowerMsg.contains("xe") || lowerMsg.contains("bằng lái")))) {
+        else if (!isShopRole && !isAdminRole && (lowerMsg.contains("hồ sơ tài xế") || lowerMsg.contains("biển số xe")
+                || (isShipperRole && (lowerMsg.contains("hồ sơ") || lowerMsg.contains("xe") || lowerMsg.contains("bằng lái"))))) {
             targetRole = "SHIPPER";
             title = "Hồ Sơ Cá Nhân & Phương Tiện Giao Hàng";
             desc = "1. Mở tab 'Hồ Sơ' để kiểm tra thông tin cá nhân và phương tiện đăng ký.\n"
@@ -1572,8 +1713,22 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
         // 3. NHÓM ĐĂNG KÝ VAI TRÒ HOẶC TỔNG QUAN PORTAL MẶC ĐỊNH
         // =========================================================================
 
-        // 3.1. Khách hỏi cách đăng ký mở gian hàng Nhà vườn
-        else if (lowerMsg.contains("mở shop") || lowerMsg.contains("đăng ký bán") || lowerMsg.contains("nhà vườn muốn") || lowerMsg.contains("bán hàng trên sàn")) {
+        // 3.1. Khách hỏi chung cả mở gian hàng lẫn làm tài xế (vd chip gợi ý của Guest)
+        boolean mentionsPartnerShop = lowerMsg.contains("mở shop") || lowerMsg.contains("mở gian hàng")
+                || lowerMsg.contains("đăng ký bán") || lowerMsg.contains("nhà vườn muốn") || lowerMsg.contains("bán hàng trên sàn");
+        boolean mentionsPartnerShipper = lowerMsg.contains("làm tài xế") || lowerMsg.contains("đăng ký shipper")
+                || lowerMsg.contains("đăng ký giao hàng") || lowerMsg.contains("làm shipper");
+        if (!isAdminRole && !isShopRole && !isShipperRole && mentionsPartnerShop && mentionsPartnerShipper) {
+            targetRole = "GUEST";
+            title = "Đăng Ký Đối Tác Nhà Vườn & Tài Xế CapNong";
+            desc = "1. Mở Gian Hàng Nhà Vườn: Đăng ký vai trò Shop, bổ sung địa chỉ vườn & hồ sơ KYC (chờ Admin duyệt) để đăng bán nông sản và tham gia Chiến dịch giải cứu.\n"
+                    + "2. Trở Thành Tài Xế Giao Hàng: Đăng ký vai trò Shipper, nộp CCCD, GPLX & loại xe (xe máy <300kg hoặc xe tải/van >=300kg chạy HubTrip).\n"
+                    + "3. Kích hoạt: Sau khi Admin duyệt KYC, đối tác có thể bắt đầu bán hàng hoặc nhận đơn ngay.";
+            links.add(ChatbotMessageResponse.NavigationDto.builder().url("/dang-ky?role=shop").label("Đăng Ký Mở Gian Hàng Nhà Vườn").routeKey("REGISTER_SHOP").build());
+            links.add(ChatbotMessageResponse.NavigationDto.builder().url("/dang-ky?role=shipper").label("Đăng Ký Làm Tài Xế Giao Hàng").routeKey("REGISTER_SHIPPER").build());
+        }
+        // 3.1b. Khách hỏi cách đăng ký mở gian hàng Nhà vườn
+        else if (!isAdminRole && !isShopRole && !isShipperRole && mentionsPartnerShop) {
             targetRole = "SHOP";
             title = "Đăng Ký Mở Gian Hàng Nhà Vườn CapNong";
             desc = "1. Đăng ký tài khoản: Chọn vai trò Nhà vườn (Shop) tại biểu mẫu đăng ký.\n"
@@ -1583,7 +1738,7 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shop").label("Kênh Nhà Vườn (Nếu đã có tài khoản)").build());
         }
         // 3.2. Khách hỏi cách đăng ký làm tài xế / Shipper
-        else if (lowerMsg.contains("làm tài xế") || lowerMsg.contains("đăng ký shipper") || lowerMsg.contains("đăng ký giao hàng") || lowerMsg.contains("làm shipper")) {
+        else if (!isAdminRole && !isShopRole && !isShipperRole && mentionsPartnerShipper) {
             targetRole = "SHIPPER";
             title = "Đăng Ký Trở Thành Tài Xế Giao Hàng CapNong";
             desc = "1. Đăng ký tài khoản: Chọn vai trò Tài xế (Shipper) tại trang đăng ký.\n"
@@ -1591,6 +1746,35 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
                     + "3. Bật ứng dụng nhận chuyến và giao nông sản tươi cho khách.";
             links.add(ChatbotMessageResponse.NavigationDto.builder().url("/dang-ky?role=shipper").label("Đăng Ký Làm Tài Xế Giao Hàng").build());
             links.add(ChatbotMessageResponse.NavigationDto.builder().url("/shipper").label("Cổng Tài Xế (Nếu đã có tài khoản)").build());
+        }
+        // 3.3. Người dùng đang đăng nhập ADMIN (System Admin / Hub Admin / Campaign Admin)
+        else if (isAdminRole) {
+            if (user != null && user.getManagedHub() != null) {
+                targetRole = "HUB_ADMIN";
+                title = "Hướng Dẫn Vận Hành Điểm Trung Chuyển (" + user.getManagedHub().getName() + ")";
+                desc = "1. Nhận hàng từ xe tải HubTrip: Quét mã QR hoặc đối soát từng thùng tại Không gian Hub khi xe cập bến.\n"
+                        + "2. Báo/gỡ sự cố thùng hàng & duyệt hoàn hàng giao thất bại thuộc phạm vi Hub của bạn.\n"
+                        + "3. Xử lý khiếu nại Damage Claim của đơn hàng giao từ Hub phụ trách.";
+                links.add(ChatbotMessageResponse.NavigationDto.builder().url("/admin/hubs").label("Mở Không gian Hub phụ trách").routeKey("ADMIN_HUBS").build());
+            } else if (user != null && user.getManagedCampaign() != null) {
+                targetRole = "CAMPAIGN_ADMIN";
+                title = "Hướng Dẫn Điều Phối Chiến Dịch (" + user.getManagedCampaign().getTitle() + ")";
+                desc = "1. Tiếp nhận & cân đo lô nông sản từ nhà vườn tại điểm tập kết, đối chiếu sản lượng thực.\n"
+                        + "2. Đóng thùng, in tem QR và xử lý thiếu hụt sản lượng (Shortfall FIFO) theo thứ tự cọc.\n"
+                        + "3. Chốt chuyến xe HubTrip ra các điểm trung chuyển.";
+                links.add(ChatbotMessageResponse.NavigationDto.builder().url("/admin/campaigns").label("Mở Không gian Chiến dịch").routeKey("ADMIN_CAMPAIGNS").build());
+            } else {
+                targetRole = "SYSTEM_ADMIN";
+                title = "Hướng Dẫn Vận Hành Quản Trị Tổng (System Admin)";
+                desc = "1. Hàng chờ duyệt: Xử lý hồ sơ KYC (Shop/Tài xế), sản phẩm chờ duyệt và đề xuất chiến dịch từ nhà vườn.\n"
+                        + "2. Phân quyền phạm vi: Gắn Hub Admin (Quản lý Hub) và Campaign Admin (Nhân sự chiến dịch).\n"
+                        + "3. Tài chính & Tranh chấp: Duyệt rút tiền, đối soát tiền mặt COD tài xế và phân xử tranh chấp / Damage Claim.";
+                links.add(ChatbotMessageResponse.NavigationDto.builder().url("/admin/kyc").label("Duyệt KYC đối tác").routeKey("ADMIN_KYC").build());
+                links.add(ChatbotMessageResponse.NavigationDto.builder().url("/admin/campaigns").label("Quản lý Chiến dịch").routeKey("ADMIN_CAMPAIGNS").build());
+                links.add(ChatbotMessageResponse.NavigationDto.builder().url("/admin/disputes").label("Tranh chấp & Claims").routeKey("ADMIN_DISPUTES").build());
+                links.add(ChatbotMessageResponse.NavigationDto.builder().url("/admin/wallet").label("Ví Sàn & Rút tiền").routeKey("ADMIN_WALLET").build());
+                links.add(ChatbotMessageResponse.NavigationDto.builder().url("/admin/cod").label("Đối soát COD").routeKey("ADMIN_COD").build());
+            }
         }
         // 3.3. Người dùng đang đăng nhập SHOP (hỏi tổng quan)
         else if (isShopRole) {
@@ -1649,6 +1833,7 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
 
     // Case 6.1: Mua lại đơn hàng cũ 1-click
     @Override
+    @Transactional(readOnly = true)
     public ChatbotMessageResponse reorderRecent(Integer orderId, Integer userId) {
         if (userId == null) {
             return ChatbotMessageResponse.builder()
@@ -1762,8 +1947,10 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
         String formattedDate = targetOrder.getCreatedAt() != null
                 ? targetOrder.getCreatedAt().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))
                 : "";
-        String shopName = (targetOrder.getShop() != null && targetOrder.getShop().getFullName() != null)
-                ? targetOrder.getShop().getFullName()
+        String shopName = targetOrder.getShop() != null
+                ? (targetOrder.getShop().getShopName() != null && !targetOrder.getShop().getShopName().isBlank()
+                ? targetOrder.getShop().getShopName()
+                : (targetOrder.getShop().getFullName() != null ? targetOrder.getShop().getFullName() : "Nhà vườn đối tác"))
                 : "Nhà vườn đối tác";
         String orderStatus = targetOrder.getStatus() != null ? targetOrder.getStatus().name() : "";
 
@@ -1782,7 +1969,9 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             stockWarning = "Tất cả sản phẩm trong đơn hàng này hiện đã hết hàng.";
         }
 
-        if ("PENDING".equalsIgnoreCase(orderStatus) || "PROCESSING".equalsIgnoreCase(orderStatus) || "SHIPPING".equalsIgnoreCase(orderStatus)) {
+        if ("PENDING".equalsIgnoreCase(orderStatus) || "PAID".equalsIgnoreCase(orderStatus)
+                || "CONFIRMED".equalsIgnoreCase(orderStatus) || "READY".equalsIgnoreCase(orderStatus)
+                || "PICKED_UP".equalsIgnoreCase(orderStatus) || "SHIPPING".equalsIgnoreCase(orderStatus)) {
             headerMessage = "⚠️ Lưu ý: Đơn hàng #" + targetOrder.getOrderId() + " của bạn hiện đang được chuẩn bị/giao hàng. " + headerMessage;
         }
 
@@ -1809,6 +1998,7 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
 
     // Case 6.2: Nông sản xả gấp / Flash rescue
     @Override
+    @Transactional(readOnly = true)
     public ChatbotMessageResponse getFlashRescueItems() {
         // Chỉ lấy sản phẩm đang giảm giá thật; trang lớn hơn số cần lấy vì không lọc được theo giảm giá trong truy vấn.
         Page<Product> products = productRepository.findAll(
@@ -1864,8 +2054,44 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
     // Case 7.1: Thực đơn bệnh lý & AI Meal Plan
     // Case 7.1: Thực đơn bệnh lý & AI Meal Plan
     @Override
+    @Transactional(readOnly = true)
     public ChatbotMessageResponse bridgeMealPlan(String conditionQuery, Integer userId) {
-        String cond = (conditionQuery != null && !conditionQuery.isBlank()) ? conditionQuery.toLowerCase() : "tiểu đường";
+        // Đọc hồ sơ sức khỏe & Kế hoạch ăn uống TRƯỚC khi chọn mẫu thực đơn để tư vấn đúng bệnh lý đã lưu
+        User buyer = null;
+        List<String> savedConditions = List.of();
+        List<BuildPlan> recentPlans = List.of();
+        if (userId != null) {
+            buyer = userRepository.findById(userId).orElse(null);
+            if (userHealthConditionRepository != null) {
+                try {
+                    List<String> scalarConds = userHealthConditionRepository.findConditionNamesByBuyerId(userId);
+                    if (scalarConds != null && !scalarConds.isEmpty()) {
+                        savedConditions = scalarConds;
+                    } else {
+                        savedConditions = userHealthConditionRepository.findByBuyer_Id(userId).stream()
+                                .filter(hc -> hc.getCondition() != null && hc.getCondition().getName() != null)
+                                .map(hc -> hc.getCondition().getName())
+                                .toList();
+                    }
+                } catch (Exception ignored) {}
+            }
+            if (buildPlanRepository != null) {
+                try {
+                    recentPlans = buildPlanRepository.findTop5ByBuyer_IdOrderByPlanIdDesc(userId);
+                } catch (Exception ignored) {}
+            }
+        }
+
+        String rawQuery = (conditionQuery != null) ? conditionQuery.toLowerCase() : "";
+        boolean explicitConditionInQuery = rawQuery.contains("tiểu đường") || rawQuery.contains("đái tháo đường") || rawQuery.contains("đường huyết")
+                || rawQuery.contains("dạ dày") || rawQuery.contains("bao tử") || rawQuery.contains("trào ngược") || rawQuery.contains("tiêu hóa")
+                || rawQuery.contains("huyết áp") || rawQuery.contains("tim mạch") || rawQuery.contains("mỡ máu")
+                || rawQuery.contains("giảm cân") || rawQuery.contains("eat clean") || rawQuery.contains("ăn kiêng");
+        String cond = explicitConditionInQuery
+                ? rawQuery
+                : (!savedConditions.isEmpty()
+                    ? String.join(" ", savedConditions).toLowerCase()
+                    : (!rawQuery.isBlank() ? rawQuery : "eat clean"));
         String conditionName;
         String advice;
         List<String> sampleMeals = new ArrayList<>();
@@ -1928,6 +2154,25 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             searchKeyword = "xà lách";
         }
 
+        // Ghi chú hồ sơ sức khỏe & Kế hoạch ăn uống thật của user nếu đã đăng nhập
+        String realProfileNote = "";
+        if (userId != null) {
+            StringBuilder profileSb = new StringBuilder();
+            if (buyer != null && buyer.getDietPreference() != null) {
+                profileSb.append(" Chế độ ăn đã lưu: ").append(buyer.getDietPreference().name()).append(".");
+            }
+            if (!savedConditions.isEmpty()) {
+                profileSb.append(" Bệnh lý trong hồ sơ: ").append(String.join(", ", savedConditions)).append(".");
+            }
+            if (!recentPlans.isEmpty()) {
+                BuildPlan latest = recentPlans.get(0);
+                profileSb.append(" Bạn đang có ").append(recentPlans.size()).append(" kế hoạch bữa ăn (gần nhất: '")
+                        .append(latest.getPlanName() != null ? latest.getPlanName() : ("Plan #" + latest.getPlanId()))
+                        .append("' - ").append(latest.getStatus() != null ? latest.getStatus().name() : "").append(").");
+            }
+            realProfileNote = profileSb.toString();
+        }
+
         // Bỏ các gợi ý có tên trùng chất gây dị ứng trong hồ sơ. Chỉ so được theo tên nên phải nói rõ với khách.
         List<String> allergens = allergensOf(userId);
         if (!allergens.isEmpty()) {
@@ -1935,6 +2180,9 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             good.removeIf(name -> mentionsAllergen(name, allergens));
             advice += " Hồ sơ của bạn ghi nhận dị ứng: " + String.join(", ", allergens)
                     + ". CapNong đã bỏ các gợi ý có tên trùng với những chất này, nhưng bạn vẫn nên kiểm tra kỹ thành phần trước khi dùng.";
+        }
+        if (!realProfileNote.isEmpty()) {
+            advice += realProfileNote;
         }
 
         // Lấy 2-3 sản phẩm thật đang có bán trên sàn phù hợp với bệnh lý/chế độ ăn này
@@ -2160,6 +2408,7 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
 
     // Case 8.1: Tra cứu Dấu chân xanh & kg giải cứu - DỮ LIỆU THẬT 100% CỦA TÀI KHOẢN
     @Override
+    @Transactional(readOnly = true)
     public ChatbotMessageResponse getGreenImpact(Integer userId) {
         if (userId == null) {
             return ChatbotMessageResponse.builder()
@@ -2225,9 +2474,34 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
                 .build();
     }
 
-    // Case 9.1: Hỗ trợ thanh toán PayOS / chuyển khoản
+    // Case 9.1: Hỗ trợ thanh toán PayOS / chuyển khoản / đối soát theo vai trò
     @Override
+    @Transactional(readOnly = true)
     public ChatbotMessageResponse assistPayment(Integer orderId, Integer userId) {
+        User caller = (userId != null) ? userRepository.findById(userId).orElse(null) : null;
+        String roleName = (caller != null && caller.getRole() != null && caller.getRole().getName() != null)
+                ? caller.getRole().getName().trim().toUpperCase(Locale.ROOT)
+                : "BUYER";
+
+        if ("SHOP".equals(roleName) || "SHIPPER".equals(roleName) || "ADMIN".equals(roleName)) {
+            String guidance = switch (roleName) {
+                case "SHOP" -> "Doanh thu bán hàng và tiền chiến dịch sẽ vào Số dư tạm giữ trước khi chuyển sang Số dư khả dụng sau khi đơn hoàn tất (hết hạn khiếu nại 24h) hoặc chiến dịch chi trả 70%. Bạn kiểm tra đối soát chi tiết trong Ví Nhà vườn.";
+                case "SHIPPER" -> "Khi thu tiền mặt COD hoặc nhận cước giao hàng/HubTrip, hệ thống đối soát trực tiếp qua Ví Tài xế (bạn có thể nạp PayOS bù âm COD hoặc gửi yêu cầu rút tiền khả dụng).";
+                default -> "Quản trị viên theo dõi đối soát dòng tiền PayOS, tiền COD và yêu cầu rút tiền trong Ví Sàn & mục Đối soát COD.";
+            };
+            return ChatbotMessageResponse.builder()
+                    .type(AiResponseType.PAYMENT_ASSISTANCE)
+                    .message("Thông tin đối soát thanh toán & Ví theo vai trò:")
+                    .paymentAssistance(ChatbotMessageResponse.PaymentAssistanceDto.builder()
+                            .paymentMethod("WALLET / PAYOS")
+                            .paymentStatus(roleName)
+                            .guidance(guidance)
+                            .supportHotline(supportProperties.getHotline())
+                            .build())
+                    .timestamp(LocalDateTime.now())
+                    .build();
+        }
+
         Order order = null;
         if (userId != null) {
             if (orderId != null) {
@@ -2259,18 +2533,27 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
 
     // Case 9.2: Tra cứu ví CapNong an toàn
     @Override
+    @Transactional(readOnly = true)
     public ChatbotMessageResponse getWalletInfo(Integer userId) {
         if (userId == null) {
             return ChatbotMessageResponse.builder()
                     .type(AiResponseType.NAVIGATION)
                     .message("Vui lòng đăng nhập để kiểm tra thông tin ví tiền CapNong của bạn nhé!")
-                    .navigation(ChatbotMessageResponse.NavigationDto.builder().url("/login").label("Đăng nhập").build())
+                    .navigation(ChatbotMessageResponse.NavigationDto.builder().url("/login").label("Đăng nhập").routeKey("LOGIN").build())
                     .timestamp(LocalDateTime.now())
                     .build();
         }
 
         User user = userRepository.findById(userId).orElse(null);
-        String type = user != null ? walletTypeOf(user) : null;
+        if (user == null) {
+            return ChatbotMessageResponse.builder()
+                    .type(AiResponseType.NAVIGATION)
+                    .message("Không tìm thấy thông tin tài khoản. Vui lòng đăng nhập lại để kiểm tra ví CapNong!")
+                    .navigation(ChatbotMessageResponse.NavigationDto.builder().url("/dang-nhap").label("Đăng nhập lại").routeKey("LOGIN").build())
+                    .timestamp(LocalDateTime.now())
+                    .build();
+        }
+        String type = walletTypeOf(user);
         if (type == null) {
             return ChatbotMessageResponse.builder()
                     .type(AiResponseType.NAVIGATION)
@@ -2281,14 +2564,24 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
         }
 
         String bank = user.getBankName() != null && !user.getBankName().isBlank() ? user.getBankName() : null;
-        String acc = user.getBankAccount() != null && user.getBankAccount().length() >= 4
-                ? "**** " + user.getBankAccount().substring(user.getBankAccount().length() - 4)
+        String rawAcc = user.getBankAccount();
+        if (userBankAccountRepository != null) {
+            List<UserBankAccount> bankAccounts = userBankAccountRepository.findByUser_IdOrderByIsDefaultDescIdAsc(userId);
+            if (bankAccounts != null && !bankAccounts.isEmpty()) {
+                UserBankAccount primaryBank = bankAccounts.get(0);
+                bank = primaryBank.getBankName();
+                rawAcc = primaryBank.getBankAccountNumber();
+            }
+        }
+        String acc = rawAcc != null && rawAcc.length() >= 4
+                ? "**** " + rawAcc.substring(rawAcc.length() - 4)
                 : null;
 
         // Chỉ đọc: chưa có ví thì coi như số dư 0, không tạo ví từ chatbot.
         Wallet wallet = walletRepository.findFirstByUser_IdAndType(userId, type).orElse(null);
         BigDecimal balance = wallet != null && wallet.getTotalBalance() != null ? wallet.getTotalBalance() : BigDecimal.ZERO;
         BigDecimal frozen = wallet != null && wallet.getFrozenBalance() != null ? wallet.getFrozenBalance() : BigDecimal.ZERO;
+        BigDecimal codReserved = wallet != null && wallet.getCodReserved() != null ? wallet.getCodReserved() : BigDecimal.ZERO;
         List<ChatbotMessageResponse.WalletTransactionDto> recent = wallet == null ? List.of()
                 : walletTransactionRepository
                         .findByWallet_WalletIdOrderByCreatedAtDescIdDesc(wallet.getWalletId(), PageRequest.of(0, 3))
@@ -2306,11 +2599,25 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
             message = "Ví đang bị tạm khóa nên chưa rút được tiền. Bạn liên hệ CapNong để được hỗ trợ nhé.";
         } else if ("SHIPPER".equals(type) && balance.signum() < 0) {
             message = "Số dư âm vì bạn đang giữ tiền mặt COD chưa nộp về sàn. Số dư trở lại bình thường khi CapNong xác nhận đã nhận tiền.";
+        } else if ("SHIPPER".equals(type)) {
+            BigDecimal usable = balance.subtract(codReserved);
+            message = "Phí sàn tài xế là 3%. Đang giữ chỗ ký quỹ COD: " + formatCurrency(codReserved)
+                    + ", hạn mức khả dụng nhận đơn COD: " + formatCurrency(usable) + ". Bạn có thể nạp PayOS hoặc rút tiền (>= 50.000đ) trong Ví.";
         } else if ("BUYER".equals(type)) {
-            message = "Ví nhận tiền hoàn từ các yêu cầu trả hàng. Bạn có thể rút số dư về tài khoản ngân hàng trong Ví của tôi.";
+            Wallet refWallet = walletRepository.findFirstByUser_IdAndType(userId, "REFERRAL").orElse(null);
+            String refNote = (refWallet != null && refWallet.getTotalBalance() != null && refWallet.getTotalBalance().signum() > 0)
+                    ? " Ngoài ra bạn có " + formatCurrency(refWallet.getTotalBalance()) + " trong Ví Hoa Hồng Tiếp Thị Liên Kết (Referral)."
+                    : "";
+            message = "Ví nhận tiền hoàn từ các yêu cầu trả hàng/shortfall, có thể dùng để thanh toán đơn hoặc rút tối thiểu 50.000đ về ngân hàng." + refNote;
         } else {
-            message = "Tiền tạm giữ được cộng vào số dư khi đơn hoàn tất. Bạn có thể rút số dư về tài khoản ngân hàng trong Ví của tôi.";
+            message = "Tiền tạm giữ được cộng vào số dư khả dụng sau khi đơn hoàn tất (phí sàn đơn thường 10%, chiến dịch 30%). Bạn có thể rút tối thiểu 50.000đ về ngân hàng.";
         }
+
+        String navUrl = switch (type) {
+            case "SHOP" -> "/shop?tab=wallet";
+            case "SHIPPER" -> "/shipper?tab=wallet";
+            default -> "/my-wallet";
+        };
 
         ChatbotMessageResponse.WalletInfoDto dto = ChatbotMessageResponse.WalletInfoDto.builder()
                 .walletStatus(walletStatusLabel(wallet))
@@ -2323,7 +2630,7 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
                 .linkedBankName(bank)
                 .linkedBankAccount(acc)
                 .message(message)
-                .navigationUrl("/my-wallet")
+                .navigationUrl(navUrl)
                 .navigationLabel("Mở Ví của tôi")
                 .build();
 
@@ -2355,11 +2662,13 @@ public class ChatbotActionServiceImpl implements ChatbotActionService {
 
     // Case 10.1: Đổi thông tin nhận hàng khẩn cấp (Địa chỉ / Số điện thoại)
     @Override
+    @Transactional(readOnly = true)
     public ChatbotMessageResponse handleUpdateShippingInfo(Integer orderId, Integer userId) {
         return handleUpdateShippingInfo(orderId, null, userId);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public ChatbotMessageResponse handleUpdateShippingInfo(Integer orderId, String userMessage, Integer userId) {
         if (userId == null) {
             return ChatbotMessageResponse.builder()

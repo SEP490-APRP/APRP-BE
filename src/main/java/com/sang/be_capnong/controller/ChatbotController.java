@@ -3,6 +3,7 @@ package com.sang.be_capnong.controller;
 import com.sang.be_capnong.dto.request.ChatbotMessageRequest;
 import com.sang.be_capnong.dto.response.ApiResponse;
 import com.sang.be_capnong.dto.response.ChatHistoryResponse;
+import com.sang.be_capnong.dto.response.ChatbotConfigResponse;
 import com.sang.be_capnong.dto.response.ChatbotMessageResponse;
 import com.sang.be_capnong.service.ChatbotService;
 import com.sang.be_capnong.service.impl.ChatbotRateLimiter;
@@ -26,6 +27,14 @@ public class ChatbotController {
 
     ChatbotService chatbotService;
     ChatbotRateLimiter chatbotRateLimiter;
+
+    @GetMapping("/config")
+    public ApiResponse<ChatbotConfigResponse> getConfig() {
+        Integer userId = SecurityUtils.getCurrentUserIdOrNull();
+        return ApiResponse.<ChatbotConfigResponse>builder()
+                .result(chatbotService.getConfig(userId))
+                .build();
+    }
 
     @PostMapping("/message")
     public ApiResponse<ChatbotMessageResponse> sendMessage(@RequestBody @Valid ChatbotMessageRequest request,
