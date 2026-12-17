@@ -10,6 +10,7 @@ import com.sang.be_capnong.dto.request.UserUpdateRequest;
 import com.sang.be_capnong.dto.request.VerifyOtpRequest;
 import com.sang.be_capnong.dto.response.ApiResponse;
 import com.sang.be_capnong.dto.response.PageResponse;
+import com.sang.be_capnong.dto.response.PublicShopResponse;
 import com.sang.be_capnong.dto.response.UserResponse;
 import com.sang.be_capnong.service.UserService;
 import jakarta.validation.Valid;
@@ -109,6 +110,23 @@ public class UserController {
         MultipartFile targetFile = logoUrl != null ? logoUrl : (image != null ? image : file);
         return ApiResponse.<UserResponse>builder()
                 .result(userService.updateAvatar(targetFile))
+                .build();
+    }
+
+    @PatchMapping("/me/shop-active")
+    @PreAuthorize("hasRole('SHOP')")
+    public ApiResponse<UserResponse> updateMyShopActive(@RequestParam("active") boolean active) {
+        log.info("REST request to update current shop active status: {}", active);
+        return ApiResponse.<UserResponse>builder()
+                .result(userService.updateMyShopActive(active))
+                .build();
+    }
+
+    @GetMapping("/shops/{shopId}/public")
+    public ApiResponse<PublicShopResponse> getPublicShopById(@PathVariable("shopId") Integer shopId) {
+        log.info("REST request to get public shop summary for id: {}", shopId);
+        return ApiResponse.<PublicShopResponse>builder()
+                .result(userService.getPublicShopById(shopId))
                 .build();
     }
 

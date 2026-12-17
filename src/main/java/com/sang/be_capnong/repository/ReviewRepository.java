@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
+import java.util.Collection;
 import java.util.List;
 
 @Repository
@@ -36,6 +37,9 @@ public interface ReviewRepository extends JpaRepository<Review, Integer> {
 
     @Query("SELECT COALESCE(AVG(r.ratingStar), 0.0) FROM Review r WHERE r.shop.id = :shopId")
     Double getAverageRatingByShopId(@Param("shopId") int shopId);
+
+    @Query("SELECT r.shop.id, COALESCE(AVG(r.ratingStar), 0.0), COUNT(r) FROM Review r WHERE r.shop.id IN :shopIds GROUP BY r.shop.id")
+    List<Object[]> findShopRatingStatsByShopIds(@Param("shopIds") Collection<Integer> shopIds);
 
     @Query("SELECT COALESCE(AVG(r.ratingStar), 0.0) FROM Review r WHERE r.product.productId = :productId")
     Double getAverageRatingByProductId(@Param("productId") int productId);

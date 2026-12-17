@@ -406,6 +406,15 @@ public class OrderServiceImpl implements OrderService {
         return total.subtract(wallet).max(BigDecimal.ZERO);
     }
 
+    private static void validateShopAcceptingOrders(User shop) {
+        if (shop == null || shop.getStatus() != UserStatus.ACTIVE) {
+            throw new AppException(ErrorCode.SHOP_NOT_FOUND);
+        }
+        if (Boolean.FALSE.equals(shop.getShopActive())) {
+            throw new AppException(ErrorCode.SHOP_NOT_ACTIVE);
+        }
+    }
+
     @lombok.Data
     @lombok.Builder
     @lombok.NoArgsConstructor
@@ -446,10 +455,7 @@ public class OrderServiceImpl implements OrderService {
             Product product = productRepository.findById(prodId)
                     .orElseThrow(() -> new AppException(ErrorCode.PRODUCT_NOT_FOUND));
             if (!"ACTIVE".equalsIgnoreCase(product.getStatus())) throw new AppException(ErrorCode.PRODUCT_NOT_FOUND);
-            User productShop = product.getShop();
-            if (productShop == null || productShop.getStatus() != UserStatus.ACTIVE) {
-                throw new AppException(ErrorCode.SHOP_NOT_FOUND);
-            }
+            validateShopAcceptingOrders(product.getShop());
             int available = product.getStockQuantity() != null ? product.getStockQuantity() : 0;
             if (available < requested) {
                 String img = (product.getImages() != null && !product.getImages().isEmpty())
@@ -473,10 +479,7 @@ public class OrderServiceImpl implements OrderService {
             MysteryBox box = mysteryBoxRepository.findById(boxId)
                     .orElseThrow(() -> new AppException(ErrorCode.MYSTERY_BOX_NOT_FOUND));
             if (!Boolean.TRUE.equals(box.getIsActive())) throw new AppException(ErrorCode.MYSTERY_BOX_NOT_FOUND);
-            User boxShop = box.getShop();
-            if (boxShop == null || boxShop.getStatus() != UserStatus.ACTIVE) {
-                throw new AppException(ErrorCode.SHOP_NOT_FOUND);
-            }
+            validateShopAcceptingOrders(box.getShop());
             int sold = box.getSoldQuantity() == null ? 0 : box.getSoldQuantity();
             int remaining = Math.max(0, (box.getTotalQuantity() == null ? 0 : box.getTotalQuantity()) - sold);
             if (remaining < requested) {
@@ -498,10 +501,7 @@ public class OrderServiceImpl implements OrderService {
             BuildCombo combo = buildComboRepository.findById(comboId)
                     .orElseThrow(() -> new AppException(ErrorCode.COMBO_NOT_FOUND));
             if (!"ACTIVE".equalsIgnoreCase(combo.getStatus())) throw new AppException(ErrorCode.COMBO_NOT_FOUND);
-            User comboShop = combo.getShop();
-            if (comboShop == null || comboShop.getStatus() != UserStatus.ACTIVE) {
-                throw new AppException(ErrorCode.SHOP_NOT_FOUND);
-            }
+            validateShopAcceptingOrders(combo.getShop());
             int sold = combo.getSoldQuantity() == null ? 0 : combo.getSoldQuantity();
             int remaining = Math.max(0, (combo.getTotalQuantity() == null ? 0 : combo.getTotalQuantity()) - sold);
             if (remaining < requested) {

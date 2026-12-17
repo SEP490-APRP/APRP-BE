@@ -9,6 +9,7 @@ import com.sang.be_capnong.dto.request.UserCreationRequest;
 import com.sang.be_capnong.dto.request.UserUpdateRequest;
 import com.sang.be_capnong.dto.request.VerifyOtpRequest;
 import com.sang.be_capnong.dto.response.PageResponse;
+import com.sang.be_capnong.dto.response.PublicShopResponse;
 import com.sang.be_capnong.dto.response.UserResponse;
 
 import org.springframework.web.multipart.MultipartFile;
@@ -36,6 +37,10 @@ public interface UserService {
     void changePassword(ChangePasswordRequest request);
 
     UserResponse updateAvatar(MultipartFile file);
+
+    UserResponse updateMyShopActive(boolean active);
+
+    PublicShopResponse getPublicShopById(Integer shopId);
 
     UserResponse updateUser(Integer userId, UserUpdateRequest request);
 

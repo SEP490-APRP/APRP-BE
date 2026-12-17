@@ -11,6 +11,7 @@ import com.sang.be_capnong.dto.request.VerifyOtpRequest;
 import com.sang.be_capnong.dto.response.AdminUserReportItemResponse;
 import com.sang.be_capnong.dto.response.AdminUserReportResponse;
 import com.sang.be_capnong.dto.response.PageResponse;
+import com.sang.be_capnong.dto.response.PublicShopResponse;
 import com.sang.be_capnong.dto.response.ShopRiskFlagResponse;
 import com.sang.be_capnong.dto.response.UserResponse;
 import com.sang.be_capnong.entity.Order;
@@ -54,8 +55,10 @@ import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -274,6 +277,7 @@ public class UserServiceImpl implements UserService {
         User user = userRepository.findById(currentUserId)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
         UserResponse response = userMapper.toUserResponse(user);
+        syncShopRatingOnResponse(user, response);
         return enrichPenaltyAndRiskInfo(user, response);
     }
 
@@ -352,6 +356,51 @@ public class UserServiceImpl implements UserService {
 
         User savedUser = userRepository.save(user);
         return userMapper.toUserResponse(savedUser);
+    }
+
+    @Override
+    @Transactional
+    public UserResponse updateMyShopActive(boolean active) {
+        Integer currentUserId = SecurityUtils.getCurrentUserId();
+        log.info("updateMyShopActive for shop id: {}, active: {}", currentUserId, active);
+
+        User user = userRepository.findById(currentUserId)
+                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
+        if (user.getRole() == null || !"SHOP".equalsIgnoreCase(user.getRole().getName())) {
+            throw new AppException(ErrorCode.USER_NOT_A_SHOP);
+        }
+
+        user.setShopActive(active);
+        user.setUpdateAt(LocalDateTime.now());
+        User savedUser = userRepository.save(user);
+
+        UserResponse response = userMapper.toUserResponse(savedUser);
+        syncShopRatingOnResponse(savedUser, response);
+        return enrichPenaltyAndRiskInfo(savedUser, response);
+    }
+
+    @Override
+    public PublicShopResponse getPublicShopById(Integer shopId) {
+        User user = userRepository.findById(shopId)
+                .orElseThrow(() -> new AppException(ErrorCode.SHOP_NOT_FOUND));
+        if (user.getRole() == null || !"SHOP".equalsIgnoreCase(user.getRole().getName())) {
+            throw new AppException(ErrorCode.SHOP_NOT_FOUND);
+        }
+
+        return PublicShopResponse.builder()
+                .id(user.getId())
+                .shopName(user.getShopName())
+                .fullName(user.getFullName())
+                .phoneNumber(user.getPhoneNumber())
+                .address(user.getAddress())
+                .status(user.getStatus())
+                .shopActive(user.getShopActive())
+                .ratingAverage(computeEffectiveShopRating(user.getId()))
+                .description(user.getDescription())
+                .logoUrl(user.getLogoUrl())
+                .achievement(user.getAchievement())
+                .createAt(user.getCreateAt())
+                .build();
     }
 
     @Override
@@ -467,6 +516,7 @@ public class UserServiceImpl implements UserService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
         UserResponse response = userMapper.toUserResponse(user);
+        syncShopRatingOnResponse(user, response);
 
         Integer currentUserId = SecurityUtils.getCurrentUserIdOrNull();
         boolean isOwnerOrAdmin = (currentUserId != null && currentUserId.equals(userId)) || SecurityUtils.isAdmin();
@@ -482,6 +532,28 @@ public class UserServiceImpl implements UserService {
             enrichPenaltyAndRiskInfo(user, response);
         }
         return response;
+    }
+
+    private boolean isShopUser(User user) {
+        return user != null && user.getRole() != null && "SHOP".equalsIgnoreCase(user.getRole().getName());
+    }
+
+    private double computeEffectiveShopRating(int shopId) {
+        Long totalReviews = reviewRepository.countByShop_Id(shopId);
+        if (totalReviews == null || totalReviews == 0L) {
+            return 0.0;
+        }
+        Double avg = reviewRepository.getAverageRatingByShopId(shopId);
+        double rounded = (avg != null && avg > 0) ? Math.round(avg * 10.0) / 10.0 : 0.0;
+        if (rounded > 0 && countActiveRiskFlags(shopId) >= 3) {
+            rounded = Math.max(1.0, Math.round((rounded - 1.0) * 10.0) / 10.0);
+        }
+        return rounded;
+    }
+
+    private void syncShopRatingOnResponse(User user, UserResponse response) {
+        if (response == null || !isShopUser(user)) return;
+        response.setRatingAverage(computeEffectiveShopRating(user.getId()));
     }
 
     private UserResponse enrichPenaltyAndRiskInfo(User user, UserResponse response) {
@@ -600,7 +672,36 @@ public class UserServiceImpl implements UserService {
         }
 
         Page<UserResponse> responsePage = userPage.map(userMapper::toUserResponse);
+        syncShopRatingsForPage(userPage.getContent(), responsePage.getContent());
         return PageResponse.from(responsePage);
+    }
+
+    private void syncShopRatingsForPage(List<User> users, List<UserResponse> responses) {
+        List<Integer> shopIds = users.stream()
+                .filter(this::isShopUser)
+                .map(User::getId)
+                .toList();
+        if (shopIds.isEmpty()) return;
+
+        Map<Integer, Double> avgByShop = new HashMap<>();
+        for (Object[] row : reviewRepository.findShopRatingStatsByShopIds(shopIds)) {
+            Integer sid = ((Number) row[0]).intValue();
+            Double avg = row[1] != null ? ((Number) row[1]).doubleValue() : 0.0;
+            long count = row[2] != null ? ((Number) row[2]).longValue() : 0L;
+            if (count > 0 && avg > 0) {
+                double rounded = Math.round(avg * 10.0) / 10.0;
+                if (countActiveRiskFlags(sid) >= 3) {
+                    rounded = Math.max(1.0, Math.round((rounded - 1.0) * 10.0) / 10.0);
+                }
+                avgByShop.put(sid, rounded);
+            }
+        }
+
+        for (int i = 0; i < users.size() && i < responses.size(); i++) {
+            if (isShopUser(users.get(i))) {
+                responses.get(i).setRatingAverage(avgByShop.getOrDefault(users.get(i).getId(), 0.0));
+            }
+        }
     }
 
     // =========================================================================

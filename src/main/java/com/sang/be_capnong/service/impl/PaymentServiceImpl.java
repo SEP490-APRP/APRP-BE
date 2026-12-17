@@ -516,6 +516,8 @@ public class PaymentServiceImpl implements PaymentService {
             for (Order o : coveredOrders) {
                 if (o.getStatus() == OrderStatus.AWAITING_PAYMENT || o.getStatus() == OrderStatus.PENDING) {
                     o.setStatus(OrderStatus.PAID);
+                    o.setPaymentMethod("PAYOS");
+                    o.setCodAmount(BigDecimal.ZERO);
                     orderRepository.save(o);
                     // Tiền đã vào sàn -> Shop và Sàn thấy phần của mình ở mục "tạm giữ"
                     walletService.holdShopAndPlatformIncome(o.getOrderId());
