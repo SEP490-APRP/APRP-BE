@@ -129,6 +129,13 @@ logging:
         web: INFO
 
 # ===============================
+# REFERRAL / AFFILIATE (PRODUCTION)
+# ===============================
+capnong:
+  referral:
+    base-url: ${CAPNONG_REFERRAL_BASE_URL:https://capnong.com/ref/}
+
+# ===============================
 # GOOGLE CLOUD (AI MODERATION, MAPS, GEMINI)
 # ===============================
 google:

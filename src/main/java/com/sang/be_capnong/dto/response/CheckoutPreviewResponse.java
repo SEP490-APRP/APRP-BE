@@ -37,6 +37,12 @@ public class CheckoutPreviewResponse {
         BigDecimal weightSurcharge;
         BigDecimal shippingFee;
         BigDecimal voucherDiscount;
+        @Builder.Default
+        BigDecimal shopGoodsDiscount = BigDecimal.ZERO;
+        @Builder.Default
+        BigDecimal platformGoodsDiscount = BigDecimal.ZERO;
+        @Builder.Default
+        BigDecimal platformShippingDiscount = BigDecimal.ZERO;
         BigDecimal totalAmount;
         List<OrderDetailResponse> items;
         java.util.Map<String, BigDecimal> voucherDiscountsDetail;

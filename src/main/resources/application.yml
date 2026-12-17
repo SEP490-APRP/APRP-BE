@@ -37,8 +37,8 @@ capnong:
     # Đơn PayOS chờ thanh toán quá số phút này sẽ tự huỷ, trả kho (0 = tắt). Link PayOS cũng hết hạn cùng lúc.
     expire-minutes: ${CAPNONG_PAYMENT_EXPIRE_MINUTES:30}
   referral:
-    # URL cơ sở cho link tiếp thị (Local: http://localhost:5173/ref/ - Prod: https://capnong.com/ref/)
-    base-url: ${CAPNONG_REFERRAL_BASE_URL:http://localhost:5173/ref/}
+    # URL cơ sở cho link tiếp thị (Local: http://localhost:3000/ref/ - Prod: https://capnong.com/ref/)
+    base-url: ${CAPNONG_REFERRAL_BASE_URL:http://localhost:3000/ref/}
     # Tỷ lệ hoa hồng mặc định (%) cho sản phẩm tiếp thị
     default-commission-rate: ${CAPNONG_REFERRAL_COMMISSION_RATE:2.0}
     # Số đơn hàng tối đa được tính hoa hồng cho mỗi attribution (0 = không giới hạn trong 7 ngày)
@@ -47,6 +47,10 @@ capnong:
     window-days: ${CAPNONG_REFERRAL_WINDOW_DAYS:7}
     # Giới hạn số lượt nhấp được ghi nhận từ 1 IP trong 1 phút
     click-rate-limit-per-ip: ${CAPNONG_REFERRAL_CLICK_RATE_LIMIT:10}
+    # Tỷ lệ phí cổng thanh toán PayOS ước tính dùng để chặn trần phí sàn thực thu
+    payos-fee-rate: ${CAPNONG_REFERRAL_PAYOS_FEE_RATE:0.02}
+    # Số ngày lưu log click (IP/User-Agent) trước khi tự động dọn dẹp
+    click-retention-days: ${CAPNONG_REFERRAL_CLICK_RETENTION_DAYS:30}
   shipping:
     # Cước ship lẻ theo khoảng cách (VND)
     fee-under-5km: ${CAPNONG_SHIP_FEE_UNDER_5KM:18000}

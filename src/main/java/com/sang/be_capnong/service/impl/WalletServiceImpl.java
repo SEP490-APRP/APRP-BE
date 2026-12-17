@@ -1789,8 +1789,14 @@ public class WalletServiceImpl implements WalletService {
                 .createdAt(LocalDateTime.now())
                 .build());
 
-        log.info("[Wallet] Credited referral commission {} to referrer #{} (buyer wallet #{}). New balance={}",
-                amount, referrer.getId(), locked.getWalletId(), newBalance);
+        // Ghi nợ tương ứng từ ví Sàn (TYPE_PLATFORM) để bảo toàn cân đối kế toán hệ thống
+        Wallet platform = getPlatformWalletEntity();
+        credit(platform, order, WalletTransactionType.PLATFORM_REFERRAL_PAYOUT, amount.negate(),
+                "Chi trả hoa hồng tiếp thị liên kết #" + referralCommissionId
+                        + (order != null ? " (Đơn #" + order.getOrderId() + ")" : "") + ": -" + vnd(amount));
+
+        log.info("[Wallet] Credited referral commission {} to referrer #{} (buyer wallet #{}, debited platform #{}). New balance={}",
+                amount, referrer.getId(), locked.getWalletId(), platform.getWalletId(), newBalance);
     }
 
     private WalletResponse toResponse(Wallet w) {

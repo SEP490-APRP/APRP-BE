@@ -185,7 +185,7 @@ public class BuyerCampaignChatHandler {
                     .type(AiResponseType.NAVIGATION)
                     .persona(ctx.getPersona().name())
                     .message("Chương trình **Tiếp thị liên kết (Affiliate)** cho phép bạn tạo link giới thiệu sản phẩm, combo, túi mù hoặc nhà vườn — nhận hoa hồng mặc định **"
-                            + rate + "%** (ghi nhận đơn trong vòng **" + days + " ngày**), cộng vào Ví Referral khi đơn hoàn tất. Đăng nhập để lấy link ngay nhé!")
+                            + rate + "%** (ghi nhận đơn trong vòng **" + days + " ngày**), cộng vào Ví CapNong khi đơn hoàn tất và hết thời hạn đối soát. Đăng nhập để lấy link ngay nhé!")
                     .navigation(ChatbotMessageResponse.NavigationDto.builder()
                             .url("/dang-nhap")
                             .label("Đăng nhập để tham gia Affiliate")
@@ -212,7 +212,7 @@ public class BuyerCampaignChatHandler {
                 .commissionRatePercent(rate)
                 .attributionDays(days)
                 .topLinks(topLinks)
-                .navigationUrl("/my-wallet")
+                .navigationUrl("/my-wallet?tab=affiliate")
                 .navigationLabel("Mở Ví & Bảng điều khiển Affiliate")
                 .routeKey("WALLET")
                 .build();

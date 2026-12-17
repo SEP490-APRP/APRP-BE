@@ -10,6 +10,9 @@ import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "referral_attributions",
+        uniqueConstraints = {
+                @UniqueConstraint(name = "uk_attr_buyer_link", columnNames = {"buyer_id", "referral_link_id"})
+        },
         indexes = {
                 @Index(name = "idx_attr_buyer_target", columnList = "buyer_id, target_type, target_id, status"),
                 @Index(name = "idx_attr_expires", columnList = "expires_at")
