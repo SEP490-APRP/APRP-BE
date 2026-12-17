@@ -49,6 +49,9 @@ public class ChatbotRateLimiter {
         }
         if (windows.size() > 10_000) {
             windows.values().removeIf(w -> now - w.startedAt() >= WINDOW_MILLIS);
+            if (windows.size() > 10_000) {
+                windows.clear();
+            }
         }
     }
 }

@@ -13,6 +13,7 @@ import com.sang.be_capnong.entity.*;
 import com.sang.be_capnong.enums.AttributionStatus;
 import com.sang.be_capnong.enums.CommissionStatus;
 import com.sang.be_capnong.enums.ReferralTargetType;
+import com.sang.be_capnong.enums.UserStatus;
 import com.sang.be_capnong.exception.AppException;
 import com.sang.be_capnong.exception.ErrorCode;
 import com.sang.be_capnong.mapper.ReferralMapper;
@@ -22,18 +23,24 @@ import com.sang.be_capnong.util.SecurityUtils;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
+import lombok.experimental.NonFinal;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -55,6 +62,10 @@ public class ReferralServiceImpl implements ReferralService {
     ReferralMapper referralMapper;
     ReferralProperties referralProperties;
 
+    @NonFinal
+    @Value("${capnong.wallet.farmer-fee-rate:0.10}")
+    BigDecimal farmerFeeRate = new BigDecimal("0.10");
+
     @Override
     @Transactional
     public ReferralLinkResponse getOrCreateLink(ReferralLinkCreateRequest request) {
@@ -62,42 +73,60 @@ public class ReferralServiceImpl implements ReferralService {
         User referrer = userRepository.findById(userId)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
 
-        // Kiểm tra đối tượng giới thiệu và chặn tự giới thiệu (Self-referral)
+        User targetShop = null;
+
+        // Kiểm tra thực thể đích hợp lệ và chặn tự giới thiệu (Self-referral)
         if (request.getTargetType() == ReferralTargetType.PRODUCT) {
             Product product = productRepository.findById(request.getTargetId())
                     .orElseThrow(() -> new AppException(ErrorCode.PRODUCT_NOT_FOUND));
-
-            if (Objects.equals(product.getShop().getId(), userId)) {
-                throw new AppException(ErrorCode.SELF_REFERRAL_NOT_ALLOWED);
+            if (!"ACTIVE".equalsIgnoreCase(product.getStatus())) {
+                throw new AppException(ErrorCode.REFERRAL_INVALID_TARGET);
             }
+            targetShop = product.getShop();
         } else if (request.getTargetType() == ReferralTargetType.SHOP) {
             User shop = userRepository.findById(request.getTargetId())
                     .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
-
-            if (Objects.equals(shop.getId(), userId)) {
-                throw new AppException(ErrorCode.SELF_REFERRAL_NOT_ALLOWED);
+            String shopRole = shop.getRole() != null ? shop.getRole().getName() : null;
+            if (!"SHOP".equalsIgnoreCase(shopRole)
+                    || !Boolean.TRUE.equals(shop.getShopActive())
+                    || (shop.getStatus() != null && shop.getStatus() != UserStatus.ACTIVE)) {
+                throw new AppException(ErrorCode.REFERRAL_INVALID_TARGET);
             }
+            targetShop = shop;
         } else if (request.getTargetType() == ReferralTargetType.BUILD_COMBO) {
             BuildCombo combo = buildComboRepository.findById(request.getTargetId())
                     .orElseThrow(() -> new AppException(ErrorCode.COMBO_NOT_FOUND));
-
-            if (Objects.equals(combo.getShop().getId(), userId)) {
-                throw new AppException(ErrorCode.SELF_REFERRAL_NOT_ALLOWED);
+            if (!"ACTIVE".equalsIgnoreCase(combo.getStatus())) {
+                throw new AppException(ErrorCode.REFERRAL_INVALID_TARGET);
             }
+            targetShop = combo.getShop();
         } else if (request.getTargetType() == ReferralTargetType.MYSTERY_BOX) {
             MysteryBox box = mysteryBoxRepository.findById(request.getTargetId())
                     .orElseThrow(() -> new AppException(ErrorCode.MYSTERY_BOX_NOT_FOUND));
+            if (!Boolean.TRUE.equals(box.getIsActive())) {
+                throw new AppException(ErrorCode.REFERRAL_INVALID_TARGET);
+            }
+            targetShop = box.getShop();
+        }
 
-            if (Objects.equals(box.getShop().getId(), userId)) {
+        if (targetShop != null) {
+            if (Objects.equals(targetShop.getId(), userId)
+                    || isSamePhone(referrer.getPhoneNumber(), targetShop.getPhoneNumber())) {
                 throw new AppException(ErrorCode.SELF_REFERRAL_NOT_ALLOWED);
             }
         }
 
-        // Tái sử dụng link cũ nếu đã tạo trước đó
+        // Tái sử dụng link cũ nếu đã tạo trước đó (xử lý an toàn khi concurrent insert)
         Optional<ReferralLink> existingLink = referralLinkRepository
                 .findByReferrer_IdAndTargetTypeAndTargetId(userId, request.getTargetType(), request.getTargetId());
 
-        ReferralLink link = existingLink.orElseGet(() -> {
+        ReferralLink link;
+        if (existingLink.isPresent()) {
+            link = existingLink.get();
+            if (!Boolean.TRUE.equals(link.getIsActive())) {
+                throw new AppException(ErrorCode.REFERRAL_LINK_INACTIVE);
+            }
+        } else {
             String code = generateUniqueReferralCode();
             ReferralLink newLink = ReferralLink.builder()
                     .referralCode(code)
@@ -110,8 +139,17 @@ public class ReferralServiceImpl implements ReferralService {
                     .createdAt(LocalDateTime.now())
                     .updatedAt(LocalDateTime.now())
                     .build();
-            return referralLinkRepository.save(newLink);
-        });
+            try {
+                link = referralLinkRepository.save(newLink);
+            } catch (DataIntegrityViolationException ex) {
+                link = referralLinkRepository
+                        .findByReferrer_IdAndTargetTypeAndTargetId(userId, request.getTargetType(), request.getTargetId())
+                        .orElseThrow(() -> ex);
+                if (!Boolean.TRUE.equals(link.getIsActive())) {
+                    throw new AppException(ErrorCode.REFERRAL_LINK_INACTIVE);
+                }
+            }
+        }
 
         ReferralLinkResponse response = referralMapper.toReferralLinkResponse(link);
         enrichLinkResponse(response, link);
@@ -167,7 +205,7 @@ public class ReferralServiceImpl implements ReferralService {
             User shop = userRepository.findById(link.getTargetId()).orElse(null);
             if (shop != null) {
                 builder.targetName(shop.getShopName())
-                        .targetUrl("/shop/" + shop.getId())
+                        .targetUrl("/cua-hang/" + shop.getId())
                         .shopName(shop.getShopName())
                         .imageUrl(shop.getLogoUrl());
             }
@@ -197,10 +235,13 @@ public class ReferralServiceImpl implements ReferralService {
     @Override
     @Transactional
     public void trackClick(ReferralClickTrackRequest request, String ipAddress, String userAgent) {
+        String safeIp = truncate(ipAddress, 45);
+        String safeUserAgent = truncate(userAgent, 500);
+
         // Rate-limiting: Tối đa số click / IP / phút
-        if (ipAddress != null) {
+        if (safeIp != null && !safeIp.isBlank()) {
             long recentClicks = referralClickRepository.countByIpAddressAndCreatedAtAfter(
-                    ipAddress, LocalDateTime.now().minusMinutes(1));
+                    safeIp, LocalDateTime.now().minusMinutes(1));
             if (recentClicks >= referralProperties.getClickRateLimitPerIp()) {
                 throw new AppException(ErrorCode.REFERRAL_RATE_LIMIT_EXCEEDED);
             }
@@ -226,8 +267,8 @@ public class ReferralServiceImpl implements ReferralService {
 
         ReferralClick click = ReferralClick.builder()
                 .referralLink(link)
-                .ipAddress(ipAddress)
-                .userAgent(userAgent)
+                .ipAddress(safeIp)
+                .userAgent(safeUserAgent)
                 .buyer(buyer)
                 .createdAt(LocalDateTime.now())
                 .build();
@@ -246,58 +287,77 @@ public class ReferralServiceImpl implements ReferralService {
             throw new AppException(ErrorCode.REFERRAL_LINK_INACTIVE);
         }
 
-        // Chặn tự mua qua link của chính mình
-        if (Objects.equals(buyerId, link.getReferrer().getId())) {
+        User buyer = userRepository.findById(buyerId)
+                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
+        String buyerRole = buyer.getRole() != null ? buyer.getRole().getName() : null;
+        if (buyerRole != null && !"BUYER".equalsIgnoreCase(buyerRole) && !"USER".equalsIgnoreCase(buyerRole)) {
+            throw new AppException(ErrorCode.UNAUTHORIZED);
+        }
+
+        // Chặn tự mua qua link của chính mình hoặc trùng SĐT với người giới thiệu
+        if (Objects.equals(buyerId, link.getReferrer().getId())
+                || isSamePhone(buyer.getPhoneNumber(), link.getReferrer().getPhoneNumber())) {
             throw new AppException(ErrorCode.SELF_REFERRAL_NOT_ALLOWED);
         }
 
-        // Chặn chủ shop claim link của chính sản phẩm/shop mình
-        if (link.getTargetType() == ReferralTargetType.PRODUCT) {
-            Product product = productRepository.findById(link.getTargetId()).orElse(null);
-            if (product != null && Objects.equals(buyerId, product.getShop().getId())) {
-                throw new AppException(ErrorCode.SELF_REFERRAL_NOT_ALLOWED);
-            }
-        } else if (link.getTargetType() == ReferralTargetType.SHOP) {
-            if (Objects.equals(buyerId, link.getTargetId())) {
-                throw new AppException(ErrorCode.SELF_REFERRAL_NOT_ALLOWED);
-            }
-        } else if (link.getTargetType() == ReferralTargetType.BUILD_COMBO) {
-            BuildCombo combo = buildComboRepository.findById(link.getTargetId()).orElse(null);
-            if (combo != null && Objects.equals(buyerId, combo.getShop().getId())) {
-                throw new AppException(ErrorCode.SELF_REFERRAL_NOT_ALLOWED);
-            }
-        } else if (link.getTargetType() == ReferralTargetType.MYSTERY_BOX) {
-            MysteryBox box = mysteryBoxRepository.findById(link.getTargetId()).orElse(null);
-            if (box != null && Objects.equals(buyerId, box.getShop().getId())) {
+        // Chặn chủ shop (hoặc tài khoản trùng SĐT chủ shop) claim link của chính sản phẩm/shop mình
+        User targetShop = resolveTargetShop(link.getTargetType(), link.getTargetId());
+        if (targetShop != null) {
+            if (Objects.equals(buyerId, targetShop.getId())
+                    || isSamePhone(buyer.getPhoneNumber(), targetShop.getPhoneNumber())
+                    || isSamePhone(link.getReferrer().getPhoneNumber(), targetShop.getPhoneNumber())) {
                 throw new AppException(ErrorCode.SELF_REFERRAL_NOT_ALLOWED);
             }
         }
 
-        User buyer = userRepository.findById(buyerId)
-                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
-
-        // Tìm hoặc tạo mới Attribution (Multi-Conversion trong 7 ngày)
-        Optional<ReferralAttribution> existing = referralAttributionRepository
-                .findByBuyer_IdAndReferralLink_Id(buyerId, link.getId());
+        // Tìm hoặc tạo mới Attribution (xử lý an toàn concurrency & giữ nguyên bộ đếm trong cửa sổ đang hoạt động)
+        Optional<ReferralAttribution> existingOpt = referralAttributionRepository
+                .findFirstByBuyer_IdAndReferralLink_IdOrderByAttributedAtDesc(buyerId, link.getId());
 
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime expiresAt = now.plusDays(referralProperties.getWindowDays());
 
-        ReferralAttribution attribution = existing.orElseGet(() -> ReferralAttribution.builder()
-                .buyer(buyer)
-                .referralLink(link)
-                .referrer(link.getReferrer())
-                .targetType(link.getTargetType())
-                .targetId(link.getTargetId())
-                .maxConversions(referralProperties.getMaxConversionsPerAttribution())
-                .build());
+        ReferralAttribution attribution;
+        if (existingOpt.isPresent()) {
+            attribution = existingOpt.get();
+            boolean stillInWindow = attribution.getExpiresAt() != null && attribution.getExpiresAt().isAfter(now);
+            if (!stillInWindow) {
+                attribution.setConvertedOrderCount(0);
+                attribution.setStatus(AttributionStatus.ACTIVE);
+            } else if (attribution.getStatus() != AttributionStatus.EXHAUSTED) {
+                attribution.setStatus(AttributionStatus.ACTIVE);
+            }
+            attribution.setMaxConversions(referralProperties.getMaxConversionsPerAttribution());
+            attribution.setAttributedAt(now);
+            attribution.setExpiresAt(expiresAt);
+        } else {
+            attribution = ReferralAttribution.builder()
+                    .buyer(buyer)
+                    .referralLink(link)
+                    .referrer(link.getReferrer())
+                    .targetType(link.getTargetType())
+                    .targetId(link.getTargetId())
+                    .attributedAt(now)
+                    .expiresAt(expiresAt)
+                    .convertedOrderCount(0)
+                    .maxConversions(referralProperties.getMaxConversionsPerAttribution())
+                    .status(AttributionStatus.ACTIVE)
+                    .build();
+        }
 
-        attribution.setAttributedAt(now);
-        attribution.setExpiresAt(expiresAt);
-        attribution.setConvertedOrderCount(0); // Làm mới chu kỳ chuyển đổi cho đợt click mới
-        attribution.setStatus(AttributionStatus.ACTIVE);
-
-        referralAttributionRepository.save(attribution);
+        try {
+            referralAttributionRepository.save(attribution);
+        } catch (DataIntegrityViolationException ex) {
+            ReferralAttribution concurrent = referralAttributionRepository
+                    .findFirstByBuyer_IdAndReferralLink_IdOrderByAttributedAtDesc(buyerId, link.getId())
+                    .orElseThrow(() -> ex);
+            concurrent.setAttributedAt(now);
+            concurrent.setExpiresAt(expiresAt);
+            if (concurrent.getStatus() != AttributionStatus.EXHAUSTED) {
+                concurrent.setStatus(AttributionStatus.ACTIVE);
+            }
+            referralAttributionRepository.save(concurrent);
+        }
         log.info("Claimed referral attribution: buyerId={}, linkCode={}, expiresAt={}",
                 buyerId, link.getReferralCode(), expiresAt);
     }
@@ -310,11 +370,7 @@ public class ReferralServiceImpl implements ReferralService {
         BigDecimal totalEarned = referralCommissionRepository.sumEarnedByReferrer(userId);
         BigDecimal pendingCommission = referralCommissionRepository.sumPendingByReferrer(userId);
         long totalOrders = referralCommissionRepository.countOrdersByReferrer(userId);
-
-        long totalClicks = referralLinkRepository.findByReferrer_Id(userId, Pageable.unpaged())
-                .stream()
-                .mapToLong(ReferralLink::getClicksCount)
-                .sum();
+        long totalClicks = referralLinkRepository.sumClicksByReferrer(userId);
 
         return ReferralStatsResponse.builder()
                 .totalEarned(totalEarned)
@@ -392,14 +448,26 @@ public class ReferralServiceImpl implements ReferralService {
     @Override
     @Transactional
     public void processOrderReferral(Order order, List<OrderDetail> details, BigDecimal shopVoucherTotal) {
+        processOrderReferral(order, details, shopVoucherTotal, BigDecimal.ZERO, BigDecimal.ZERO);
+    }
+
+    @Override
+    @Transactional
+    public void processOrderReferral(
+            Order order,
+            List<OrderDetail> details,
+            BigDecimal shopGoodsVoucherTotal,
+            BigDecimal platformGoodsVoucherTotal,
+            BigDecimal platformShippingVoucherTotal) {
         if (order == null || details == null || details.isEmpty() || order.getBuyer() == null) {
             return;
         }
 
-        Integer buyerId = order.getBuyer().getId();
+        User buyer = order.getBuyer();
+        Integer buyerId = buyer.getId();
         LocalDateTime now = LocalDateTime.now();
 
-        // 1. Quét các attribution còn hiệu lực của Buyer
+        // 1. Quét các attribution còn hiệu lực của Buyer (sắp xếp theo attributedAt DESC)
         List<ReferralAttribution> activeAttrs = referralAttributionRepository
                 .findActiveAttributionsForBuyer(buyerId, now);
 
@@ -407,16 +475,28 @@ public class ReferralServiceImpl implements ReferralService {
             return;
         }
 
-        // Tính tổng tiền hàng của các OrderDetail hợp lệ trong đơn này (để phân bổ voucher shop)
+        // Tính tổng tiền hàng của các OrderDetail hợp lệ trong đơn này (để phân bổ voucher/phí theo tỷ lệ)
         BigDecimal sumItemGross = BigDecimal.ZERO;
         for (OrderDetail d : details) {
             if (isEligibleAffiliateItem(d)) {
                 sumItemGross = sumItemGross.add(d.getUnitPrice().multiply(BigDecimal.valueOf(d.getQuantity())));
             }
         }
+        if (sumItemGross.compareTo(BigDecimal.ZERO) <= 0) {
+            return;
+        }
 
-        BigDecimal voucherTotal = shopVoucherTotal != null ? shopVoucherTotal : BigDecimal.ZERO;
-        BigDecimal farmerFeeRate = new BigDecimal("0.10"); // Phí sàn mặc định 10%
+        BigDecimal shopVoucher = shopGoodsVoucherTotal != null ? shopGoodsVoucherTotal.max(BigDecimal.ZERO) : BigDecimal.ZERO;
+        BigDecimal platformGoodsVoucher = platformGoodsVoucherTotal != null ? platformGoodsVoucherTotal.max(BigDecimal.ZERO) : BigDecimal.ZERO;
+        BigDecimal platformFreeship = platformShippingVoucherTotal != null ? platformShippingVoucherTotal.max(BigDecimal.ZERO) : BigDecimal.ZERO;
+        BigDecimal effectiveFarmerFeeRate = farmerFeeRate != null ? farmerFeeRate : new BigDecimal("0.10");
+        BigDecimal payosFeeRate = referralProperties.getPayosFeeRate() != null
+                ? referralProperties.getPayosFeeRate()
+                : BigDecimal.ZERO;
+        boolean isOnlinePayment = "PAYOS".equalsIgnoreCase(order.getPaymentMethod())
+                || "TRANSFER".equalsIgnoreCase(order.getPaymentMethod());
+
+        Set<Long> creditedAttributionIds = new HashSet<>();
 
         for (OrderDetail detail : details) {
             // Chỉ áp dụng cho PRODUCT, BUILD_COMBO, MYSTERY_BOX (loại trừ BUILD_PLAN)
@@ -428,73 +508,46 @@ public class ReferralServiceImpl implements ReferralService {
             Integer comboId = detail.getBuildCombo() != null ? detail.getBuildCombo().getComboId() : null;
             Integer mysteryBoxId = detail.getMysteryBox() != null ? detail.getMysteryBox().getMysteryId() : null;
 
-            Integer itemShopId = null;
-            if (detail.getProduct() != null && detail.getProduct().getShop() != null) {
-                itemShopId = detail.getProduct().getShop().getId();
-            } else if (detail.getBuildCombo() != null && detail.getBuildCombo().getShop() != null) {
-                itemShopId = detail.getBuildCombo().getShop().getId();
-            } else if (detail.getMysteryBox() != null && detail.getMysteryBox().getShop() != null) {
-                itemShopId = detail.getMysteryBox().getShop().getId();
-            }
-            if (itemShopId == null && order.getShop() != null) {
-                itemShopId = order.getShop().getId();
-            }
+            User itemShop = resolveOrderDetailShop(detail, order);
+            Integer itemShopId = itemShop != null ? itemShop.getId() : null;
+            String itemShopPhone = itemShop != null ? itemShop.getPhoneNumber() : null;
 
-            // 2. Tìm attribution khớp theo Strict Last-Touch với Specificity Tie-Breaker
-            // activeAttrs đã được sắp xếp ORDER BY attributedAt DESC
+            // 2. Tìm attribution khớp theo Strict Last-Touch với Specificity Tie-Breaker (cùng thời điểm mới ưu tiên PRODUCT/COMBO/BOX hơn SHOP)
+            // Chỉ khớp chính xác món được chia sẻ hoặc link SHOP của chính nhà vườn đó (không lan sang món khác khi chỉ chia sẻ 1 sản phẩm)
             ReferralAttribution winningAttr = null;
 
             for (ReferralAttribution attr : activeAttrs) {
-                // 1. Khớp chính xác sản phẩm / combo / túi mù nếu link chia sẻ là món đó
-                boolean matchDirect = false;
-                if (attr.getTargetType() == ReferralTargetType.PRODUCT && productId != null) {
-                    matchDirect = Objects.equals(attr.getTargetId(), productId);
-                } else if (attr.getTargetType() == ReferralTargetType.BUILD_COMBO && comboId != null) {
-                    matchDirect = Objects.equals(attr.getTargetId(), comboId);
-                } else if (attr.getTargetType() == ReferralTargetType.MYSTERY_BOX && mysteryBoxId != null) {
-                    matchDirect = Objects.equals(attr.getTargetId(), mysteryBoxId);
+                if (attr.getStatus() != AttributionStatus.ACTIVE) {
+                    continue;
+                }
+                if (attr.getMaxConversions() != null && attr.getMaxConversions() > 0
+                        && attr.getConvertedOrderCount() >= attr.getMaxConversions()
+                        && !creditedAttributionIds.contains(attr.getId())) {
+                    continue;
                 }
 
-                // 2. Khớp theo gian hàng (SHOP): link là SHOP của cùng gian hàng
+                boolean matchDirect = isDirectMatch(attr, productId, comboId, mysteryBoxId);
                 boolean matchShopLink = attr.getTargetType() == ReferralTargetType.SHOP
                         && itemShopId != null && Objects.equals(attr.getTargetId(), itemShopId);
 
-                // 3. Fallback: nếu link là PRODUCT/COMBO/MYSTERY_BOX của cùng gian hàng
-                boolean matchSameShopLink = false;
-                if (!matchDirect && !matchShopLink && itemShopId != null) {
-                    if (attr.getTargetType() == ReferralTargetType.PRODUCT) {
-                        Product refP = productRepository.findById(attr.getTargetId()).orElse(null);
-                        if (refP != null && refP.getShop() != null && Objects.equals(refP.getShop().getId(), itemShopId)) {
-                            matchSameShopLink = true;
-                        }
-                    } else if (attr.getTargetType() == ReferralTargetType.BUILD_COMBO) {
-                        BuildCombo refC = buildComboRepository.findById(attr.getTargetId()).orElse(null);
-                        if (refC != null && refC.getShop() != null && Objects.equals(refC.getShop().getId(), itemShopId)) {
-                            matchSameShopLink = true;
-                        }
-                    } else if (attr.getTargetType() == ReferralTargetType.MYSTERY_BOX) {
-                        MysteryBox refM = mysteryBoxRepository.findById(attr.getTargetId()).orElse(null);
-                        if (refM != null && refM.getShop() != null && Objects.equals(refM.getShop().getId(), itemShopId)) {
-                            matchSameShopLink = true;
-                        }
-                    }
-                }
-
-                if (matchDirect || matchShopLink || matchSameShopLink) {
-                    // Chặn tự mua qua link của chính mình hoặc shop của chính mình
-                    if (Objects.equals(attr.getReferrer().getId(), buyerId)) {
-                        continue;
-                    }
-                    if (itemShopId != null && Objects.equals(attr.getReferrer().getId(), itemShopId)) {
+                if (matchDirect || matchShopLink) {
+                    User referrer = attr.getReferrer();
+                    // Chặn tự mua / gian lận cùng userId hoặc cùng SĐT
+                    if (Objects.equals(referrer.getId(), buyerId)
+                            || (itemShopId != null && Objects.equals(referrer.getId(), itemShopId))
+                            || isSamePhone(referrer.getPhoneNumber(), buyer.getPhoneNumber())
+                            || isSamePhone(referrer.getPhoneNumber(), order.getRecipientPhone())
+                            || isSamePhone(referrer.getPhoneNumber(), itemShopPhone)) {
                         continue;
                     }
 
                     if (winningAttr == null) {
                         winningAttr = attr;
                     } else {
-                        // Tie-breaker: Khớp trực tiếp được ưu tiên hơn cùng shop; nếu cùng loại thì Last-Click
+                        // Chỉ áp dụng Specificity Tie-Breaker khi cùng attributedAt; ngược lại Strictly Last-Touch (attributedAt mới nhất thắng)
                         boolean winningIsDirect = isDirectMatch(winningAttr, productId, comboId, mysteryBoxId);
-                        if (!winningIsDirect && matchDirect) {
+                        if (!winningIsDirect && matchDirect
+                                && Objects.equals(attr.getAttributedAt(), winningAttr.getAttributedAt())) {
                             winningAttr = attr;
                         }
                     }
@@ -505,14 +558,18 @@ public class ReferralServiceImpl implements ReferralService {
                 continue;
             }
 
-            // 3. Tính toán cơ sở và hoa hồng
+            // 3. Phân bổ voucher & tính toán cơ sở hoa hồng + Safety Cap theo phí sàn thực thu
             BigDecimal itemGross = detail.getUnitPrice().multiply(BigDecimal.valueOf(detail.getQuantity()));
-            BigDecimal itemVoucherShare = BigDecimal.ZERO;
-            if (sumItemGross.signum() > 0 && voucherTotal.signum() > 0) {
-                itemVoucherShare = voucherTotal.multiply(itemGross).divide(sumItemGross, 2, java.math.RoundingMode.HALF_UP);
-            }
+            BigDecimal ratio = itemGross.divide(sumItemGross, 8, RoundingMode.HALF_UP);
 
-            BigDecimal commissionBase = itemGross.subtract(itemVoucherShare).max(BigDecimal.ZERO);
+            BigDecimal itemShopVoucherShare = shopVoucher.multiply(ratio).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal itemPlatformVoucherShare = platformGoodsVoucher.multiply(ratio).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal itemPlatformFreeshipShare = platformFreeship.multiply(ratio).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal itemPayosFeeShare = isOnlinePayment
+                    ? itemGross.multiply(payosFeeRate).setScale(2, RoundingMode.HALF_UP)
+                    : BigDecimal.ZERO;
+
+            BigDecimal commissionBase = itemGross.subtract(itemShopVoucherShare).max(BigDecimal.ZERO);
 
             // Tỷ lệ hoa hồng snapshot
             BigDecimal commissionRate = winningAttr.getReferralLink().getCommissionRate() != null
@@ -521,11 +578,22 @@ public class ReferralServiceImpl implements ReferralService {
 
             // Tính hoa hồng thô
             BigDecimal rawCommission = commissionBase.multiply(commissionRate)
-                    .divide(BigDecimal.valueOf(100), 2, java.math.RoundingMode.HALF_UP);
+                    .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
 
-            // Safety Cap: Chặn trần theo phí sàn thực thu từ món hàng đó
-            BigDecimal maxAllowedPlatformFee = commissionBase.multiply(farmerFeeRate);
-            BigDecimal finalCommission = rawCommission.min(maxAllowedPlatformFee).setScale(0, java.math.RoundingMode.HALF_UP);
+            // Safety Cap: Phí sàn thực thu = (commissionBase * farmerFeeRate) - voucher sàn - freeship sàn - phí PayOS
+            BigDecimal grossPlatformFee = commissionBase.multiply(effectiveFarmerFeeRate);
+            BigDecimal platformNetRetained = grossPlatformFee
+                    .subtract(itemPlatformVoucherShare)
+                    .subtract(itemPlatformFreeshipShare)
+                    .subtract(itemPayosFeeShare)
+                    .max(BigDecimal.ZERO);
+
+            BigDecimal finalCommission = rawCommission.min(platformNetRetained).setScale(0, RoundingMode.HALF_UP);
+            if (finalCommission.compareTo(BigDecimal.ZERO) <= 0) {
+                log.info("[ReferralOrder] Skipped 0đ commission for orderDetail #{} (safetyCap={}, base={})",
+                        detail.getOrderDetailId(), platformNetRetained, commissionBase);
+                continue;
+            }
 
             // 4. Tạo bản ghi ReferralCommission (PENDING)
             ReferralCommission commission = ReferralCommission.builder()
@@ -534,7 +602,7 @@ public class ReferralServiceImpl implements ReferralService {
                     .referralLink(winningAttr.getReferralLink())
                     .referralAttribution(winningAttr)
                     .referrer(winningAttr.getReferrer())
-                    .buyer(order.getBuyer())
+                    .buyer(buyer)
                     .commissionRate(commissionRate)
                     .baseAmount(commissionBase)
                     .commissionAmount(finalCommission)
@@ -544,17 +612,23 @@ public class ReferralServiceImpl implements ReferralService {
                     .build();
 
             referralCommissionRepository.save(commission);
+            creditedAttributionIds.add(winningAttr.getId());
 
-            // 5. Tăng bộ đếm đơn chuyển đổi của attribution (nếu maxConversions > 0 thì mới xét trần)
-            winningAttr.setConvertedOrderCount(winningAttr.getConvertedOrderCount() + 1);
-            if (winningAttr.getMaxConversions() != null && winningAttr.getMaxConversions() > 0
-                    && winningAttr.getConvertedOrderCount() >= winningAttr.getMaxConversions()) {
-                winningAttr.setStatus(AttributionStatus.EXHAUSTED);
+            log.info("[ReferralOrder] Created pending commission #{} for orderDetail #{}: rate={}%, base={}, amount={}đ, cap={}đ, referrer=#{}",
+                    commission.getId(), detail.getOrderDetailId(), commissionRate, commissionBase, finalCommission, platformNetRetained, winningAttr.getReferrer().getId());
+        }
+
+        // 5. Tăng bộ đếm đơn chuyển đổi mỗi attribution tối đa +1 cho cả đơn hàng
+        for (Long attrId : creditedAttributionIds) {
+            ReferralAttribution attr = referralAttributionRepository.findByIdForUpdate(attrId)
+                    .orElseGet(() -> referralAttributionRepository.findById(attrId).orElse(null));
+            if (attr == null) continue;
+            attr.setConvertedOrderCount(attr.getConvertedOrderCount() + 1);
+            if (attr.getMaxConversions() != null && attr.getMaxConversions() > 0
+                    && attr.getConvertedOrderCount() >= attr.getMaxConversions()) {
+                attr.setStatus(AttributionStatus.EXHAUSTED);
             }
-            referralAttributionRepository.save(winningAttr);
-
-            log.info("[ReferralOrder] Created pending commission #{} for orderDetail #{}: rate={}%, base={}, amount={}đ, referrer=#{}",
-                    commission.getId(), detail.getOrderDetailId(), commissionRate, commissionBase, finalCommission, winningAttr.getReferrer().getId());
+            referralAttributionRepository.save(attr);
         }
     }
 
@@ -562,26 +636,80 @@ public class ReferralServiceImpl implements ReferralService {
     @Transactional
     public void handleOrderCancelled(int orderId) {
         List<ReferralCommission> commissions = referralCommissionRepository.findByOrder_OrderId(orderId);
+        Set<Long> decrementedAttributionIds = new HashSet<>();
+        LocalDateTime now = LocalDateTime.now();
+
         for (ReferralCommission comm : commissions) {
             if (comm.getStatus() == CommissionStatus.PENDING) {
                 comm.setStatus(CommissionStatus.CANCELLED);
-                comm.setUpdatedAt(LocalDateTime.now());
+                comm.setUpdatedAt(now);
                 referralCommissionRepository.save(comm);
 
-                // Hoàn trả bộ đếm đơn chuyển đổi cho attribution
+                // Hoàn trả bộ đếm đơn chuyển đổi cho attribution (mỗi đơn tối đa -1)
                 ReferralAttribution attr = comm.getReferralAttribution();
-                if (attr != null && attr.getConvertedOrderCount() > 0) {
-                    attr.setConvertedOrderCount(attr.getConvertedOrderCount() - 1);
-                    if (attr.getStatus() == AttributionStatus.EXHAUSTED
-                            && attr.getExpiresAt().isAfter(LocalDateTime.now())) {
-                        attr.setStatus(AttributionStatus.ACTIVE);
+                if (attr != null && decrementedAttributionIds.add(attr.getId())) {
+                    ReferralAttribution lockedAttr = referralAttributionRepository.findByIdForUpdate(attr.getId()).orElse(attr);
+                    if (lockedAttr.getConvertedOrderCount() > 0) {
+                        lockedAttr.setConvertedOrderCount(lockedAttr.getConvertedOrderCount() - 1);
+                        if (lockedAttr.getStatus() == AttributionStatus.EXHAUSTED
+                                && lockedAttr.getExpiresAt().isAfter(now)) {
+                            lockedAttr.setStatus(AttributionStatus.ACTIVE);
+                        }
+                        referralAttributionRepository.save(lockedAttr);
+                        log.info("Decremented convertedOrderCount for attribution #{} due to order #{} cancellation",
+                                lockedAttr.getId(), orderId);
                     }
-                    referralAttributionRepository.save(attr);
-                    log.info("Decremented convertedOrderCount for attribution #{} due to order #{} cancellation",
-                            attr.getId(), orderId);
                 }
             }
         }
+    }
+
+    private User resolveTargetShop(ReferralTargetType targetType, Integer targetId) {
+        if (targetType == ReferralTargetType.PRODUCT) {
+            return productRepository.findById(targetId).map(Product::getShop).orElse(null);
+        } else if (targetType == ReferralTargetType.SHOP) {
+            return userRepository.findById(targetId).orElse(null);
+        } else if (targetType == ReferralTargetType.BUILD_COMBO) {
+            return buildComboRepository.findById(targetId).map(BuildCombo::getShop).orElse(null);
+        } else if (targetType == ReferralTargetType.MYSTERY_BOX) {
+            return mysteryBoxRepository.findById(targetId).map(MysteryBox::getShop).orElse(null);
+        }
+        return null;
+    }
+
+    private User resolveOrderDetailShop(OrderDetail detail, Order order) {
+        if (detail.getProduct() != null && detail.getProduct().getShop() != null) {
+            return detail.getProduct().getShop();
+        }
+        if (detail.getBuildCombo() != null && detail.getBuildCombo().getShop() != null) {
+            return detail.getBuildCombo().getShop();
+        }
+        if (detail.getMysteryBox() != null && detail.getMysteryBox().getShop() != null) {
+            return detail.getMysteryBox().getShop();
+        }
+        return order.getShop();
+    }
+
+    private String normalizePhone(String phone) {
+        if (phone == null) return null;
+        String digits = phone.replaceAll("[^0-9]", "");
+        if (digits.isBlank()) return null;
+        if (digits.startsWith("84") && digits.length() >= 10) {
+            digits = "0" + digits.substring(2);
+        }
+        return digits;
+    }
+
+    private boolean isSamePhone(String phoneA, String phoneB) {
+        String a = normalizePhone(phoneA);
+        String b = normalizePhone(phoneB);
+        return a != null && b != null && a.equals(b);
+    }
+
+    private String truncate(String value, int maxLength) {
+        if (value == null) return null;
+        String trimmed = value.trim();
+        return trimmed.length() > maxLength ? trimmed.substring(0, maxLength) : trimmed;
     }
 
     private boolean isDirectMatch(ReferralAttribution attr, Integer productId, Integer comboId, Integer mysteryBoxId) {
@@ -601,7 +729,7 @@ public class ReferralServiceImpl implements ReferralService {
     private void enrichLinkResponse(ReferralLinkResponse response, ReferralLink link) {
         String base = referralProperties.getBaseUrl();
         if (base == null || base.isBlank()) {
-            base = "http://localhost:5173/ref/";
+            base = "http://localhost:3000/ref/";
         }
         if (!base.endsWith("/")) {
             base += "/";

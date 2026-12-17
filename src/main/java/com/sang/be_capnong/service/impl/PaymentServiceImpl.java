@@ -624,6 +624,7 @@ public class PaymentServiceImpl implements PaymentService {
                 if (o.getStatus() == OrderStatus.AWAITING_PAYMENT || o.getStatus() == OrderStatus.PENDING) {
                     restoreOrderStockAndVouchers(o);
                     cartService.restoreOrderItemsToCart(o);
+                    referralService.handleOrderCancelled(o.getOrderId());
                     o.setStatus(OrderStatus.CANCELLED);
                     orderRepository.save(o);
                     walletService.refundOrderWalletPayment(o.getOrderId(), "khách huỷ thanh toán");
@@ -655,6 +656,7 @@ public class PaymentServiceImpl implements PaymentService {
             if (order != null && (order.getStatus() == OrderStatus.AWAITING_PAYMENT || order.getStatus() == OrderStatus.PENDING)) {
                 restoreOrderStockAndVouchers(order);
                 cartService.restoreOrderItemsToCart(order);
+                referralService.handleOrderCancelled(order.getOrderId());
                 order.setStatus(OrderStatus.CANCELLED);
                 orderRepository.save(order);
                 walletService.refundOrderWalletPayment(order.getOrderId(), "khách huỷ thanh toán");

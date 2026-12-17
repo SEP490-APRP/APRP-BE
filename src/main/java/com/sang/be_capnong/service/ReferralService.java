@@ -28,5 +28,12 @@ public interface ReferralService {
 
     void processOrderReferral(com.sang.be_capnong.entity.Order order, java.util.List<com.sang.be_capnong.entity.OrderDetail> details, java.math.BigDecimal shopVoucherTotal);
 
+    void processOrderReferral(
+            com.sang.be_capnong.entity.Order order,
+            java.util.List<com.sang.be_capnong.entity.OrderDetail> details,
+            java.math.BigDecimal shopGoodsVoucherTotal,
+            java.math.BigDecimal platformGoodsVoucherTotal,
+            java.math.BigDecimal platformShippingVoucherTotal);
+
     void handleOrderCancelled(int orderId);
 }

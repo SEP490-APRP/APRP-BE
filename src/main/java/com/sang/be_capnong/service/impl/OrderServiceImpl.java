@@ -182,8 +182,14 @@ public class OrderServiceImpl implements OrderService {
             }
             orderDetailRepository.saveAll(details);
 
-            // Ghi nhận hoa hồng tiếp thị liên kết (nếu có attribution hợp lệ)
-            referralService.processOrderReferral(savedOrder, details, sp.getVoucherDiscount());
+            // Ghi nhận hoa hồng tiếp thị liên kết (tách bạch voucher shop, voucher hàng sàn và freeship sàn)
+            referralService.processOrderReferral(
+                    savedOrder,
+                    details,
+                    sp.getShopGoodsDiscount(),
+                    sp.getPlatformGoodsDiscount(),
+                    sp.getPlatformShippingDiscount()
+            );
         }
 
         // 3b. Trả bằng ví: trừ ví lần lượt từng đơn, phần còn lại trả bằng COD / PayOS
@@ -1024,6 +1030,12 @@ public class OrderServiceImpl implements OrderService {
                 }
             }
             totalDiscount = totalDiscount.add(discount);
+        }
+
+        for (ShopOrderPreview sp : shopPreviews) {
+            sp.setShopGoodsDiscount(shopGoodsDiscountMap.getOrDefault(sp.getShopId(), BigDecimal.ZERO));
+            sp.setPlatformGoodsDiscount(platformGoodsDiscountMap.getOrDefault(sp.getShopId(), BigDecimal.ZERO));
+            sp.setPlatformShippingDiscount(platformShippingDiscountMap.getOrDefault(sp.getShopId(), BigDecimal.ZERO));
         }
 
         return totalDiscount;

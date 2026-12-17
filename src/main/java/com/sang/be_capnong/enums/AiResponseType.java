@@ -31,5 +31,11 @@ public enum AiResponseType {
     GREEN_IMPACT,          // Case 8.1: Tra cứu Dấu chân xanh & kg giải cứu
     PAYMENT_ASSISTANCE,    // Case 9.1: Hỗ trợ thanh toán PayOS / chuyển khoản
     WALLET_INFO,           // Case 9.2: Tra cứu ví CapNong an toàn
-    UPDATE_SHIPPING_INFO   // Case 10.1: Đổi thông tin nhận hàng khẩn cấp
+    UPDATE_SHIPPING_INFO,  // Case 10.1: Đổi thông tin nhận hàng khẩn cấp
+
+    // ===== FULL-SYSTEM MULTI-ROLE & CAMPAIGN RESPONSE TYPES =====
+    CAMPAIGN_LIST,         // Danh sách chiến dịch giải cứu
+    PRE_ORDER_STATUS,      // Trạng thái đơn đặt trước chiến dịch & damage claim
+    ROLE_DASHBOARD,        // Tóm tắt vận hành live theo vai trò (Shop/Shipper/Admin/Hub/Campaign)
+    REFERRAL_SUMMARY       // Thống kê tiếp thị liên kết Affiliate
 }

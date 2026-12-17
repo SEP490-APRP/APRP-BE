@@ -1,6 +1,7 @@
 package com.sang.be_capnong.repository;
 
 import com.sang.be_capnong.entity.ReferralCommission;
+import com.sang.be_capnong.enums.CommissionStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -43,5 +44,8 @@ public interface ReferralCommissionRepository extends JpaRepository<ReferralComm
 
     @Query("SELECT COUNT(DISTINCT c.order.orderId) FROM ReferralCommission c WHERE c.referrer.id = :referrerId AND c.status = 'COMPLETED'")
     long countOrdersByReferrer(@Param("referrerId") Integer referrerId);
+
+    boolean existsByOrder_OrderIdAndReferralAttribution_IdAndStatusNot(
+            Integer orderId, Long attributionId, CommissionStatus status);
 }
 

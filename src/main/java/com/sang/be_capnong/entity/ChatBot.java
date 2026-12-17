@@ -26,6 +26,12 @@ public class ChatBot {
     @Column(columnDefinition = "TEXT")
     String content;
 
+    @Column(name = "response_type", length = 50)
+    String responseType;
+
+    @Column(name = "payload_json", columnDefinition = "MEDIUMTEXT")
+    String payloadJson;
+
     LocalDateTime createdAt;
 
     @ManyToOne(fetch = FetchType.LAZY)

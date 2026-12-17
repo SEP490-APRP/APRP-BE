@@ -9,7 +9,8 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "referral_clicks",
         indexes = {
-                @Index(name = "idx_click_link_created", columnList = "referral_link_id, created_at")
+                @Index(name = "idx_click_link_created", columnList = "referral_link_id, created_at"),
+                @Index(name = "idx_click_ip_created", columnList = "ip_address, created_at")
         })
 @Getter
 @Setter

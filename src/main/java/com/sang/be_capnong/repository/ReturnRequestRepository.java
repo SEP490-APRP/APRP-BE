@@ -39,6 +39,8 @@ public interface ReturnRequestRepository extends JpaRepository<ReturnRequest, In
 
     Page<ReturnRequest> findByShipper_Id(int shipperId, Pageable pageable);
 
+    List<ReturnRequest> findByShipper_IdAndStatusIn(int shipperId, Collection<ReturnStatus> statuses);
+
     Page<ReturnRequest> findByShipper_IdAndStatus(int shipperId, ReturnStatus status, Pageable pageable);
 
     Page<ReturnRequest> findByStatus(ReturnStatus status, Pageable pageable);

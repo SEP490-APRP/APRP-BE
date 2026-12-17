@@ -1,5 +1,6 @@
 package com.sang.be_capnong.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.sang.be_capnong.enums.AiItemType;
 import com.sang.be_capnong.enums.AiResponseType;
@@ -16,6 +17,7 @@ import java.util.List;
 @AllArgsConstructor
 @Builder
 @FieldDefaults(level = AccessLevel.PRIVATE)
+@JsonIgnoreProperties(ignoreUnknown = true)
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class ChatbotMessageResponse {
 
@@ -50,6 +52,14 @@ public class ChatbotMessageResponse {
     WalletInfoDto walletInfo;
     UpdateShippingInfoDto updateShippingInfo;
 
+    // ===== FULL-SYSTEM MULTI-ROLE & CAMPAIGN PAYLOADS =====
+    String persona;
+    List<String> quickReplies;
+    CampaignListDto campaignList;
+    PreOrderStatusDto preOrderStatus;
+    RoleDashboardDto roleDashboard;
+    ReferralSummaryDto referralSummary;
+
     LocalDateTime timestamp;
 
     public static ChatbotMessageResponse text(String message) {
@@ -74,6 +84,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class ItemOptionDto {
         AiItemType itemType;
@@ -96,6 +107,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class CartItemDto {
         AiItemType itemType;
@@ -114,6 +126,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class CartPreviewDto {
         List<CartItemDto> items;
@@ -126,6 +139,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class CheckoutDraftDto {
         String checkoutUrl;
@@ -138,10 +152,12 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class NavigationDto {
         String url;
         String label;
+        String routeKey;
     }
 
     // ===== 12 ENHANCED DTOS =====
@@ -151,6 +167,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class OrderTrackingDto {
         Integer orderId;
@@ -173,6 +190,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class ReturnGuidanceDto {
         /** Đơn gần nhất còn trong hạn trả hàng; null nếu không có đơn nào đủ điều kiện. */
@@ -193,6 +211,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class LatestReturnDto {
         Integer returnId;
@@ -212,6 +231,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class OrderCancelDto {
         Integer orderId;
@@ -227,6 +247,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class BudgetComboDto {
         BigDecimal targetBudget;
@@ -242,6 +263,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class RecipeSuggestionDto {
         String dishName;
@@ -257,6 +279,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class MysteryBoxQaDto {
         String seasonalDescription;
@@ -274,6 +297,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class VoucherItemDto {
         Integer voucherId;
@@ -297,6 +321,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class ShippingTipDto {
         boolean hasMultiShops;
@@ -311,6 +336,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class PreservationTipDto {
         String category;
@@ -324,6 +350,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class HumanHandoverDto {
         String hotline;
@@ -339,6 +366,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class RoleGuidanceDto {
         String role;
@@ -356,6 +384,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class ReorderDto {
         Integer orderId;
@@ -377,6 +406,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class FlashRescueDto {
         String title;
@@ -392,6 +422,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class MealPlanBridgeDto {
         String conditionName;
@@ -431,6 +462,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class SeasonalCalendarDto {
         String currentMonth;
@@ -452,6 +484,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class GreenImpactDto {
         BigDecimal totalRescuedWeight;
@@ -473,6 +506,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class PaymentAssistanceDto {
         Integer orderId;
@@ -489,6 +523,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class WalletInfoDto {
         String walletStatus;
@@ -514,6 +549,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class WalletTransactionDto {
         String description;
@@ -531,6 +567,7 @@ public class ChatbotMessageResponse {
     @AllArgsConstructor
     @Builder
     @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class UpdateShippingInfoDto {
         Integer orderId;
@@ -543,5 +580,168 @@ public class ChatbotMessageResponse {
         String orderStatus;
         String guidance;
         String note;
+    }
+
+    // ===== FULL-SYSTEM MULTI-ROLE & CAMPAIGN DTOS =====
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public static class CampaignListDto {
+        String title;
+        String subtitle;
+        List<CampaignSummaryDto> campaigns;
+        String navigationUrl;
+        String navigationLabel;
+        String routeKey;
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public static class CampaignSummaryDto {
+        Integer campaignId;
+        String title;
+        String status;
+        String statusLabel;
+        String produceName;
+        String collectionAddress;
+        BigDecimal targetKg;
+        BigDecimal bookedKg;
+        Integer progressPercent;
+        BigDecimal pricePerKg;
+        LocalDateTime cutoffAt;
+        LocalDateTime farmCutoffAt;
+        String imageUrl;
+        String url;
+        String routeKey;
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public static class PreOrderStatusDto {
+        String title;
+        List<PreOrderItemDto> preOrders;
+        String navigationUrl;
+        String navigationLabel;
+        String routeKey;
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public static class PreOrderItemDto {
+        Integer preOrderId;
+        Integer campaignId;
+        String campaignTitle;
+        String status;
+        String statusLabel;
+        BigDecimal totalKg;
+        String crateSummary;
+        String fulfillmentMethod;
+        BigDecimal depositAmount;
+        BigDecimal remainingAmount;
+        BigDecimal totalAmount;
+        String hubName;
+        String qrCode;
+        Boolean hasDamageClaim;
+        String damageClaimStatus;
+        LocalDateTime createdAt;
+        String url;
+        String routeKey;
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public static class RoleDashboardDto {
+        String persona;
+        String title;
+        String subtitle;
+        String badge;
+        List<DashboardMetricDto> highlights;
+        List<String> alerts;
+        List<NavigationDto> actions;
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public static class DashboardMetricDto {
+        String label;
+        String value;
+        /** normal | warn | danger | success */
+        String tone;
+        String url;
+        String routeKey;
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public static class ReferralSummaryDto {
+        Integer totalLinks;
+        Long successfulOrders;
+        BigDecimal earnedAmount;
+        BigDecimal pendingAmount;
+        BigDecimal commissionRatePercent;
+        Integer attributionDays;
+        List<ReferralLinkItemDto> topLinks;
+        String navigationUrl;
+        String navigationLabel;
+        String routeKey;
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    @FieldDefaults(level = AccessLevel.PRIVATE)
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public static class ReferralLinkItemDto {
+        String code;
+        String targetType;
+        String targetName;
+        Integer clicks;
+        Long orders;
+        BigDecimal earned;
     }
 }
