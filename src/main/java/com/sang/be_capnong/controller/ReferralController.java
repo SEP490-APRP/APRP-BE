@@ -17,6 +17,7 @@ import jakarta.validation.Valid;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
@@ -47,7 +48,7 @@ public class ReferralController {
     public ApiResponse<PageResponse<ReferralLinkResponse>> getMyLinks(
             @PageableDefault(page = 0, size = 10, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
         return ApiResponse.<PageResponse<ReferralLinkResponse>>builder()
-                .result(referralService.getMyLinks(pageable))
+                .result(referralService.getMyLinks(clampPageable(pageable)))
                 .build();
     }
 
@@ -73,7 +74,7 @@ public class ReferralController {
     }
 
     @PostMapping("/claim")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('BUYER')")
     @Operation(summary = "Gắn mã referral lưu tạm của khách sau khi đăng nhập / đăng ký")
     public ApiResponse<Void> claimReferral(@RequestBody @Valid ReferralClaimRequest request) {
         referralService.claimReferral(request);
@@ -97,15 +98,35 @@ public class ReferralController {
     public ApiResponse<PageResponse<ReferralCommissionResponse>> getMyCommissions(
             @PageableDefault(page = 0, size = 10, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
         return ApiResponse.<PageResponse<ReferralCommissionResponse>>builder()
-                .result(referralService.getMyCommissions(pageable))
+                .result(referralService.getMyCommissions(clampPageable(pageable)))
                 .build();
     }
 
+    private Pageable clampPageable(Pageable pageable) {
+        int page = Math.max(0, pageable.getPageNumber());
+        int size = Math.min(Math.max(1, pageable.getPageSize()), 50);
+        return PageRequest.of(page, size, pageable.getSort());
+    }
+
     private String extractClientIp(HttpServletRequest request) {
+        String remoteAddr = request.getRemoteAddr();
         String xf = request.getHeader("X-Forwarded-For");
-        if (xf != null && !xf.isBlank()) {
+        // Chỉ đọc X-Forwarded-For khi request đi qua reverse proxy tin cậy nội bộ (loopback / private network)
+        if (xf != null && !xf.isBlank() && isTrustedProxy(remoteAddr)) {
             return xf.split(",")[0].trim();
         }
-        return request.getRemoteAddr();
+        return remoteAddr;
+    }
+
+    private boolean isTrustedProxy(String remoteAddr) {
+        if (remoteAddr == null || remoteAddr.isBlank()) {
+            return false;
+        }
+        return remoteAddr.equals("127.0.0.1")
+                || remoteAddr.equals("0:0:0:0:0:0:0:1")
+                || remoteAddr.equals("::1")
+                || remoteAddr.startsWith("10.")
+                || remoteAddr.startsWith("192.168.")
+                || remoteAddr.startsWith("172.");
     }
 }

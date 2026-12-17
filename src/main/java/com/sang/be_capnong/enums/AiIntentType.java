@@ -31,5 +31,18 @@ public enum AiIntentType {
     GREEN_IMPACT,          // Case 8.1: Tra cứu Dấu chân xanh & kg giải cứu
     PAYMENT_ASSISTANCE,    // Case 9.1: Hỗ trợ thanh toán PayOS / Webhook
     WALLET_INFO,           // Case 9.2: Tra cứu ví CapNong an toàn
-    UPDATE_SHIPPING_INFO   // Case 10.1: Đổi thông tin nhận hàng khẩn cấp
+    UPDATE_SHIPPING_INFO,  // Case 10.1: Đổi thông tin nhận hàng khẩn cấp
+
+    // ===== FULL-SYSTEM MULTI-ROLE & CAMPAIGN CASES =====
+    OUT_OF_SCOPE,          // Câu hỏi ngoài phạm vi sàn CapNong
+    CAMPAIGN_OVERVIEW,     // Chiến dịch giải cứu (Guest/Buyer xem chiến dịch, quy định thùng, ship, QR trace)
+    TRACK_PRE_ORDER,       // Tra cứu đơn đặt trước chiến dịch & khiếu nại hư hỏng (Buyer)
+    REFERRAL_INFO,         // Tiếp thị liên kết Affiliate (Buyer)
+    SHOP_OPERATIONS,       // Vận hành cửa hàng Shop/Nhà vườn (đơn chờ, tồn kho, khiếu nại, doanh thu)
+    SHOP_CAMPAIGN_OPS,     // Chiến dịch giải cứu phía Nhà vườn (kêu gọi, lô đã đăng ký, hợp đồng, đề xuất)
+    SHIPPER_OPERATIONS,    // Vận hành Tài xế (nhiệm vụ hiện tại, TaskGuard, đơn sẵn sàng, hoàn trả, COD)
+    SHIPPER_CAMPAIGN_OPS,  // Chiến dịch phía Tài xế (HubTrip >=300kg, nhận batch đơn Hub, POD, hoàn Hub)
+    ADMIN_OPERATIONS,      // Quản trị viên tổng (hàng chờ KYC, sản phẩm, đề xuất, tranh chấp, rút tiền, COD)
+    HUB_OPERATIONS,        // Admin Hub (chỉ scoped theo managedHubId)
+    CAMPAIGN_ADMIN_OPS     // Admin Chiến dịch (chỉ scoped theo managedCampaignId)
 }

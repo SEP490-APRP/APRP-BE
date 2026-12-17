@@ -28,6 +28,8 @@ public class AiDetectedIntent {
     List<ItemBuyCommand> buyItems;
     String replyText;
     Integer month;
+    Integer campaignId;
+    String subTopic;
 
     @Getter
     @Setter

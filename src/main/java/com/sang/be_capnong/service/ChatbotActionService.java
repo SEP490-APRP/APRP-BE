@@ -4,6 +4,7 @@ import com.sang.be_capnong.dto.request.AiDetectedIntent;
 import com.sang.be_capnong.dto.response.ChatbotMessageResponse;
 import com.sang.be_capnong.enums.AiAccountActionType;
 import com.sang.be_capnong.enums.AiItemType;
+import com.sang.be_capnong.service.impl.ChatbotPersonaContext;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -46,6 +47,10 @@ public interface ChatbotActionService {
     ChatbotMessageResponse getPreservationTips(String query);
 
     ChatbotMessageResponse handleHumanHandover();
+
+    default ChatbotMessageResponse handleHumanHandover(ChatbotPersonaContext ctx) {
+        return handleHumanHandover();
+    }
 
     ChatbotMessageResponse getRoleGuidance(Integer userId);
 

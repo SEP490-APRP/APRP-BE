@@ -23,6 +23,10 @@ public interface PreOrderDamageClaimRepository extends JpaRepository<PreOrderDam
 
     boolean existsByPreOrder_PreOrderIdAndStatus(int preOrderId, DamageClaimStatus status);
 
+    long countByStatus(DamageClaimStatus status);
+
+    long countByPreOrder_Hub_HubIdAndStatus(int hubId, DamageClaimStatus status);
+
     long countByPreOrder_Campaign_CampaignIdAndStatus(int campaignId, DamageClaimStatus status);
 
     /** Kg đã báo (chờ duyệt) hoặc đã được duyệt của một đơn */

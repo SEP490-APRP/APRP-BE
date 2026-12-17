@@ -59,6 +59,7 @@ public class AdminHubScopeInterceptor implements HandlerInterceptor {
     static final Pattern NOTIF_PERSONAL_GET = Pattern.compile("^/(my|my/paged|unread-count)$");
     static final Pattern NOTIF_PERSONAL_PUT = Pattern.compile("^/(read-all|\\d+/read)$");
     static final Pattern NOTIF_PERSONAL_DELETE = Pattern.compile("^/\\d+$");
+    static final Pattern CHATBOT_PREFIX = Pattern.compile("^(/api/v1|/api)?/chatbot/(message|history|config)$");
 
     ObjectProvider<AdminScopeService> adminScopeServiceProvider;
     AdminScopeService directAdminScopeService;
@@ -205,6 +206,10 @@ public class AdminHubScopeInterceptor implements HandlerInterceptor {
         if (isAllowedPersonalNotification(method, path)) {
             return true;
         }
+        // Chatbot: cho phép Admin khu vực / Admin chiến dịch sử dụng trợ lý AI trong phạm vi được phân quyền
+        if (isAllowedChatbotEndpoint(method, path)) {
+            return true;
+        }
         // Tra cứu tem QR & dữ liệu danh mục công khai (chỉ đọc GET) để tránh lỗi 403 khi mở trang xem trước chiến dịch
         if ("GET".equalsIgnoreCase(method) && isPublicCatalogGet(path)) {
             return true;
@@ -236,6 +241,24 @@ public class AdminHubScopeInterceptor implements HandlerInterceptor {
         }
         if ("DELETE".equalsIgnoreCase(method)) {
             return NOTIF_PERSONAL_DELETE.matcher(suffix).matches();
+        }
+        return false;
+    }
+
+    private static boolean isAllowedChatbotEndpoint(String method, String path) {
+        var matcher = CHATBOT_PREFIX.matcher(path);
+        if (!matcher.matches()) {
+            return false;
+        }
+        String endpoint = matcher.group(2);
+        if ("message".equals(endpoint)) {
+            return "POST".equalsIgnoreCase(method);
+        }
+        if ("history".equals(endpoint)) {
+            return "GET".equalsIgnoreCase(method) || "DELETE".equalsIgnoreCase(method);
+        }
+        if ("config".equals(endpoint)) {
+            return "GET".equalsIgnoreCase(method);
         }
         return false;
     }

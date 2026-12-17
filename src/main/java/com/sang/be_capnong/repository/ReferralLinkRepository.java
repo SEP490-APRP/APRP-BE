@@ -27,5 +27,8 @@ public interface ReferralLinkRepository extends JpaRepository<ReferralLink, Long
     @Modifying
     @Query("UPDATE ReferralLink r SET r.clicksCount = r.clicksCount + 1 WHERE r.id = :id")
     int incrementClicksCount(@Param("id") Long id);
+
+    @Query("SELECT COALESCE(SUM(r.clicksCount), 0) FROM ReferralLink r WHERE r.referrer.id = :referrerId")
+    long sumClicksByReferrer(@Param("referrerId") Integer referrerId);
 }
 

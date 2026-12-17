@@ -100,5 +100,7 @@ public enum WalletTransactionType {
 
     // ── Tiếp thị liên kết (Referral / Affiliate) ──
     /** Cộng hoa hồng tiếp thị liên kết vào ví Buyer (dương = cộng ví Buyer) */
-    REFERRAL_COMMISSION
+    REFERRAL_COMMISSION,
+    /** Ví Sàn: chi trả hoa hồng tiếp thị liên kết cho người giới thiệu (âm = trừ ví Sàn) */
+    PLATFORM_REFERRAL_PAYOUT
 }

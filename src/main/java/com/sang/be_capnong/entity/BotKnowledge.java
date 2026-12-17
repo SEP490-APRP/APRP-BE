@@ -31,6 +31,17 @@ public class BotKnowledge {
     @Column(columnDefinition = "TEXT")
     String keywords;
 
+    /** Danh sách ChatbotPersona phân cách bằng dấu phẩy hoặc ALL (vd: "GUEST,BUYER" hoặc "SHOP"). Null = ALL. */
+    @Column(name = "target_roles", length = 255)
+    String targetRoles;
+
+    /** Nhóm tri thức (vd: CAMPAIGN_BUYER, WALLET_FINANCE, SHIPPER_OPS...). */
+    @Column(name = "category", length = 80)
+    String category;
+
+    @Column(name = "priority")
+    Integer priority;
+
     Boolean active;
     LocalDateTime createdAt;
     LocalDateTime updatedAt;
