@@ -174,21 +174,20 @@ public class WalletServiceImpl implements WalletService {
         }
 
         // 1. Quy tắc giữ tiền shop 24h: Người mua có 24h sau khi nhận hàng để hoàn hàng
-        // Tiền của shop phải tiếp tục giữ ở frozenBalance cho đến khi hết 24h kể từ deliveredAt.
-        // Cho phép giải phóng quyết toán ngay nếu:
-        // - Admin chủ động gọi quyết toán
-        // - Người mua đã chủ động bấm "Đã nhận hàng" xác nhận hài lòng (completedAt != null) và không có khiếu nại
+        // Tiền của shop phải tiếp tục giữ ở frozenBalance cho đến khi hết 24h kể từ deliveredAt/completedAt
+        // (kể cả khi người mua đã bấm "Đã nhận hàng", vì vẫn được tạo ReturnRequest trong 24h).
+        // Chỉ giải phóng quyết toán sớm khi Admin chủ động gọi quyết toán.
         boolean isExplicitAdmin = false;
         try {
             User me = currentUser();
             isExplicitAdmin = hasRole(me, "ADMIN");
         } catch (Exception ignored) {}
 
-        boolean buyerConfirmed = order.getCompletedAt() != null;
-        if (!isExplicitAdmin && !buyerConfirmed && order.getStatus() == OrderStatus.COMPLETED
-                && order.getDeliveredAt() != null && LocalDateTime.now().isBefore(order.getDeliveredAt().plusHours(24))) {
-            log.info("[Wallet] Order #{} delivered at {}. 24h return hold active until {}. Settle deferred.",
-                    orderId, order.getDeliveredAt(), order.getDeliveredAt().plusHours(24));
+        LocalDateTime holdAnchor = order.getDeliveredAt() != null ? order.getDeliveredAt() : order.getCompletedAt();
+        if (!isExplicitAdmin && order.getStatus() == OrderStatus.COMPLETED
+                && holdAnchor != null && LocalDateTime.now().isBefore(holdAnchor.plusHours(24))) {
+            log.info("[Wallet] Order #{} delivered/completed at {}. 24h return hold active until {}. Settle deferred.",
+                    orderId, holdAnchor, holdAnchor.plusHours(24));
             return buildSettlement(order);
         }
 
