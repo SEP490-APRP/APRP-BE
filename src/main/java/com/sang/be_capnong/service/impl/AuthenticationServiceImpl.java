@@ -168,10 +168,21 @@ public class AuthenticationServiceImpl implements AuthenticationService {
     public void logout(LogoutRequest request)
             throws ParseException, JOSEException {
 
+        if (request == null || request.getToken() == null || request.getToken().isBlank()) {
+            throw new AppException(ErrorCode.UNAUTHENTICATED);
+        }
+
         SignedJWT jwt = SignedJWT.parse(request.getToken());
+        boolean signatureValid = jwt.verify(new MACVerifier(SIGNER_KEY.getBytes()));
+        if (!signatureValid) {
+            throw new AppException(ErrorCode.UNAUTHENTICATED);
+        }
 
         String jti = jwt.getJWTClaimsSet().getJWTID();
         Date expiry = jwt.getJWTClaimsSet().getExpirationTime();
+        if (jti == null || expiry == null) {
+            throw new AppException(ErrorCode.UNAUTHENTICATED);
+        }
 
         // đã logout rồi → bỏ qua
         if (invalidatedTokenRepository.existsById(jti)) {
@@ -193,11 +204,22 @@ public class AuthenticationServiceImpl implements AuthenticationService {
     public AuthenticationResponse refreshToken(RefreshRequest request)
             throws ParseException, JOSEException {
 
+        if (request == null || request.getToken() == null || request.getToken().isBlank()) {
+            throw new AppException(ErrorCode.UNAUTHENTICATED);
+        }
+
         SignedJWT jwt = SignedJWT.parse(request.getToken());
+        boolean signatureValid = jwt.verify(new MACVerifier(SIGNER_KEY.getBytes()));
+        if (!signatureValid) {
+            throw new AppException(ErrorCode.UNAUTHENTICATED);
+        }
 
         String jti = jwt.getJWTClaimsSet().getJWTID();
         Date issuedAt = jwt.getJWTClaimsSet().getIssueTime();
         Date expiry = jwt.getJWTClaimsSet().getExpirationTime();
+        if (jti == null || issuedAt == null || expiry == null) {
+            throw new AppException(ErrorCode.UNAUTHENTICATED);
+        }
 
         // ❌ token đã logout
         if (invalidatedTokenRepository.existsById(jti)) {
@@ -368,6 +390,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 
         if (userOpt.isPresent()) {
             User user = userOpt.get();
+            validateUserNotLocked(user);
             if ((user.getLogoUrl() == null || user.getLogoUrl().isBlank()) && picture != null) {
                 user.setLogoUrl(picture);
             }
@@ -384,6 +407,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 
         // Không tìm thấy theo googleId, tìm theo email
         return userRepository.findByEmail(email).map(user -> {
+            validateUserNotLocked(user);
             if (googleId != null && !googleId.isBlank()) {
                 user.setGoogleId(googleId);
             }

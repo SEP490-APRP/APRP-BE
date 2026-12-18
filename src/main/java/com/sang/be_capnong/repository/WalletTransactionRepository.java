@@ -28,4 +28,6 @@ public interface WalletTransactionRepository extends JpaRepository<WalletTransac
                                              java.util.Collection<com.sang.be_capnong.enums.WalletTransactionType> types);
 
     boolean existsByWallet_WalletIdAndOrder_OrderIdAndType(int walletId, int orderId, com.sang.be_capnong.enums.WalletTransactionType type);
+
+    boolean existsByIdempotencyKey(String idempotencyKey);
 }

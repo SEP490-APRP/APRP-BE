@@ -29,6 +29,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.security.Principal;
 import java.time.LocalDateTime;
 import java.util.Arrays;
@@ -91,11 +92,14 @@ public class ShipperServiceImpl implements ShipperService {
     @Transactional
     public void goOfflineCurrentShipper() {
         User shipper = getCurrentUser();
-        shipperLocationRepository.findFirstByShipperOrderByUpdatedAtDesc(shipper).ifPresent(location -> {
-            // Không xoá dòng: đơn đang giao vẫn cần vị trí cuối để theo dõi
-            location.setOnline(false);
-            shipperLocationRepository.save(location);
-        });
+        List<ShipperLocation> locs = shipperLocationRepository.findByShipperOrderByUpdatedAtDesc(shipper);
+        for (ShipperLocation location : locs) {
+            if (Boolean.TRUE.equals(location.getOnline())) {
+                // Không xoá dòng: đơn đang giao vẫn cần vị trí cuối để theo dõi
+                location.setOnline(false);
+                shipperLocationRepository.save(location);
+            }
+        }
         log.info("Shipper {} went offline", shipper.getId());
     }
 
@@ -280,14 +284,22 @@ public class ShipperServiceImpl implements ShipperService {
         location.setOrder(order);
         location.setHubTrip(null);
         boolean gpsOffReq = Boolean.TRUE.equals(request.getGpsOff());
-        if (!gpsOffReq && isValidCoordinate(request.getLatitude(), request.getLongitude())) {
+        boolean hasValidCoords = !gpsOffReq && isValidCoordinate(request.getLatitude(), request.getLongitude());
+        if (hasValidCoords) {
             location.setLatitude(request.getLatitude());
             location.setLongitude(request.getLongitude());
+            location.setUpdatedAt(now);
+        } else if (gpsOffReq) {
+            location.setUpdatedAt(now);
         }
-        if (request.getDeliveryPhase() != null && !request.getDeliveryPhase().isBlank()) {
+        // Suy diễn deliveryPhase từ trạng thái đơn trên server thay vì tin giá trị client gửi (tránh giả mạo phase)
+        if (order != null) {
+            location.setDeliveryPhase(phaseOf(order.getStatus()));
+        } else if (preOrder != null) {
+            location.setDeliveryPhase(preOrderPhase(preOrder));
+        } else if (request.getDeliveryPhase() != null && !request.getDeliveryPhase().isBlank()) {
             location.setDeliveryPhase(request.getDeliveryPhase());
         }
-        location.setUpdatedAt(now);
         // Gửi vị trí cũng là heartbeat, nhưng không tự bật online
         location.setLastSeenAt(now);
         location.setGpsOff(gpsOffReq);
@@ -325,6 +337,7 @@ public class ShipperServiceImpl implements ShipperService {
         OrderStatus status = order.getStatus();
         boolean isFinished = status == OrderStatus.DELIVERED
                 || status == OrderStatus.COMPLETED
+                || status == OrderStatus.RETURNED_TO_SHOP
                 || status == OrderStatus.CANCELLED
                 || status == OrderStatus.FAILED;
 
@@ -623,6 +636,17 @@ public class ShipperServiceImpl implements ShipperService {
                 : "DELIVERED";
 
         List<String> proofs = parseProofUrls(order.getDeliveryProofUrls());
+        if (proofs.isEmpty() && (order.getStatus() == OrderStatus.FAILED || order.getStatus() == OrderStatus.RETURNED_TO_SHOP)) {
+            proofs = parseProofUrls(order.getReturnToShopProofUrls());
+            if (proofs.isEmpty()) {
+                proofs = parseProofUrls(order.getFailProofUrls());
+            }
+        }
+        BigDecimal codToCollect = "COD".equalsIgnoreCase(order.getPaymentMethod())
+                ? (order.getTotalAmount() != null ? order.getTotalAmount() : BigDecimal.ZERO)
+                        .subtract(order.getWalletPaidAmount() != null ? order.getWalletPaidAmount() : BigDecimal.ZERO)
+                        .max(BigDecimal.ZERO)
+                : BigDecimal.ZERO;
 
         return ShipperLocationResponse.builder()
                 .orderId(order.getOrderId())
@@ -650,6 +674,9 @@ public class ShipperServiceImpl implements ShipperService {
                 .estimatedMinutes(0)
                 .trackingActive(false)
                 .proofImageUrls(proofs)
+                .paymentMethod(order.getPaymentMethod())
+                .codAmount(codToCollect)
+                .totalAmount(order.getTotalAmount())
                 .build();
     }
 
@@ -764,6 +791,12 @@ public class ShipperServiceImpl implements ShipperService {
                 || order.getStatus() == OrderStatus.RETURNED_TO_SHOP
                 || order.getStatus() == OrderStatus.CANCELLED);
 
+        BigDecimal orderCodToCollect = order != null && "COD".equalsIgnoreCase(order.getPaymentMethod())
+                ? (order.getTotalAmount() != null ? order.getTotalAmount() : BigDecimal.ZERO)
+                        .subtract(order.getWalletPaidAmount() != null ? order.getWalletPaidAmount() : BigDecimal.ZERO)
+                        .max(BigDecimal.ZERO)
+                : BigDecimal.ZERO;
+
         return ShipperLocationResponse.builder()
                 .orderId(order != null ? order.getOrderId() : null)
                 .shipperId(shipperId)
@@ -790,6 +823,9 @@ public class ShipperServiceImpl implements ShipperService {
                 .estimatedMinutes(etaMinutes)
                 .trackingActive(!isFinished)
                 .proofImageUrls(parseProofUrls(order != null ? order.getDeliveryProofUrls() : null))
+                .paymentMethod(order != null ? order.getPaymentMethod() : null)
+                .codAmount(orderCodToCollect)
+                .totalAmount(order != null ? order.getTotalAmount() : null)
                 .build();
     }
 

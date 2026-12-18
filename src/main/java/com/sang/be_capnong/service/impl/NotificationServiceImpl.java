@@ -199,7 +199,14 @@ public class NotificationServiceImpl implements NotificationService {
             if (notification.getReferenceId() != null) {
                 pushData.put("referenceId", notification.getReferenceId());
                 String upperType = notiType.toUpperCase();
-                if (!upperType.startsWith("HUB_TRIP") && !upperType.startsWith("CAMPAIGN_")) {
+                boolean isDirectOrderRef = !upperType.startsWith("HUB_TRIP")
+                        && !upperType.startsWith("CAMPAIGN_")
+                        && !upperType.startsWith("RETURN_")
+                        && !upperType.startsWith("WITHDRAW_")
+                        && !upperType.startsWith("SHIPPER_KYC")
+                        && !upperType.startsWith("SHIPPER_HUB_")
+                        && !upperType.startsWith("ACCOUNT_");
+                if (isDirectOrderRef) {
                     pushData.put("orderId", notification.getReferenceId());
                 }
             }
@@ -225,6 +232,7 @@ public class NotificationServiceImpl implements NotificationService {
         String upper = notiType.toUpperCase();
         if (upper.startsWith("ORDER_") || upper.startsWith("NEW_ORDER")
                 || upper.startsWith("SHIPPER_") || upper.startsWith("DISPATCH_")
+                || upper.startsWith("RETURN_")
                 || upper.startsWith("HUB_TRIP") || upper.startsWith("CAMPAIGN_")) {
             return "order_updates";
         }

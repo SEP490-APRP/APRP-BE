@@ -27,6 +27,10 @@ public interface UserRepository extends JpaRepository<User, Integer> {
     boolean existsByPhoneNumber(String phoneNumber);
     boolean existsByPhoneNumberAndIdNot(String phoneNumber, int id);
     boolean existsByCccd(String cccd);
+    boolean existsByCccdAndIdNot(String cccd, int id);
+    boolean existsByLicense(String license);
+    boolean existsByLicenseAndIdNot(String license, int id);
+    List<User> findByRole_NameAndVehicleNumberIsNotNull(String roleName);
 
     List<User> findByRole_NameInAndStatus(Collection<String> roleNames, UserStatus status);
     List<User> findByRole_NameIn(Collection<String> roleNames);

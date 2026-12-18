@@ -18,6 +18,7 @@ import com.sang.be_capnong.service.WalletService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -25,6 +26,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -77,6 +79,13 @@ public class WalletServiceImpl implements WalletService {
     private final NotificationService notificationService;
     private final PayOS payOS;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private WalletService selfWalletService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TransactionTemplate transactionTemplate;
 
     @Value("${capnong.wallet.min-topup:10000}")
     private BigDecimal minTopup;
@@ -248,7 +257,8 @@ public class WalletServiceImpl implements WalletService {
         boolean admin = hasRole(me, "ADMIN") || hasRole(me, "STAFF");
         boolean isShop = order.getShop() != null && order.getShop().getId() == me.getId();
         boolean isShipper = order.getShipper() != null && order.getShipper().getId() == me.getId();
-        if (!admin && !isShop && !isShipper) {
+        boolean isBuyer = order.getBuyer() != null && order.getBuyer().getId() == me.getId();
+        if (!admin && !isShop && !isShipper && !isBuyer) {
             throw new AppException(ErrorCode.UNAUTHORIZED);
         }
         return buildSettlement(order);
@@ -305,8 +315,11 @@ public class WalletServiceImpl implements WalletService {
             return;
         }
 
-        // Tính trực tiếp từ shippingFee của đơn (không gọi computeSplit vì status lúc này đã là FAILED)
+        // Tính trực tiếp từ shippingFee + freeship voucher của đơn (không gọi computeSplit vì status lúc này đã là FAILED)
         BigDecimal shippingFee = money(nz(order.getShippingFee()));
+        BigDecimal platformFreeship = computePlatformFreeship(order).min(shippingFee);
+        BigDecimal netShippingFee = shippingFee.subtract(platformFreeship).max(BigDecimal.ZERO);
+
         boolean hasShipper = order.getShipper() != null;
         BigDecimal shipperFee = hasShipper ? money(shippingFee.multiply(shipperFeeRate)) : BigDecimal.ZERO;
         BigDecimal shipperReceive = hasShipper ? shippingFee.subtract(shipperFee) : BigDecimal.ZERO;
@@ -317,8 +330,9 @@ public class WalletServiceImpl implements WalletService {
             Wallet shipperWallet = getOrCreateWallet(order.getShipper(), TYPE_SHIPPER);
             hold(shipperWallet, order, WalletTransactionType.HOLD_RELEASED, shipperReceive.negate(),
                     ref + ": hoàn hàng về shop thành công, chuyển cước giao sang số dư");
-            credit(shipperWallet, order, WalletTransactionType.SHIPPER_INCOME, shipperReceive,
-                    ref + ": công giao & hoàn hàng " + vnd(shippingFee) + " - phí dịch vụ " + pct(shipperFeeRate) + " " + vnd(shipperFee));
+            creditWithIdempotency(shipperWallet, order, WalletTransactionType.SHIPPER_INCOME, shipperReceive,
+                    ref + ": công giao & hoàn hàng " + vnd(shippingFee) + " - phí dịch vụ " + pct(shipperFeeRate) + " " + vnd(shipperFee),
+                    "FAILED_RETURN_SHIPPER:" + orderId);
             order.setShipperPaidAt(LocalDateTime.now());
         }
 
@@ -326,47 +340,76 @@ public class WalletServiceImpl implements WalletService {
         releaseHolds(order, WalletTransactionType.HOLD_CANCELLED,
                 ref + ": giao thất bại đã hoàn hàng về shop, gỡ tiền tạm giữ");
 
-        // 3. Phân bổ nguồn tiền theo phương thức thanh toán
+        // 3. Luôn mở khóa ký quỹ COD (kể cả đơn COD có trả 1 phần bằng ví Buyer)
+        releaseCodReserveInternal(order, "hoàn hàng về shop");
+
+        // 4. Phân bổ nguồn tiền theo số tiền Buyer thực sự đã trả trước (PayOS + Ví)
         boolean isOnline = "PAYOS".equalsIgnoreCase(order.getPaymentMethod())
                 || "TRANSFER".equalsIgnoreCase(order.getPaymentMethod());
         BigDecimal walletPaid = nz(order.getWalletPaidAmount());
-        boolean isPrepaid = isOnline || walletPaid.signum() > 0;
+        BigDecimal onlinePaid = isOnline ? amountDue(order) : BigDecimal.ZERO;
+        BigDecimal prepaidPaid = onlinePaid.add(walletPaid).min(money(nz(order.getTotalAmount())));
 
-        if (isPrepaid) {
-            // PayOS / Ví: hoàn tiền hàng (giữ lại phí ship chiều đi để trả Shipper + phí sàn 3%)
-            if (hasShipper && shipperFee.signum() > 0) {
-                credit(getPlatformWalletEntity(), order, WalletTransactionType.PLATFORM_SHIPPER_FEE, shipperFee,
-                        ref + ": phí dịch vụ giao hàng (đơn hoàn hàng) " + pct(shipperFeeRate));
+        BigDecimal shippingRetained = prepaidPaid.min(netShippingFee);
+        BigDecimal totalRefund = prepaidPaid.subtract(shippingRetained).max(BigDecimal.ZERO);
+
+        if (hasShipper) {
+            BigDecimal platformNet = shippingRetained.subtract(shipperReceive);
+            if (platformNet.signum() > 0) {
+                creditWithIdempotency(getPlatformWalletEntity(), order, WalletTransactionType.PLATFORM_SHIPPER_FEE, platformNet,
+                        ref + ": phí dịch vụ / chênh lệch cước hoàn hàng",
+                        "FAILED_RETURN_PLAT_FEE:" + orderId);
+            } else if (platformNet.signum() < 0) {
+                creditWithIdempotency(getPlatformWalletEntity(), order, WalletTransactionType.PLATFORM_FREESHIP_SUBSIDY, platformNet,
+                        ref + ": sàn bù cước cho shipper (đơn hoàn hàng)",
+                        "FAILED_RETURN_PLAT_SUB:" + orderId);
             }
-            BigDecimal totalRefund = nz(order.getTotalAmount()).subtract(shippingFee).max(BigDecimal.ZERO);
+        }
+
+        if (totalRefund.signum() > 0 && order.getBuyer() != null) {
             BigDecimal walletRefundPart = walletPaid.min(totalRefund);
-            if (walletRefundPart.signum() > 0 && order.getWalletRefundedAt() == null && order.getBuyer() != null) {
-                credit(getOrCreateWallet(order.getBuyer(), TYPE_BUYER), order, WalletTransactionType.ORDER_WALLET_REFUND,
-                        walletRefundPart, ref + ": hoàn hàng về shop, hoàn " + vnd(walletRefundPart) + " về ví");
+            if (walletRefundPart.signum() > 0 && order.getWalletRefundedAt() == null) {
+                creditWithIdempotency(getOrCreateWallet(order.getBuyer(), TYPE_BUYER), order, WalletTransactionType.ORDER_WALLET_REFUND,
+                        walletRefundPart, ref + ": hoàn hàng về shop, hoàn " + vnd(walletRefundPart) + " về ví",
+                        "FAILED_RETURN_WALLET_REFUND:" + orderId);
                 order.setWalletRefundedAt(LocalDateTime.now());
             }
             BigDecimal payosRefundPart = totalRefund.subtract(walletRefundPart).max(BigDecimal.ZERO);
             if (isOnline && payosRefundPart.signum() > 0) {
-                order.setRefundAmount(payosRefundPart);
-                order.setRefundReason("Giao thất bại đã hoàn hàng về shop (hoàn tiền hàng, giữ lại phí vận chuyển)");
-                if (order.getBuyer() != null) {
-                    credit(getOrCreateWallet(order.getBuyer(), TYPE_BUYER), order, WalletTransactionType.BUYER_REFUND,
-                            payosRefundPart, ref + ": hoàn tiền hàng về ví do giao thất bại (" + vnd(payosRefundPart) + ")");
-                }
+                order.setRefundAmount(nz(order.getRefundAmount()).add(payosRefundPart));
+                order.setWalletRefundedAmount(nz(order.getWalletRefundedAmount()).add(payosRefundPart));
+                order.setRefundReason("Giao thất bại đã hoàn hàng về shop (đã hoàn tiền hàng về ví)");
+                creditWithIdempotency(getOrCreateWallet(order.getBuyer(), TYPE_BUYER), order, WalletTransactionType.BUYER_REFUND,
+                        payosRefundPart, ref + ": hoàn tiền hàng về ví do giao thất bại (" + vnd(payosRefundPart) + ")",
+                        "FAILED_RETURN_BUYER_REFUND:" + orderId);
             }
-        } else {
-            // COD: Buyer chưa trả tiền mặt -> Sàn bù cước giao cho Shipper để bảo vệ tài xế
-            if (hasShipper && shipperReceive.signum() > 0) {
-                credit(getPlatformWalletEntity(), order, WalletTransactionType.PLATFORM_FREESHIP_SUBSIDY,
-                        shipperReceive.negate(), ref + ": sàn bù cước cho shipper do khách không nhận đơn COD");
-            }
-            releaseCodReserveInternal(order, "hoàn hàng về shop");
         }
 
         order.setSettledAt(LocalDateTime.now());
         orderRepository.save(order);
         log.info("[Wallet] Settled failed return order #{}: prepaid={}, shipper={}, refundAmount={}",
-                orderId, isPrepaid, shipperReceive, order.getRefundAmount());
+                orderId, prepaidPaid, shipperReceive, order.getRefundAmount());
+    }
+
+    private BigDecimal computePlatformFreeship(Order order) {
+        if (voucherUsageRepository == null || order == null) return BigDecimal.ZERO;
+        BigDecimal total = BigDecimal.ZERO;
+        List<VoucherUsage> usages = voucherUsageRepository.findByOrder(order);
+        if (usages != null) {
+            for (VoucherUsage u : usages) {
+                Voucher v = u.getVoucher();
+                boolean adminVoucher = v != null && (
+                        (v.getShop() != null && v.getShop().getRole() != null && "ADMIN".equalsIgnoreCase(v.getShop().getRole().getName()))
+                        || v.getVoucherScope() == com.sang.be_capnong.enums.VoucherScope.PLATFORM
+                        || v.getVoucherScope() == com.sang.be_capnong.enums.VoucherScope.SYSTEM
+                        || v.getVoucherScope() == com.sang.be_capnong.enums.VoucherScope.WELCOME
+                );
+                if (adminVoucher && isShippingVoucher(v)) {
+                    total = total.add(nz(u.getDiscountAmount()));
+                }
+            }
+        }
+        return money(total);
     }
 
     // ───────────────────────────── Hoàn tiền / Hoàn hàng ─────────────────────────────
@@ -377,10 +420,12 @@ public class WalletServiceImpl implements WalletService {
         if (returnRequest == null || returnRequest.getOrderDetail() == null) {
             return;
         }
-        Order order = returnRequest.getOrderDetail().getOrder();
-        if (order == null) {
+        Order refOrder = returnRequest.getOrderDetail().getOrder();
+        if (refOrder == null) {
             return;
         }
+        Order order = orderRepository.findByIdForUpdate(refOrder.getOrderId())
+                .orElse(refOrder);
 
         BigDecimal refundAmt = money(nz(returnRequest.getRefundAmount()));
         if (refundAmt.signum() <= 0) {
@@ -406,7 +451,8 @@ public class WalletServiceImpl implements WalletService {
             }
         }
         String buyerDesc = "Hoàn tiền yêu cầu #" + returnRequest.getReturnId() + " (Đơn #" + order.getOrderId() + " - hoàn " + refundPct + "%): +" + vnd(refundAmt);
-        credit(buyerWallet, order, WalletTransactionType.BUYER_REFUND, refundAmt, buyerDesc);
+        creditWithIdempotency(buyerWallet, order, WalletTransactionType.BUYER_REFUND, refundAmt, buyerDesc,
+                "RET_BUYER_REFUND:" + returnRequest.getReturnId());
 
         // 2. Tính phần khấu trừ của Shop và Sàn từ số tiền hoàn này
         BigDecimal shopDeduct = money(refundAmt.multiply(BigDecimal.ONE.subtract(farmerFeeRate)));
@@ -428,13 +474,15 @@ public class WalletServiceImpl implements WalletService {
             // Trường hợp hy hữu đơn đã quyết toán: trừ trực tiếp vào số dư totalBalance của Shop và Sàn
             if (order.getShop() != null && shopDeduct.signum() > 0) {
                 Wallet shopWallet = getOrCreateWallet(order.getShop(), TYPE_SHOP);
-                credit(shopWallet, order, WalletTransactionType.SHOP_REFUND_DEDUCT, shopDeduct.negate(),
-                        "Đơn #" + order.getOrderId() + ": Thu hồi tiền hàng do hoàn trả #" + returnRequest.getReturnId() + " (khách hoàn " + refundPct + "% - shop hoàn tiền hàng: " + vnd(shopDeduct) + ")");
+                creditWithIdempotency(shopWallet, order, WalletTransactionType.SHOP_REFUND_DEDUCT, shopDeduct.negate(),
+                        "Đơn #" + order.getOrderId() + ": Thu hồi tiền hàng do hoàn trả #" + returnRequest.getReturnId() + " (khách hoàn " + refundPct + "% - shop hoàn tiền hàng: " + vnd(shopDeduct) + ")",
+                        "RET_SHOP_DEDUCT:" + returnRequest.getReturnId());
             }
             if (platformDeduct.signum() > 0) {
                 Wallet platform = getPlatformWalletEntity();
-                credit(platform, order, WalletTransactionType.PLATFORM_REFUND_DEDUCT, platformDeduct.negate(),
-                        "Đơn #" + order.getOrderId() + ": Giảm doanh thu sàn do hoàn trả #" + returnRequest.getReturnId() + " (khách hoàn " + refundPct + "% - sàn giảm " + pct(farmerFeeRate) + " phí: " + vnd(platformDeduct) + ")");
+                creditWithIdempotency(platform, order, WalletTransactionType.PLATFORM_REFUND_DEDUCT, platformDeduct.negate(),
+                        "Đơn #" + order.getOrderId() + ": Giảm doanh thu sàn do hoàn trả #" + returnRequest.getReturnId() + " (khách hoàn " + refundPct + "% - sàn giảm " + pct(farmerFeeRate) + " phí: " + vnd(platformDeduct) + ")",
+                        "RET_PLAT_DEDUCT:" + returnRequest.getReturnId());
             }
         }
 
@@ -450,17 +498,21 @@ public class WalletServiceImpl implements WalletService {
 
             if ("WALLET".equalsIgnoreCase(returnRequest.getShippingPaymentMethod())) {
                 // Shop đã thanh toán cước hoàn từ ví sàn trước đó -> Sàn trả tiền cước vào ví cho Shipper
-                credit(shipperWallet, order, WalletTransactionType.SHIPPER_INCOME, shipperIncome,
-                        "Cước giao hàng hoàn trả yêu cầu #" + returnRequest.getReturnId() + " (Đơn #" + order.getOrderId() + "): +" + vnd(shipperIncome));
-                credit(platform, order, WalletTransactionType.PLATFORM_SHIPPER_FEE, shipperFeeDeduct,
-                        "Phí dịch vụ giao hàng hoàn #" + returnRequest.getReturnId() + " (" + pct(shipperFeeRate) + "): +" + vnd(shipperFeeDeduct));
+                creditWithIdempotency(shipperWallet, order, WalletTransactionType.SHIPPER_INCOME, shipperIncome,
+                        "Cước giao hàng hoàn trả yêu cầu #" + returnRequest.getReturnId() + " (Đơn #" + order.getOrderId() + "): +" + vnd(shipperIncome),
+                        "RET_SHIP_INC:" + returnRequest.getReturnId());
+                creditWithIdempotency(platform, order, WalletTransactionType.PLATFORM_SHIPPER_FEE, shipperFeeDeduct,
+                        "Phí dịch vụ giao hàng hoàn #" + returnRequest.getReturnId() + " (" + pct(shipperFeeRate) + "): +" + vnd(shipperFeeDeduct),
+                        "RET_PLAT_SHIP_FEE:" + returnRequest.getReturnId());
             } else {
                 // Shop thanh toán COD -> Shop đã trả tiền mặt trực tiếp cho Shipper khi shipper giao hàng hoàn tới shop.
-                // Shipper đã nhận tiền mặt từ Shop, sàn chỉ thu phí dịch vụ giao hàng
-                credit(shipperWallet, order, WalletTransactionType.PLATFORM_SHIPPER_FEE, shipperFeeDeduct.negate(),
-                        "Phí dịch vụ cước hoàn COD nhận tiền mặt yêu cầu #" + returnRequest.getReturnId() + " (" + pct(shipperFeeRate) + "): -" + vnd(shipperFeeDeduct));
-                credit(platform, order, WalletTransactionType.PLATFORM_SHIPPER_FEE, shipperFeeDeduct,
-                        "Phí dịch vụ giao hàng hoàn COD #" + returnRequest.getReturnId() + " (" + pct(shipperFeeRate) + "): +" + vnd(shipperFeeDeduct));
+                // Shipper đã nhận tiền mặt từ Shop, sàn chỉ thu phí dịch vụ giao hàng (dùng RETURN_SHIPPER_SERVICE_FEE để không làm lệch commissionWallet của Shipper)
+                creditWithIdempotency(shipperWallet, order, WalletTransactionType.RETURN_SHIPPER_SERVICE_FEE, shipperFeeDeduct.negate(),
+                        "Phí dịch vụ cước hoàn COD nhận tiền mặt yêu cầu #" + returnRequest.getReturnId() + " (" + pct(shipperFeeRate) + "): -" + vnd(shipperFeeDeduct),
+                        "RET_SHIP_COD_FEE:" + returnRequest.getReturnId());
+                creditWithIdempotency(platform, order, WalletTransactionType.PLATFORM_SHIPPER_FEE, shipperFeeDeduct,
+                        "Phí dịch vụ giao hàng hoàn COD #" + returnRequest.getReturnId() + " (" + pct(shipperFeeRate) + "): +" + vnd(shipperFeeDeduct),
+                        "RET_PLAT_SHIP_FEE:" + returnRequest.getReturnId());
             }
         }
 
@@ -555,7 +607,11 @@ public class WalletServiceImpl implements WalletService {
             wallets.putIfAbsent(wid, t.getWallet());
             netByWallet.merge(wid, nz(t.getAmount()), BigDecimal::add);
         }
-        netByWallet.forEach((wid, net) -> hold(wallets.get(wid), order, type, net.negate(), description));
+        netByWallet.forEach((wid, net) -> {
+            if (net.signum() > 0) {
+                hold(wallets.get(wid), order, type, net.negate(), description);
+            }
+        });
     }
 
     /** Cộng/trừ tiền tạm giữ và ghi sổ cái. Mỗi (ví, đơn, loại) chỉ 1 lần. */
@@ -568,6 +624,7 @@ public class WalletServiceImpl implements WalletService {
         }
         Wallet locked = walletRepository.findByIdForUpdate(wallet.getWalletId())
                 .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_FOUND));
+        BigDecimal balanceBefore = nz(locked.getTotalBalance());
         BigDecimal newFrozen = nz(locked.getFrozenBalance()).add(amount).max(BigDecimal.ZERO);
         locked.setFrozenBalance(newFrozen);
         locked.setUpdateAt(LocalDateTime.now());
@@ -578,8 +635,10 @@ public class WalletServiceImpl implements WalletService {
                 .order(order)
                 .type(type)
                 .amount(amount)
-                .balanceAfter(nz(locked.getTotalBalance()))
+                .balanceBefore(balanceBefore)
+                .balanceAfter(balanceBefore)
                 .frozenAfter(newFrozen)
+                .codReservedAfter(nz(locked.getCodReserved()))
                 .description(description)
                 .createdAt(LocalDateTime.now())
                 .build());
@@ -592,6 +651,7 @@ public class WalletServiceImpl implements WalletService {
         }
         Wallet locked = walletRepository.findByIdForUpdate(wallet.getWalletId())
                 .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_FOUND));
+        BigDecimal balanceBefore = nz(locked.getTotalBalance());
         BigDecimal newFrozen = nz(locked.getFrozenBalance()).subtract(amount).max(BigDecimal.ZERO);
         locked.setFrozenBalance(newFrozen);
         locked.setUpdateAt(LocalDateTime.now());
@@ -602,8 +662,10 @@ public class WalletServiceImpl implements WalletService {
                 .order(order)
                 .type(type)
                 .amount(amount.negate())
-                .balanceAfter(nz(locked.getTotalBalance()))
+                .balanceBefore(balanceBefore)
+                .balanceAfter(balanceBefore)
                 .frozenAfter(newFrozen)
+                .codReservedAfter(nz(locked.getCodReserved()))
                 .description(description)
                 .createdAt(LocalDateTime.now())
                 .build());
@@ -626,6 +688,15 @@ public class WalletServiceImpl implements WalletService {
         Wallet shipperWallet = getOrCreateWallet(order.getShipper(), TYPE_SHIPPER);
         order.setCodAmount(cash);
         order.setCodCashConfirmedAt(LocalDateTime.now());
+
+        if (cash.signum() <= 0) {
+            releaseCodReserveInternal(order, "giao thành công");
+            order.setCodSettled(true);
+            order.setCodSettledAt(LocalDateTime.now());
+            order.setCodPaymentStatus(CodPaymentStatus.SETTLED);
+            orderRepository.save(order);
+            return;
+        }
 
         if (nz(order.getCodReservedAmount()).signum() > 0) {
             // Ký quỹ: tiền mặt thu của khách chính là tiền Shipper đã ứng -> trừ ví, không còn nợ sàn
@@ -665,8 +736,14 @@ public class WalletServiceImpl implements WalletService {
         Wallet shipperWallet = getOrCreateWallet(order.getShipper(), TYPE_SHIPPER);
         String ref = "Đơn #" + orderId;
 
-        // 1. Gỡ tạm giữ cước giao của Shipper (SHIPPER_INCOME_HOLD -> HOLD_RELEASED)
-        hold(shipperWallet, order, WalletTransactionType.HOLD_RELEASED, s.shipperReceive.negate(),
+        // 1. Gỡ đúng số tiền tạm giữ SHIPPER_INCOME_HOLD đã ghi nhận khi nhận đơn (tránh lệch nếu đổi cấu hình phí sàn)
+        BigDecimal heldAmount = walletTransactionRepository.findByOrder_OrderIdOrderByIdAsc(orderId).stream()
+                .filter(t -> t.getWallet() != null && t.getWallet().getWalletId() == shipperWallet.getWalletId())
+                .filter(t -> t.getType() == WalletTransactionType.SHIPPER_INCOME_HOLD)
+                .map(t -> nz(t.getAmount()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal releaseAmt = heldAmount.signum() > 0 ? heldAmount : s.shipperReceive;
+        hold(shipperWallet, order, WalletTransactionType.HOLD_RELEASED, releaseAmt.negate(),
                 ref + ": giao thành công, chuyển cước giao tạm giữ sang số dư");
 
         // 2. Cộng cước giao vào số dư khả dụng của Shipper
@@ -693,6 +770,9 @@ public class WalletServiceImpl implements WalletService {
         Wallet wallet = getOrCreateWallet(order.getShipper(), TYPE_SHIPPER);
         Wallet locked = walletRepository.findByIdForUpdate(wallet.getWalletId())
                 .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_FOUND));
+        if (locked.getStatus() != null && locked.getStatus() != WalletStatus.ACTIVE) {
+            throw new AppException(ErrorCode.WALLET_NOT_ACTIVE);
+        }
 
         // Ví âm = còn nợ tiền COD của luồng cũ -> không cho nhận thêm đơn nào
         if (nz(locked.getTotalBalance()).signum() < 0) {
@@ -755,7 +835,9 @@ public class WalletServiceImpl implements WalletService {
         }
         Wallet locked = walletRepository.findByIdForUpdate(wallet.getWalletId())
                 .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_FOUND));
-        locked.setCodReserved(nz(locked.getCodReserved()).add(delta).max(BigDecimal.ZERO));
+        BigDecimal balanceBefore = nz(locked.getTotalBalance());
+        BigDecimal reservedAfter = nz(locked.getCodReserved()).add(delta).max(BigDecimal.ZERO);
+        locked.setCodReserved(reservedAfter);
         locked.setUpdateAt(LocalDateTime.now());
         walletRepository.save(locked);
 
@@ -764,8 +846,10 @@ public class WalletServiceImpl implements WalletService {
                 .order(order)
                 .type(type)
                 .amount(delta.negate())
-                .balanceAfter(nz(locked.getTotalBalance()))
+                .balanceBefore(balanceBefore)
+                .balanceAfter(balanceBefore)
                 .frozenAfter(nz(locked.getFrozenBalance()))
+                .codReservedAfter(reservedAfter)
                 .description(description)
                 .createdAt(LocalDateTime.now())
                 .build());
@@ -836,7 +920,6 @@ public class WalletServiceImpl implements WalletService {
     }
 
     @Override
-    @Transactional
     public WalletTopupResponse confirmTopup(String orderCode) {
         WalletTopup t = walletTopupRepository.findByPayosOrderCode(orderCode)
                 .orElseThrow(() -> new AppException(ErrorCode.TOPUP_NOT_FOUND));
@@ -846,19 +929,31 @@ public class WalletServiceImpl implements WalletService {
         }
         if (t.getStatus() == WalletTopupStatus.PENDING) {
             try {
+                // Gọi HTTP PayOS ngoài transaction để tránh giữ Hibernate L1 cache snapshot cũ
                 PaymentLink link = payOS.paymentRequests().get(Long.parseLong(orderCode));
                 if (link != null && PaymentLinkStatus.PAID.equals(link.getStatus())) {
-                    settleTopupIfExists(orderCode);
+                    WalletService target = selfWalletService != null ? selfWalletService : this;
+                    target.settleTopupIfExists(orderCode);
                 } else if (link != null && (PaymentLinkStatus.CANCELLED.equals(link.getStatus())
                         || PaymentLinkStatus.EXPIRED.equals(link.getStatus()))) {
-                    t.setStatus(WalletTopupStatus.CANCELLED);
-                    walletTopupRepository.save(t);
+                    Runnable cancelTask = () -> walletTopupRepository.findByPayosOrderCodeForUpdate(orderCode).ifPresent(locked -> {
+                        if (locked.getStatus() == WalletTopupStatus.PENDING) {
+                            locked.setStatus(WalletTopupStatus.CANCELLED);
+                            walletTopupRepository.save(locked);
+                        }
+                    });
+                    if (transactionTemplate != null) {
+                        transactionTemplate.executeWithoutResult(s -> cancelTask.run());
+                    } else {
+                        cancelTask.run();
+                    }
                 }
             } catch (Exception e) {
                 log.warn("[Topup] Cannot check PayOS link {}: {}", orderCode, e.getMessage());
             }
         }
-        return toTopupResponse(t);
+        WalletTopup latest = walletTopupRepository.findByPayosOrderCode(orderCode).orElse(t);
+        return toTopupResponse(latest);
     }
 
     @Override
@@ -871,9 +966,10 @@ public class WalletServiceImpl implements WalletService {
         if (t.getStatus() == WalletTopupStatus.PAID) {
             return true;
         }
-        // Kể cả lệnh đã bị đánh dấu huỷ: tiền đã vào sàn thì vẫn cộng ví
-        credit(t.getWallet(), null, WalletTransactionType.TOP_UP, t.getAmount(),
-                "Nạp ví #" + t.getId() + ": " + vnd(t.getAmount()) + " qua PayOS");
+        // Kể cả lệnh đã bị đánh dấu huỷ: tiền đã vào sàn thì vẫn cộng ví (idempotent theo TOPUP:<id>)
+        creditWithIdempotency(t.getWallet(), null, WalletTransactionType.TOP_UP, t.getAmount(),
+                "Nạp ví #" + t.getId() + ": " + vnd(t.getAmount()) + " qua PayOS",
+                "TOPUP:" + t.getId());
         t.setStatus(WalletTopupStatus.PAID);
         t.setPaidAt(LocalDateTime.now());
         walletTopupRepository.save(t);
@@ -940,6 +1036,7 @@ public class WalletServiceImpl implements WalletService {
     @Transactional(readOnly = true)
     public List<RefundDueResponse> getRefundsDue() {
         return orderRepository.findByRefundAmountGreaterThanOrderByCreatedAtDesc(BigDecimal.ZERO).stream()
+                .filter(o -> nz(o.getRefundAmount()).subtract(nz(o.getWalletRefundedAmount())).signum() > 0)
                 .map(o -> RefundDueResponse.builder()
                         .orderId(o.getOrderId())
                         .buyerId(o.getBuyer() != null ? o.getBuyer().getId() : null)
@@ -948,7 +1045,7 @@ public class WalletServiceImpl implements WalletService {
                         .orderStatus(o.getStatus() != null ? o.getStatus().name() : null)
                         .paymentMethod(o.getPaymentMethod())
                         .totalAmount(o.getTotalAmount())
-                        .refundAmount(o.getRefundAmount())
+                        .refundAmount(nz(o.getRefundAmount()).subtract(nz(o.getWalletRefundedAmount())))
                         .refundReason(o.getRefundReason())
                         .createdAt(o.getCreatedAt())
                         .build())
@@ -968,16 +1065,31 @@ public class WalletServiceImpl implements WalletService {
         if (bank == null || holder == null || number == null || !number.matches("\\d{6,20}")) {
             throw new AppException(ErrorCode.WITHDRAW_INVALID_BANK);
         }
-        BigDecimal amount = money(req.getAmount());
+        BigDecimal rawAmount = req.getAmount();
+        if (rawAmount == null || rawAmount.signum() <= 0 || rawAmount.stripTrailingZeros().scale() > 0) {
+            throw new AppException(ErrorCode.WITHDRAW_AMOUNT_INVALID);
+        }
+        BigDecimal amount = money(rawAmount);
         if (amount.compareTo(minWithdraw) < 0) {
             throw new AppException(ErrorCode.WITHDRAW_MIN_AMOUNT);
         }
 
         User me = currentUser();
         if (hasRole(me, "ADMIN")) throw new AppException(ErrorCode.UNAUTHORIZED);
+        if (me.getStatus() == UserStatus.LOCKED) throw new AppException(ErrorCode.USER_LOCKED);
+        if (me.getStatus() != UserStatus.ACTIVE) throw new AppException(ErrorCode.USER_NOT_ACTIVE);
         WalletResponse mine = getMyWallet();
         Wallet locked = walletRepository.findByIdForUpdate(mine.getWalletId())
                 .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_FOUND));
+        if (locked.getStatus() != null && locked.getStatus() != WalletStatus.ACTIVE) {
+            throw new AppException(ErrorCode.WALLET_NOT_ACTIVE);
+        }
+        long pendingCount = withdrawRequestRepository.findByWallet_WalletIdOrderByCreatedAtDesc(locked.getWalletId()).stream()
+                .filter(item -> item.getStatus() == WithdrawStatus.PENDING)
+                .count();
+        if (pendingCount >= 5) {
+            throw new AppException(ErrorCode.WITHDRAW_PENDING_LIMIT);
+        }
         // Tiền đang ký quỹ COD không được rút
         if (nz(locked.getTotalBalance()).subtract(nz(locked.getCodReserved())).compareTo(amount) < 0) {
             throw new AppException(ErrorCode.WITHDRAW_INSUFFICIENT_BALANCE);
@@ -1063,7 +1175,8 @@ public class WalletServiceImpl implements WalletService {
         }
         imageRepository.saveAll(savedImages);
 
-        Wallet w = r.getWallet();
+        Wallet w = walletRepository.findByIdForUpdate(r.getWallet().getWalletId())
+                .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_FOUND));
         w.setTotalWithdrawn(nz(w.getTotalWithdrawn()).add(r.getAmount()));
         w.setUpdateAt(now);
         walletRepository.save(w);
@@ -1460,7 +1573,9 @@ public class WalletServiceImpl implements WalletService {
         for (Wallet w : partnerWallets) {
             boolean shop = TYPE_SHOP.equals(w.getType());
             BigDecimal held = nz(w.getFrozenBalance());
-            BigDecimal avail = nz(w.getTotalBalance());
+            BigDecimal avail = shop
+                    ? nz(w.getTotalBalance())
+                    : nz(w.getTotalBalance()).subtract(nz(w.getCodReserved()));
             if (shop) {
                 shopHeld = shopHeld.add(held);
                 shopAvailable = shopAvailable.add(avail);
@@ -1483,8 +1598,10 @@ public class WalletServiceImpl implements WalletService {
                     .build());
         }
 
-        // Tổng hợp đơn hoàn trả & đã quyết toán
-        List<Order> refunds = orderRepository.findByRefundAmountGreaterThanOrderByCreatedAtDesc(BigDecimal.ZERO);
+        // Tổng hợp đơn hoàn trả cần Admin chuyển khoản thủ công & đơn đã quyết toán
+        List<Order> refunds = orderRepository.findByRefundAmountGreaterThanOrderByCreatedAtDesc(BigDecimal.ZERO).stream()
+                .filter(o -> nz(o.getRefundAmount()).subtract(nz(o.getWalletRefundedAmount())).signum() > 0)
+                .toList();
         List<Order> settled = orderRepository.findBySettledAtGreaterThanEqual(from);
 
         return com.sang.be_capnong.dto.response.wallet.PlatformOverviewResponse.builder()
@@ -1506,7 +1623,9 @@ public class WalletServiceImpl implements WalletService {
                 .codPendingOrders(codPending.size())
                 .codPendingShippers(codByShipper.size())
                 .codOldestCollectedAt(codPending.isEmpty() ? null : codPending.get(0).getCodCashConfirmedAt())
-                .refundAmount(refunds.stream().map(o -> nz(o.getRefundAmount())).reduce(BigDecimal.ZERO, BigDecimal::add))
+                .refundAmount(refunds.stream()
+                        .map(o -> nz(o.getRefundAmount()).subtract(nz(o.getWalletRefundedAmount())).max(BigDecimal.ZERO))
+                        .reduce(BigDecimal.ZERO, BigDecimal::add))
                 .refundOrders(refunds.size())
                 .shopAvailable(shopAvailable)
                 .shipperAvailable(shipperAvailable)
@@ -1699,24 +1818,25 @@ public class WalletServiceImpl implements WalletService {
 
     private Wallet getOrCreateWallet(User user, String type) {
         if (TYPE_BUYER.equals(type)) {
-            return walletRepository.findFirstByUser_IdAndType(user.getId(), TYPE_BUYER)
-                    .or(() -> walletRepository.findFirstByUser_IdAndType(user.getId(), TYPE_REFERRAL))
-                    .orElseGet(() -> walletRepository.save(Wallet.builder()
-                            .user(user)
-                            .type(TYPE_BUYER)
-                            .status(WalletStatus.ACTIVE)
-                            .createAt(LocalDateTime.now())
-                            .updateAt(LocalDateTime.now())
-                            .build()));
+            Optional<Wallet> existing = walletRepository.findFirstByUser_IdAndType(user.getId(), TYPE_BUYER)
+                    .or(() -> walletRepository.findFirstByUser_IdAndType(user.getId(), TYPE_REFERRAL));
+            if (existing.isPresent()) return existing.get();
+        } else {
+            Optional<Wallet> existing = walletRepository.findFirstByUser_IdAndType(user.getId(), type);
+            if (existing.isPresent()) return existing.get();
         }
-        return walletRepository.findFirstByUser_IdAndType(user.getId(), type)
-                .orElseGet(() -> walletRepository.save(Wallet.builder()
-                        .user(user)
-                        .type(type)
-                        .status(WalletStatus.ACTIVE)
-                        .createAt(LocalDateTime.now())
-                        .updateAt(LocalDateTime.now())
-                        .build()));
+        try {
+            return walletRepository.save(Wallet.builder()
+                    .user(user)
+                    .type(type)
+                    .status(WalletStatus.ACTIVE)
+                    .createAt(LocalDateTime.now())
+                    .updateAt(LocalDateTime.now())
+                    .build());
+        } catch (DataIntegrityViolationException ex) {
+            return walletRepository.findFirstByUser_IdAndType(user.getId(), type)
+                    .orElseThrow(() -> ex);
+        }
     }
 
     private Wallet getPlatformWalletEntity() {
@@ -1730,12 +1850,24 @@ public class WalletServiceImpl implements WalletService {
 
     /** Cộng (amount > 0) hoặc trừ (amount < 0) ví và ghi sổ cái. Bỏ qua bút toán 0đ. */
     private void credit(Wallet wallet, Order order, WalletTransactionType type, BigDecimal amount, String description) {
+        creditWithIdempotency(wallet, order, type, amount, description, null);
+    }
+
+    private void creditWithIdempotency(Wallet wallet, Order order, WalletTransactionType type,
+                                       BigDecimal amount, String description, String idempotencyKey) {
         if (amount == null || amount.signum() == 0) {
+            return;
+        }
+        if (idempotencyKey != null && walletTransactionRepository.existsByIdempotencyKey(idempotencyKey)) {
             return;
         }
         Wallet locked = walletRepository.findByIdForUpdate(wallet.getWalletId())
                 .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_FOUND));
-        BigDecimal newBalance = nz(locked.getTotalBalance()).add(amount);
+        if (idempotencyKey != null && walletTransactionRepository.existsByIdempotencyKey(idempotencyKey)) {
+            return;
+        }
+        BigDecimal balanceBefore = nz(locked.getTotalBalance());
+        BigDecimal newBalance = balanceBefore.add(amount);
         locked.setTotalBalance(newBalance);
         if (type == WalletTransactionType.SHOP_INCOME || type == WalletTransactionType.SHIPPER_INCOME
                 || type == WalletTransactionType.SHOP_REFUND_DEDUCT) {
@@ -1752,10 +1884,13 @@ public class WalletServiceImpl implements WalletService {
         walletTransactionRepository.save(WalletTransaction.builder()
                 .wallet(locked)
                 .order(order)
+                .idempotencyKey(idempotencyKey)
                 .type(type)
                 .amount(amount)
+                .balanceBefore(balanceBefore)
                 .balanceAfter(newBalance)
                 .frozenAfter(nz(locked.getFrozenBalance()))
+                .codReservedAfter(nz(locked.getCodReserved()))
                 .description(description)
                 .createdAt(LocalDateTime.now())
                 .build());

@@ -239,8 +239,9 @@ public class HubTripServiceImpl implements HubTripService {
                 }
             }
             // Cho phép cập nhật/chốt lại chuyến kể cả khi tài xế đã tới điểm tập kết (ARRIVED_AT_SITE) nhưng chưa xuất phát;
-            // chỉ chặn mở rộng lộ trình nếu chuyến đã xác nhận chốt và đang ở trạng thái ACCEPTED từ trước khi có thay đổi bất thường
-            if (t.getDriver() != null && t.isConfirmed() && t.getStatus() == HubTripStatus.ACCEPTED
+            // chỉ chặn mở rộng lộ trình nếu chuyến đã xác nhận chốt và đang ở trạng thái ACCEPTED hoặc ARRIVED_AT_SITE
+            if (t.getDriver() != null && t.isConfirmed()
+                    && (t.getStatus() == HubTripStatus.ACCEPTED || t.getStatus() == HubTripStatus.ARRIVED_AT_SITE)
                     && !hubIds(readStops(t.getStopsJson())).containsAll(hubIds(cleanStops))) {
                 throw new AppException(ErrorCode.HUB_TRIP_TAKEN);
             }
@@ -943,19 +944,8 @@ public class HubTripServiceImpl implements HubTripService {
         t.setUpdatedAt(now);
         upsertTripLocation(me, t, reqLat, reqLng, "AT_HUB_" + (stopIdx + 1));
         announceArrival(t, stop);
-        if (stopIdx + 1 < stops.size()) {
-            HubTripStop next = stops.get(stopIdx + 1);
-            if (next.getHubId() != null && next.getArrivedAt() == null) {
-                String nextHubDisplay = hubDisplayName(next.getHubName());
-                String nextTitle = "Xe " + t.getTripNo() + " đang tiến tới " + nextHubDisplay;
-                String nextMsg = "Xe " + t.getTripNo() + " đã giao xong chặng trước và đang trên đường tới "
-                        + nextHubDisplay + ". Nhấn để theo dõi vị trí xe trên bản đồ.";
-                notifyHubAdminsOnly(next.getHubId(), NOTI_NEXT_LEG, nextTitle, nextMsg, t.getTripId());
-                notifyCampaignAdminsWithType(NOTI_NEXT_LEG, nextTitle, nextMsg, t.getTripId(), t.getCampaign().getCampaignId());
-                notifySystemAdminsOnly(nextTitle,
-                        "Xe " + t.getTripNo() + " đã giao xong chặng trước và đang trên đường tới " + nextHubDisplay + ".",
-                        t.getCampaign().getCampaignId());
-            }
+        if (stopIdx + 1 < stops.size() && isStopConfirmed(stop)) {
+            notifyNextLegReady(t, stops.get(stopIdx + 1));
         }
         if (stops.stream().allMatch(s -> s.getArrivedAt() != null)) {
             if (allOrdersReceivedAtHub(stops)) {
@@ -1132,6 +1122,7 @@ public class HubTripServiceImpl implements HubTripService {
             boolean changed = false;
             boolean hubStopConfirmedNow = false;
             boolean stopArrivedByAdminNow = false;
+            boolean stopConfirmedNow = false;
             boolean touchesConfirmedBatch = confirmedOrderIds == null;
             for (HubTripStop s : stops) {
                 if (s.getOrderIds() != null && !s.getOrderIds().isEmpty()) {
@@ -1154,6 +1145,9 @@ public class HubTripServiceImpl implements HubTripService {
                         }
                         if (!Boolean.TRUE.equals(s.getConfirmed())) {
                             s.setConfirmed(true);
+                            if (s.getHubId() != null && s.getHubId() == hubId) {
+                                stopConfirmedNow = true;
+                            }
                             changed = true;
                         }
                     }
@@ -1172,32 +1166,46 @@ public class HubTripServiceImpl implements HubTripService {
             } else if (changed || hubStopConfirmedNow) {
                 if (changed) {
                     t.setStopsJson(writeStops(stops));
+                    t.setUpdatedAt(now);
                     tripRepository.save(t);
                 }
                 broadcastState(t);
             }
-            if (!allReceived && t.getStatus() == HubTripStatus.IN_TRANSIT && touchesConfirmedBatch && stopArrivedByAdminNow) {
-                // Nếu stop vừa xác nhận xong nằm trước một stop chưa tới -> báo cho Hub kế tiếp & Admin chiến dịch đón xe
+            if (!allReceived && t.getStatus() == HubTripStatus.IN_TRANSIT && touchesConfirmedBatch && (stopArrivedByAdminNow || stopConfirmedNow)) {
+                // Chỉ khi Admin Hub hiện tại xác nhận xong mới báo tài xế & Hub kế tiếp để chạy tiếp chặng sau
                 for (int i = 0; i < stops.size() - 1; i++) {
                     HubTripStop cur = stops.get(i);
                     if (cur.getHubId() != null && cur.getHubId() == hubId && isStopConfirmed(cur)) {
                         HubTripStop next = stops.get(i + 1);
                         if (next.getHubId() != null && next.getArrivedAt() == null) {
+                            String curHubDisplay = hubDisplayName(cur.getHubName());
                             String nextHubDisplay = hubDisplayName(next.getHubName());
-                            String nextTitle = "Xe " + t.getTripNo() + " đang tiến tới " + nextHubDisplay;
-                            String nextMsg = "Xe " + t.getTripNo() + " đã bàn giao xong chặng trước và đang trên đường tới "
-                                    + nextHubDisplay + ". Nhấn để theo dõi vị trí xe trên bản đồ.";
-                            notifyHubAdminsOnly(next.getHubId(), NOTI_NEXT_LEG, nextTitle, nextMsg, t.getTripId());
-                            notifyCampaignAdminsWithType(NOTI_NEXT_LEG, nextTitle, nextMsg, t.getTripId(), campaignId);
-                            notifySystemAdminsOnly(nextTitle,
-                                    "Xe " + t.getTripNo() + " đã bàn giao xong chặng trước và đang trên đường tới " + nextHubDisplay + ".",
+                            notify(t.getDriver(),
+                                    curHubDisplay + " đã kiểm nhận xong · Có thể đi tiếp",
+                                    "Admin " + curHubDisplay + " đã xác nhận đủ hàng của Xe " + t.getTripNo()
+                                            + ". Bạn có thể di chuyển tới điểm kế tiếp: " + nextHubDisplay + ".",
                                     campaignId);
+                            notifyNextLegReady(t, next);
                         }
                         break;
                     }
                 }
             }
         }
+    }
+
+    private void notifyNextLegReady(HubTrip t, HubTripStop next) {
+        if (next == null || next.getHubId() == null || next.getArrivedAt() != null) return;
+        int campaignId = t.getCampaign().getCampaignId();
+        String nextHubDisplay = hubDisplayName(next.getHubName());
+        String nextTitle = "Xe " + t.getTripNo() + " đang tiến tới " + nextHubDisplay;
+        String nextMsg = "Xe " + t.getTripNo() + " đã bàn giao và được kiểm nhận xong chặng trước, đang trên đường tới "
+                + nextHubDisplay + ". Nhấn để theo dõi vị trí xe trên bản đồ.";
+        notifyHubAdminsOnly(next.getHubId(), NOTI_NEXT_LEG, nextTitle, nextMsg, t.getTripId());
+        notifyCampaignAdminsWithType(NOTI_NEXT_LEG, nextTitle, nextMsg, t.getTripId(), campaignId);
+        notifySystemAdminsOnly(nextTitle,
+                "Xe " + t.getTripNo() + " đã bàn giao xong chặng trước và đang trên đường tới " + nextHubDisplay + ".",
+                campaignId);
     }
 
     @Override
@@ -1260,7 +1268,19 @@ public class HubTripServiceImpl implements HubTripService {
         if (totalKg == null) return false;
         double kg = totalKg.doubleValue();
         if (driverCap < feeCalculator.getMinVehicleKg() || driverCap < kg) return false;
-        return feeCalculator.tierFor(driverCap).maxKg() == feeCalculator.tierFor(kg, vehicleKg).maxKg();
+        double requiredMax = feeCalculator.tierFor(kg, vehicleKg).maxKg();
+        boolean hasMatchingVehicle = java.util.Arrays.stream(VehicleType.values())
+                .anyMatch(v -> v.getCapacityKg() >= kg && feeCalculator.tierFor(v.getCapacityKg()).maxKg() == requiredMax);
+        if (!hasMatchingVehicle) {
+            // Vùng đệm 2.001 - 2.500 kg (không có xe tải 2,5T trong VehicleType): cho phép hạng xe nhỏ nhất chở được (5T)
+            double fallbackMax = java.util.Arrays.stream(VehicleType.values())
+                    .filter(v -> v.getCapacityKg() >= kg)
+                    .mapToDouble(v -> feeCalculator.tierFor(v.getCapacityKg()).maxKg())
+                    .min()
+                    .orElse(requiredMax);
+            return feeCalculator.tierFor(driverCap).maxKg() == fallbackMax;
+        }
+        return feeCalculator.tierFor(driverCap).maxKg() == requiredMax;
     }
 
     private void requireCapacity(User driver, BigDecimal totalKg, Integer vehicleKg) {

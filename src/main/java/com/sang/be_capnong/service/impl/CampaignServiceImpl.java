@@ -30,6 +30,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import vn.payos.PayOS;
 import vn.payos.model.v2.paymentRequests.CreatePaymentLinkRequest;
 import vn.payos.model.v2.paymentRequests.CreatePaymentLinkResponse;
@@ -90,6 +91,9 @@ public class CampaignServiceImpl implements CampaignService {
     private final GoogleMapService googleMapService;
     private final ShipperService shipperService;
     private final SimpMessagingTemplate messagingTemplate;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TransactionTemplate transactionTemplate;
 
     @Value("${capnong.campaign.preorder-expire-minutes:15}")
     private int preOrderExpireMinutes;
@@ -1222,7 +1226,6 @@ public class CampaignServiceImpl implements CampaignService {
     }
 
     @Override
-    @Transactional
     public PreOrderResponse confirmDepositPayment(int preOrderId) {
         PreOrder p = preOrderRepository.findById(preOrderId)
                 .orElseThrow(() -> new AppException(ErrorCode.PRE_ORDER_NOT_FOUND));
@@ -1231,13 +1234,19 @@ public class CampaignServiceImpl implements CampaignService {
         }
         CampaignDeposit d = depositRepository.findByPreOrder_PreOrderId(preOrderId).orElse(null);
         if (d != null && d.getStatus() == CampaignDepositStatus.PENDING && d.getPayosOrderCode() != null) {
+            final String code = d.getPayosOrderCode();
             try {
-                PaymentLink link = payOS.paymentRequests().get(Long.parseLong(d.getPayosOrderCode()));
+                // Gọi HTTP PayOS ngoài transaction để không giữ L1 cache snapshot cũ
+                PaymentLink link = payOS.paymentRequests().get(Long.parseLong(code));
                 if (link != null && PaymentLinkStatus.PAID.equals(link.getStatus())) {
-                    settleDeposit(d.getPayosOrderCode());
+                    if (transactionTemplate != null) {
+                        transactionTemplate.executeWithoutResult(s -> settleDeposit(code));
+                    } else {
+                        settleDeposit(code);
+                    }
                 }
             } catch (Exception e) {
-                log.warn("[Campaign] Cannot check PayOS status for {}: {}", d.getPayosOrderCode(), e.getMessage());
+                log.warn("[Campaign] Cannot check PayOS status for {}: {}", code, e.getMessage());
             }
         }
         return toPreOrderResponse(preOrderRepository.findById(preOrderId).orElseThrow());
@@ -1968,6 +1977,10 @@ public class CampaignServiceImpl implements CampaignService {
                 || (Boolean.TRUE.equals(p.getReturnToHubRequired()) && p.getReturnedToHubAt() == null)) {
             throw new AppException(ErrorCode.PRE_ORDER_INVALID_STATUS);
         }
+        int currentRetry = p.getRetryCount() == null ? 0 : p.getRetryCount();
+        if (currentRetry >= 3) {
+            throw new AppException(ErrorCode.PRE_ORDER_INVALID_STATUS);
+        }
         LocalDateTime now = LocalDateTime.now();
         p.setStatus(PreOrderStatus.PROCESSING);
         p.setShipper(null);
@@ -2407,6 +2420,7 @@ public class CampaignServiceImpl implements CampaignService {
         if (trip == null || trip.getDriver() == null || trip.getPaidAt() != null) return BigDecimal.ZERO;
         if (qrSettlement) {
             escrowService.recordDriverQrDamageCompensation(trip, p, damageAmount);
+            hubTripService.recordDamagePenalty(trip.getTripId(), p.getPreOrderId(), damageAmount);
             return damageAmount;
         }
         escrowService.deductDriverTripDamage(trip, p, damageAmount);
@@ -2436,6 +2450,7 @@ public class CampaignServiceImpl implements CampaignService {
     @Transactional
     public PreOrderResponse handoverFailedReturn(int preOrderId, PreOrderDeliveryRequest request) {
         User shipper = currentUser();
+        com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(shipper);
         PreOrder p = lockPreOrder(preOrderId);
         if (p.getShipper() == null || p.getShipper().getId() != shipper.getId()) {
             throw new AppException(ErrorCode.PRE_ORDER_NOT_OWNER);
@@ -2543,11 +2558,33 @@ public class CampaignServiceImpl implements CampaignService {
             throw new AppException(ErrorCode.PRE_ORDER_INVALID_STATUS);
         }
         String siteLabel = nvl(c.getCollectionSiteName(), "điểm tập kết");
-        return settleConfirmedDamagedReturn(c, p, siteLabel);
+        return settleConfirmedDamagedReturn(c, p, siteLabel, currentUser());
+    }
+
+    @Override
+    @Transactional
+    public void autoConfirmStaleFailedReturn(int preOrderId) {
+        PreOrder preview = preOrderRepository.findById(preOrderId).orElse(null);
+        if (preview == null || preview.getCampaign() == null) return;
+        Campaign c = lockCampaign(preview.getCampaign().getCampaignId());
+        PreOrder p = lockPreOrder(preOrderId);
+        if (p.getStatus() != PreOrderStatus.FAILED
+                || !Boolean.TRUE.equals(p.getReturnToHubRequired())
+                || p.getReturnHandedOverAt() == null
+                || p.getReturnedToHubAt() != null) {
+            return;
+        }
+        String locationLabel = p.getHub() != null
+                ? "Hub " + p.getHub().getName()
+                : nvl(c.getCollectionSiteName(), "điểm tập kết");
+        settleConfirmedDamagedReturn(c, p, locationLabel, null);
     }
 
     private PreOrderResponse settleConfirmedDamagedReturn(Campaign c, PreOrder p, String locationLabel) {
-        User admin = currentUser();
+        return settleConfirmedDamagedReturn(c, p, locationLabel, currentUser());
+    }
+
+    private PreOrderResponse settleConfirmedDamagedReturn(Campaign c, PreOrder p, String locationLabel, User admin) {
         LocalDateTime now = LocalDateTime.now();
         CampaignDeposit d = depositRepository.findByPreOrderIdForUpdate(p.getPreOrderId()).orElse(null);
 
@@ -2579,7 +2616,7 @@ public class CampaignServiceImpl implements CampaignService {
         p.setCancelReason(truncate500("Hoàn hàng về " + locationLabel + " do hàng hỏng / có vấn đề" + noteSuffix(p.getFailReason())));
         p.setCancelledAt(now);
         p.setReturnedToHubAt(now);
-        p.setReturnedToHubBy(hubActorLabel(admin));
+        p.setReturnedToHubBy(admin != null ? hubActorLabel(admin) : "Hệ thống (tự động sau 24h)");
         p.setShortfallRefundAmount(scale2(nz(p.getShortfallRefundAmount()).add(refund)));
         p.setUpdatedAt(now);
         preOrderRepository.save(p);

@@ -49,6 +49,11 @@ public interface PreOrderRepository extends JpaRepository<PreOrder, Integer> {
 
     List<PreOrder> findByShipper_IdAndStatusAndReturnToHubRequiredTrueAndReturnedToHubAtIsNull(int shipperId, PreOrderStatus status);
 
+    @Query("select p from PreOrder p where p.status = com.sang.be_capnong.enums.PreOrderStatus.FAILED "
+            + "and p.returnToHubRequired = true and p.returnHandedOverAt is not null "
+            + "and p.returnedToHubAt is null and p.returnHandedOverAt < :before")
+    List<PreOrder> findStaleHandedOverFailedReturns(@Param("before") LocalDateTime before);
+
     /** Số kg đang giữ chỗ (chờ cọc) để không cho đặt vượt mục tiêu */
     @Query("select coalesce(sum(p.totalKg), 0) from PreOrder p where p.campaign.campaignId = :campaignId "
             + "and p.status = com.sang.be_capnong.enums.PreOrderStatus.PENDING")

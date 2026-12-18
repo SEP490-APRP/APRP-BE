@@ -25,9 +25,19 @@ public class WalletSchemaFixer implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
+        fixWalletVersionAndUniqueness();
         fixWalletTransactions();
         fixReturnRequests();
         fixEnumColumns();
+    }
+
+    private void fixWalletVersionAndUniqueness() {
+        try {
+            jdbcTemplate.execute("UPDATE wallets SET version = 0 WHERE version IS NULL");
+            jdbcTemplate.execute("ALTER TABLE wallets MODIFY COLUMN version BIGINT NOT NULL DEFAULT 0");
+        } catch (Exception e) {
+            log.warn("[WalletSchema] Cannot normalize wallets.version: {}", e.getMessage());
+        }
     }
 
     private void fixWalletTransactions() {

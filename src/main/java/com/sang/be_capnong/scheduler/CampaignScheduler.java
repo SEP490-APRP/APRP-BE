@@ -110,4 +110,18 @@ public class CampaignScheduler {
             log.error("[CampaignScheduler] Expire proposal invites failed: {}", e.getMessage(), e);
         }
     }
+
+    /** Đơn chiến dịch hỏng đã bàn giao về Hub/Điểm tập kết quá 24h chưa được Admin xác nhận -> tự động xác nhận để nhả ký quỹ COD cho Shipper */
+    @Scheduled(fixedDelayString = "${capnong.scheduler.auto-confirm-return-delay-ms:600000}", initialDelay = 90000)
+    public void autoConfirmStaleFailedReturns() {
+        LocalDateTime before = LocalDateTime.now().minusHours(24);
+        for (PreOrder p : preOrderRepository.findStaleHandedOverFailedReturns(before)) {
+            try {
+                campaignService.autoConfirmStaleFailedReturn(p.getPreOrderId());
+                log.info("[CampaignScheduler] Auto-confirmed handed-over failed PreOrder {}", p.getCode());
+            } catch (Exception e) {
+                log.error("[CampaignScheduler] Auto-confirm failed return {} error: {}", p.getCode(), e.getMessage(), e);
+            }
+        }
+    }
 }

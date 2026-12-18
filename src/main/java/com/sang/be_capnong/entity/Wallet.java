@@ -11,7 +11,9 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 @Entity
-@Table(name = "wallets")
+@Table(name = "wallets", uniqueConstraints = {
+        @UniqueConstraint(name = "uk_wallets_user_type", columnNames = {"user_id", "type"})
+})
 @Getter
 @Setter
 @NoArgsConstructor
@@ -24,6 +26,10 @@ public class Wallet {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "wallet_id")
     int walletId;
+
+    @Version
+    @Builder.Default
+    Long version = 0L;
 
     @Enumerated(EnumType.STRING)
     WalletStatus status;

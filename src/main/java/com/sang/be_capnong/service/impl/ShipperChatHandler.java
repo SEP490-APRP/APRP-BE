@@ -167,7 +167,7 @@ public class ShipperChatHandler {
         List<String> alerts = new ArrayList<>();
         if (ctx.isHeavyVehicle()) {
             alerts.add("Xe của bạn (" + ctx.getVehicleLabel() + ") đủ tải trọng >= 300kg để nhận **HubTrip** (từ điểm tập kết -> các Hub).");
-            alerts.add("Biểu phí HubTrip 3 hạng: <=1T (250k mở 4km + 13k/11k), <=2.5T (350k + 15k/13k), <=5T (500k + 20k/17k). Yêu cầu ký quỹ khi khởi hành & check-in GPS 500m.");
+            alerts.add("Biểu phí HubTrip 3 hạng: <=1T (250k mở 4km + 13k/11k), <=2.5T (350k + 15k/13k), <=5T (500k + 20k/17k). Cần check-in GPS 500m tại điểm tập kết & từng Hub (chưa yêu cầu ký quỹ đầu chuyến).");
         } else {
             alerts.add("Xe máy (< 300kg) chuyên giao **chặng cuối từ Hub -> Người mua** (có thể gom nhiều đơn cùng 1 Hub trước khi xuất phát). Chuyến xe HubTrip yêu cầu xe Van/Xe tải >= 300kg.");
         }

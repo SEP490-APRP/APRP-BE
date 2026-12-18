@@ -1,6 +1,8 @@
 package com.sang.be_capnong.config;
 
+import com.sang.be_capnong.enums.UserStatus;
 import com.sang.be_capnong.repository.InvalidatedTokenRepository;
+import com.sang.be_capnong.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
@@ -23,6 +25,10 @@ public class CustomJwtDecoder implements JwtDecoder {
     @Autowired
     @Lazy
     private InvalidatedTokenRepository invalidatedTokenRepository;
+
+    @Autowired
+    @Lazy
+    private UserRepository userRepository;
 
     private NimbusJwtDecoder nimbusJwtDecoder = null;
 
@@ -49,6 +55,14 @@ public class CustomJwtDecoder implements JwtDecoder {
             String jti = jwt.getId();
             if (jti != null && invalidatedTokenRepository.existsById(jti)) {
                 throw new JwtException("Token has been revoked");
+            }
+
+            String subject = jwt.getSubject();
+            if (subject != null && subject.matches("\\d+") && userRepository != null) {
+                var userOpt = userRepository.findById(Integer.parseInt(subject));
+                if (userOpt.isPresent() && userOpt.get().getStatus() != UserStatus.ACTIVE) {
+                    throw new JwtException("Account is not active");
+                }
             }
 
             return jwt;

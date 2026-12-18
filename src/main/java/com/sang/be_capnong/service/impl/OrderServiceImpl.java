@@ -1106,7 +1106,8 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     @Override
     public OrderResponse markOrderAsConfirmed(int orderId) {
-        Order order = findOrderById(orderId);
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
         User currentUser = getCurrentUser();
         if (order.getShop() != null && !Objects.equals(order.getShop().getId(), currentUser.getId())) {
             throw new AppException(ErrorCode.UNAUTHORIZED);
@@ -1140,7 +1141,8 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     @Override
     public OrderResponse markOrderAsReady(int orderId) {
-        Order order = findOrderById(orderId);
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
         User currentUser = getCurrentUser();
         if (order.getShop() != null && !Objects.equals(order.getShop().getId(), currentUser.getId())) {
             throw new AppException(ErrorCode.UNAUTHORIZED);
@@ -1415,12 +1417,16 @@ public class OrderServiceImpl implements OrderService {
             order.setRefundReason(isBuyer ? "Buyer huỷ đơn đã thanh toán online" : "Shop huỷ đơn đã thanh toán online");
         }
 
+        boolean wasReady = order.getStatus() == OrderStatus.READY;
         walletService.cancelHolds(order.getOrderId(), "đơn bị huỷ");
         // Phần đã trả bằng ví hoàn ngay về ví người mua
         walletService.refundOrderWalletPayment(order.getOrderId(), "đơn bị huỷ");
         referralService.handleOrderCancelled(order.getOrderId());
         order.setStatus(OrderStatus.CANCELLED);
         Order saved = orderRepository.save(order);
+        if (wasReady) {
+            dispatchService.notifyOrderTakenAfterCommit(saved.getOrderId(), -1);
+        }
         try {
             String canceller = isBuyer ? "Người mua" : "Nhà vườn";
             if (isBuyer && saved.getShop() != null) {
@@ -1525,8 +1531,6 @@ public class OrderServiceImpl implements OrderService {
         order.setFailProofUrls(String.join("\n", proofs));
         order.setFailedAt(LocalDateTime.now());
 
-        restoreOrderVouchers(order);
-
         if (wasPickedUp) {
             // Đã lấy hàng khỏi vườn: chuyển sang RETURNING_TO_SHOP.
             // Giữ nguyên ký quỹ COD cho tới khi shipper hoàn hàng về nhà vườn và nhà vườn xác nhận (confirmReturnReceived -> settleFailedReturnOrder).
@@ -1552,6 +1556,7 @@ public class OrderServiceImpl implements OrderService {
         }
 
         // Chưa lấy hàng (SHIPPING): hoàn kho ngay, hoàn tiền 100% (nếu trả trước) và đóng đơn FAILED
+        restoreOrderVouchers(order);
         if (isPrepaidOnline(order)) {
             order.setRefundAmount(amountDue(order));
             order.setRefundReason("Giao hàng thất bại tại điểm lấy hàng, đơn đã thanh toán online");
@@ -1633,6 +1638,31 @@ public class OrderServiceImpl implements OrderService {
         if (order.getShop() == null || !Objects.equals(order.getShop().getId(), currentUser.getId())) {
             throw new AppException(ErrorCode.UNAUTHORIZED);
         }
+        return finishReturnReceived(order);
+    }
+
+    @Transactional
+    @Override
+    public OrderResponse adminConfirmReturnReceived(int orderId) {
+        User currentUser = getCurrentUser();
+        boolean isAdmin = currentUser.getRole() != null && "ADMIN".equalsIgnoreCase(currentUser.getRole().getName());
+        if (!isAdmin) {
+            throw new AppException(ErrorCode.UNAUTHORIZED);
+        }
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        return finishReturnReceived(order);
+    }
+
+    @Transactional
+    @Override
+    public OrderResponse autoConfirmReturnReceived(int orderId) {
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        return finishReturnReceived(order);
+    }
+
+    private OrderResponse finishReturnReceived(Order order) {
         if (order.getStatus() != OrderStatus.RETURNED_TO_SHOP) {
             throw new AppException(ErrorCode.INVALID_ORDER_STATE);
         }
@@ -1642,6 +1672,7 @@ public class OrderServiceImpl implements OrderService {
         order.setStatus(OrderStatus.FAILED);
         Order saved = orderRepository.saveAndFlush(order);
         walletService.settleFailedReturnOrder(saved.getOrderId());
+        restoreOrderVouchers(saved);
         referralService.handleOrderCancelled(saved.getOrderId());
         dispatchService.notifyStatusChangedAfterCommit(saved.getOrderId());
         List<OrderDetail> details = saved.getOrderDetails() != null ? saved.getOrderDetails() : Collections.emptyList();
@@ -1784,12 +1815,17 @@ public class OrderServiceImpl implements OrderService {
         boolean isBuyer = order.getBuyer() != null && Objects.equals(order.getBuyer().getId(), currentUser.getId());
         boolean isShop = order.getShop() != null && Objects.equals(order.getShop().getId(), currentUser.getId());
         boolean isShipper = order.getShipper() != null && Objects.equals(order.getShipper().getId(), currentUser.getId());
+        boolean isAvailableReadyForShipper = order.getStatus() == OrderStatus.READY
+                && order.getShipper() == null
+                && currentUser.getStatus() == UserStatus.ACTIVE
+                && currentUser.getRole() != null
+                && "SHIPPER".equalsIgnoreCase(currentUser.getRole().getName());
         boolean isAdminOrStaff = currentUser.getRole() != null && (
                 "ADMIN".equalsIgnoreCase(currentUser.getRole().getName()) ||
                 "STAFF".equalsIgnoreCase(currentUser.getRole().getName())
         );
 
-        if (!isBuyer && !isShop && !isShipper && !isAdminOrStaff) {
+        if (!isBuyer && !isShop && !isShipper && !isAvailableReadyForShipper && !isAdminOrStaff) {
             log.warn("Access Denied: User id {} has no permission to view order id {}", currentUser.getId(), orderId);
             throw new AppException(ErrorCode.FORBIDDEN);
         }
@@ -1849,7 +1885,7 @@ public class OrderServiceImpl implements OrderService {
         if (!shipperService.isOnline(shipper.getId())) {
             throw new AppException(ErrorCode.SHIPPER_NOT_ONLINE);
         }
-        double[] me = latitude != null && longitude != null
+        double[] me = com.sang.be_capnong.util.GeoUtils.isValidCoordinate(latitude, longitude)
                 ? new double[]{latitude, longitude}
                 : shipperService.getLastPosition(shipper.getId());
 
@@ -2259,7 +2295,10 @@ public class OrderServiceImpl implements OrderService {
         long completedOrders = orderRepository.countByStatus(OrderStatus.COMPLETED);
         long cancelledOrders = orderRepository.countByStatus(OrderStatus.CANCELLED) + orderRepository.countByStatus(OrderStatus.FAILED);
         long refundedOrders = orderRepository.countByStatus(OrderStatus.REFUNDED) + orderRepository.countByStatus(OrderStatus.REFUND_REQUESTED);
-        long deliveringOrders = orderRepository.countByStatus(OrderStatus.SHIPPING) + orderRepository.countByStatus(OrderStatus.PICKED_UP);
+        long deliveringOrders = orderRepository.countByStatus(OrderStatus.SHIPPING)
+                + orderRepository.countByStatus(OrderStatus.PICKED_UP)
+                + orderRepository.countByStatus(OrderStatus.RETURNING_TO_SHOP)
+                + orderRepository.countByStatus(OrderStatus.RETURNED_TO_SHOP);
         long pendingOrders = orderRepository.countByStatus(OrderStatus.PENDING) + orderRepository.countByStatus(OrderStatus.CONFIRMED) + orderRepository.countByStatus(OrderStatus.READY);
 
         List<Order> allOrders = orderRepository.findAll();

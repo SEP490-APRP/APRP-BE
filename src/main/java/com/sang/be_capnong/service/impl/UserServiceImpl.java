@@ -80,6 +80,16 @@ public class UserServiceImpl implements UserService {
     CloudinaryService cloudinaryService;
     com.sang.be_capnong.service.GoogleMapService googleMapService;
 
+    @lombok.experimental.NonFinal
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    com.sang.be_capnong.service.ShipperTaskGuard shipperTaskGuard;
+
+    @lombok.experimental.NonFinal
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    com.sang.be_capnong.repository.ShipperLocationRepository shipperLocationRepository;
+
     static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy");
 
     static final List<DeliveryFailReason> SUBJECTIVE_FAIL_REASONS = List.of(
@@ -145,18 +155,14 @@ public class UserServiceImpl implements UserService {
         Role role = roleRepository.findByName("BUYER")
                 .orElseThrow(() -> new AppException(ErrorCode.ROLE_NOT_FOUND));
         user.setRole(role);
-        boolean isEmailVerified = Boolean.TRUE.equals(request.getEmailVerified());
-        user.setStatus(isEmailVerified ? UserStatus.ACTIVE : UserStatus.INACTIVE);
+        user.setStatus(UserStatus.INACTIVE);
         user.setLoyaltyPoints(BigDecimal.ZERO);
         user.setTotalRescuedWeight(BigDecimal.ZERO);
         user.setCreateAt(LocalDateTime.now());
         user.setUpdateAt(LocalDateTime.now());
 
         User savedUser = userRepository.save(user);
-
-        if (!isEmailVerified) {
-            otpService.generateAndSendOtp(savedUser.getEmail());
-        }
+        otpService.generateAndSendOtp(savedUser.getEmail());
 
         return userMapper.toUserResponse(savedUser);
     }
@@ -181,18 +187,14 @@ public class UserServiceImpl implements UserService {
         Role role = roleRepository.findByName("SHOP")
                 .orElseThrow(() -> new AppException(ErrorCode.ROLE_NOT_FOUND));
         user.setRole(role);
-        boolean isEmailVerified = Boolean.TRUE.equals(request.getEmailVerified());
-        user.setStatus(isEmailVerified ? UserStatus.PENDING : UserStatus.INACTIVE);
+        user.setStatus(UserStatus.INACTIVE);
         user.setShopActive(true);
         user.setRatingAverage(0.0);
         user.setCreateAt(LocalDateTime.now());
         user.setUpdateAt(LocalDateTime.now());
 
         User savedUser = userRepository.save(user);
-
-        if (!isEmailVerified) {
-            otpService.generateAndSendOtp(savedUser.getEmail());
-        }
+        otpService.generateAndSendOtp(savedUser.getEmail());
 
         return userMapper.toUserResponse(savedUser);
     }
@@ -214,6 +216,7 @@ public class UserServiceImpl implements UserService {
         // Xe phải đủ điều kiện mới cho đăng ký: biển số đúng loại, giấy phép đủ hạng
         com.sang.be_capnong.enums.VehicleType vehicle = com.sang.be_capnong.util.VehicleRules.require(
                 request.getVehicleType(), request.getVehicleNumber(), request.getLicenseClass(), request.getLicense());
+        validateUniqueShipperVehicleAndLicense(null, request.getVehicleNumber(), request.getLicense());
 
         User user = userMapper.toUser(request);
         user.setPassword(passwordEncoder.encode(request.getPassword()));
@@ -224,16 +227,12 @@ public class UserServiceImpl implements UserService {
         Role role = roleRepository.findByName("SHIPPER")
                 .orElseThrow(() -> new AppException(ErrorCode.ROLE_NOT_FOUND));
         user.setRole(role);
-        boolean isEmailVerified = Boolean.TRUE.equals(request.getEmailVerified());
-        user.setStatus(isEmailVerified ? UserStatus.PENDING : UserStatus.INACTIVE);
+        user.setStatus(UserStatus.INACTIVE);
         user.setCreateAt(LocalDateTime.now());
         user.setUpdateAt(LocalDateTime.now());
 
         User savedUser = userRepository.save(user);
-
-        if (!isEmailVerified) {
-            otpService.generateAndSendOtp(savedUser.getEmail());
-        }
+        otpService.generateAndSendOtp(savedUser.getEmail());
 
         return userMapper.toUserResponse(savedUser);
     }
@@ -290,7 +289,7 @@ public class UserServiceImpl implements UserService {
         User user = userRepository.findById(currentUserId)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
 
-        updateUserFieldsByRole(user, request);
+        updateUserFieldsByRole(user, request, false);
 
         if (request.getPassword() != null && !request.getPassword().isBlank()) {
             if (request.getOldPassword() == null || request.getOldPassword().isBlank()) {
@@ -415,7 +414,8 @@ public class UserServiceImpl implements UserService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
 
-        updateUserFieldsByRole(user, request);
+        boolean byAdmin = SecurityUtils.isAdmin() && (currentUserId == null || !currentUserId.equals(userId));
+        updateUserFieldsByRole(user, request, byAdmin);
 
         if (request.getPassword() != null && !request.getPassword().isBlank()) {
             user.setPassword(passwordEncoder.encode(request.getPassword()));
@@ -430,7 +430,12 @@ public class UserServiceImpl implements UserService {
      * - Common fields (fullName, phoneNumber, address) áp dụng cho mọi role.
      * - Role-specific fields chỉ cập nhật nếu user sở hữu Role tương ứng.
      */
-    private void updateUserFieldsByRole(User user, UserUpdateRequest request) {
+    private void updateUserFieldsByRole(User user, UserUpdateRequest request, boolean byAdmin) {
+        String roleName = (user.getRole() != null && user.getRole().getName() != null)
+                ? user.getRole().getName().toUpperCase()
+                : "";
+        boolean isShipperSelfUpdate = "SHIPPER".equals(roleName) && !byAdmin;
+
         // Cập nhật các trường chung cho tất cả các Role (bao gồm thông tin cá nhân & tài khoản ngân hàng liên kết ví)
         if (request.getFullName() != null) user.setFullName(request.getFullName());
         if (request.getPhoneNumber() != null && !request.getPhoneNumber().isBlank()) {
@@ -442,14 +447,27 @@ public class UserServiceImpl implements UserService {
         }
         boolean addressChanged = request.getAddress() != null && !request.getAddress().equals(user.getAddress());
         if (request.getAddress() != null) user.setAddress(request.getAddress());
-        if (request.getCccd() != null) user.setCccd(request.getCccd());
+
+        boolean cccdChanged = false;
+        if (request.getCccd() != null) {
+            String newCccd = request.getCccd().trim();
+            if (!newCccd.isEmpty() && !java.util.Objects.equals(newCccd, user.getCccd())) {
+                if (!newCccd.matches("^[0-9]{12}$")) {
+                    throw new AppException(ErrorCode.CCCD_INVALID);
+                }
+                if (userRepository.existsByCccdAndIdNot(newCccd, user.getId())) {
+                    throw new AppException(ErrorCode.CCCD_EXISTED);
+                }
+                if (isShipperSelfUpdate && user.getStatus() == UserStatus.ACTIVE) {
+                    ensureShipperNoActiveTasks(user.getId());
+                    cccdChanged = true;
+                }
+                user.setCccd(newCccd);
+            }
+        }
         if (request.getBankAccount() != null) user.setBankAccount(request.getBankAccount());
         if (request.getBankAccountHolder() != null) user.setBankAccountHolder(request.getBankAccountHolder());
         if (request.getBankName() != null) user.setBankName(request.getBankName());
-
-        String roleName = (user.getRole() != null && user.getRole().getName() != null)
-                ? user.getRole().getName().toUpperCase()
-                : "";
 
         // Cập nhật thông tin đặc thù của BUYER
         if ("BUYER".equals(roleName)) {
@@ -482,14 +500,39 @@ public class UserServiceImpl implements UserService {
 
         // Cập nhật thông tin đặc thù của SHIPPER
         if ("SHIPPER".equals(roleName)) {
-            updateVehicle(user, request);
-            if (request.getVehicleDocImageUrl() != null) user.setVehicleDocImageUrl(request.getVehicleDocImageUrl());
-            if (request.getLicenseImageUrl() != null) user.setLicenseImageUrl(request.getLicenseImageUrl());
+            boolean vehicleChanged = updateVehicle(user, request, isShipperSelfUpdate);
+            boolean docsChanged = false;
+            if (request.getVehicleDocImageUrl() != null && !request.getVehicleDocImageUrl().isBlank()
+                    && !java.util.Objects.equals(request.getVehicleDocImageUrl().trim(), user.getVehicleDocImageUrl())) {
+                if (isShipperSelfUpdate && user.getStatus() == UserStatus.ACTIVE) {
+                    ensureShipperNoActiveTasks(user.getId());
+                }
+                user.setVehicleDocImageUrl(request.getVehicleDocImageUrl().trim());
+                docsChanged = true;
+            }
+            if (request.getLicenseImageUrl() != null && !request.getLicenseImageUrl().isBlank()
+                    && !java.util.Objects.equals(request.getLicenseImageUrl().trim(), user.getLicenseImageUrl())) {
+                if (isShipperSelfUpdate && user.getStatus() == UserStatus.ACTIVE) {
+                    ensureShipperNoActiveTasks(user.getId());
+                }
+                user.setLicenseImageUrl(request.getLicenseImageUrl().trim());
+                docsChanged = true;
+            }
+            if (isShipperSelfUpdate && (vehicleChanged || cccdChanged || docsChanged)) {
+                if (vehicleChanged && (isBlank(user.getLicenseImageUrl()) || isBlank(user.getVehicleDocImageUrl()))) {
+                    throw new AppException(ErrorCode.SHIPPER_KYC_DOCS_REQUIRED);
+                }
+                if (user.getStatus() == UserStatus.ACTIVE) {
+                    user.setStatus(UserStatus.PENDING);
+                    forceShipperOffline(user);
+                    notifyAdminsShipperKycResubmitted(user);
+                }
+            }
         }
     }
 
-    /** Đổi thông tin xe hoặc giấy phép thì cả bộ phải đạt điều kiện; sửa hồ sơ khác không bị chặn */
-    private void updateVehicle(User user, UserUpdateRequest request) {
+    /** Đổi thông tin xe hoặc giấy phép thì cả bộ phải đạt điều kiện; sửa hồ sơ cá nhân không bị chặn */
+    private boolean updateVehicle(User user, UserUpdateRequest request, boolean isShipperSelfUpdate) {
         String oldType = user.getVehicleType() != null ? user.getVehicleType() : "MOTORBIKE";
         String type = request.getVehicleType() != null ? request.getVehicleType().trim().toUpperCase() : oldType;
         String plate = request.getVehicleNumber() != null ? request.getVehicleNumber().trim().toUpperCase() : user.getVehicleNumber();
@@ -500,11 +543,80 @@ public class UserServiceImpl implements UserService {
                         .equals(com.sang.be_capnong.enums.VehicleType.normalizePlate(user.getVehicleNumber()))
                 || !java.util.Objects.equals(nullToEmpty(licenseClass), nullToEmpty(user.getLicenseClass()))
                 || !java.util.Objects.equals(nullToEmpty(license), nullToEmpty(user.getLicense()));
-        if (!changed) return;
-        user.setVehicleType(com.sang.be_capnong.util.VehicleRules.require(type, plate, licenseClass, license).name());
+        if (!changed) return false;
+        if (isShipperSelfUpdate && user.getStatus() == UserStatus.ACTIVE) {
+            ensureShipperNoActiveTasks(user.getId());
+        }
+        com.sang.be_capnong.enums.VehicleType validated = com.sang.be_capnong.util.VehicleRules.require(type, plate, licenseClass, license);
+        validateUniqueShipperVehicleAndLicense(user.getId(), plate, license);
+        user.setVehicleType(validated.name());
         user.setVehicleNumber(plate);
         user.setLicenseClass(licenseClass);
         user.setLicense(license);
+        return true;
+    }
+
+    private void validateUniqueShipperVehicleAndLicense(Integer excludeUserId, String plate, String license) {
+        String normalizedPlate = com.sang.be_capnong.enums.VehicleType.normalizePlate(plate);
+        if (!normalizedPlate.isEmpty()) {
+            boolean plateExists = userRepository.findByRole_NameAndVehicleNumberIsNotNull("SHIPPER").stream()
+                    .filter(u -> excludeUserId == null || u.getId() != excludeUserId)
+                    .anyMatch(u -> normalizedPlate.equals(com.sang.be_capnong.enums.VehicleType.normalizePlate(u.getVehicleNumber())));
+            if (plateExists) {
+                throw new AppException(ErrorCode.VEHICLE_NUMBER_EXISTED);
+            }
+        }
+        if (license != null && !license.isBlank()) {
+            String trimmedLicense = license.trim();
+            boolean licExists = excludeUserId == null
+                    ? userRepository.existsByLicense(trimmedLicense)
+                    : userRepository.existsByLicenseAndIdNot(trimmedLicense, excludeUserId);
+            if (licExists) {
+                throw new AppException(ErrorCode.LICENSE_EXISTED);
+            }
+        }
+    }
+
+    private void ensureShipperNoActiveTasks(int shipperId) {
+        try {
+            if (shipperTaskGuard != null) {
+                shipperTaskGuard.ensureCanExecuteHubTrip(shipperId);
+            }
+        } catch (AppException e) {
+            throw new AppException(ErrorCode.SHIPPER_KYC_CHANGE_BUSY);
+        }
+    }
+
+    private void forceShipperOffline(User user) {
+        if (shipperLocationRepository == null || user == null) return;
+        for (var loc : shipperLocationRepository.findByShipperOrderByUpdatedAtDesc(user)) {
+            if (Boolean.TRUE.equals(loc.getOnline()) || loc.getOrder() != null) {
+                loc.setOnline(false);
+                loc.setUpdatedAt(LocalDateTime.now());
+                shipperLocationRepository.save(loc);
+            }
+        }
+    }
+
+    private void notifyAdminsShipperKycResubmitted(User shipper) {
+        try {
+            String name = shipper.getFullName() != null ? shipper.getFullName() : ("#" + shipper.getId());
+            for (User admin : userRepository.findByRole_NameAndStatusAndManagedHubIsNull("ADMIN", UserStatus.ACTIVE)) {
+                notificationService.sendNotificationToUser(
+                        admin,
+                        "Tài xế gửi duyệt lại hồ sơ KYC",
+                        "Tài xế " + name + " vừa cập nhật thông tin xe/giấy tờ và đang chờ duyệt lại.",
+                        "SHIPPER_KYC_PENDING",
+                        shipper.getId()
+                );
+            }
+        } catch (Exception e) {
+            log.warn("[User] Failed to notify admin of shipper KYC resubmit: {}", e.getMessage());
+        }
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.isBlank();
     }
 
     private static String nullToEmpty(String s) {
@@ -521,13 +633,21 @@ public class UserServiceImpl implements UserService {
         Integer currentUserId = SecurityUtils.getCurrentUserIdOrNull();
         boolean isOwnerOrAdmin = (currentUserId != null && currentUserId.equals(userId)) || SecurityUtils.isAdmin();
         if (!isOwnerOrAdmin) {
-            // Bảo mật: Ẩn thông tin tài khoản ngân hàng và tài liệu pháp lý khi xem công khai
+            // Bảo mật: Ẩn thông tin tài khoản ngân hàng, email, CCCD và tài liệu pháp lý khi xem công khai
+            response.setEmail(null);
+            response.setCccd(null);
             response.setBankAccount(null);
             response.setBankAccountHolder(null);
             response.setBankName(null);
             response.setLicense(null);
+            response.setLicenseClass(null);
             response.setLicenseImageUrl(null);
             response.setVehicleDocImageUrl(null);
+            boolean isShopProfile = user.getRole() != null && "SHOP".equalsIgnoreCase(user.getRole().getName());
+            if (!isShopProfile) {
+                response.setPhoneNumber(null);
+                response.setAddress(null);
+            }
         } else {
             enrichPenaltyAndRiskInfo(user, response);
         }
@@ -606,6 +726,15 @@ public class UserServiceImpl implements UserService {
         log.info("approveShipper for user id: {}", userId);
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
+        if (user.getRole() == null || !"SHIPPER".equalsIgnoreCase(user.getRole().getName())) {
+            throw new AppException(ErrorCode.UNAUTHORIZED);
+        }
+        if (user.getStatus() == UserStatus.ACTIVE) {
+            throw new AppException(ErrorCode.USER_ALREADY_ACTIVE);
+        }
+        if (user.getStatus() != UserStatus.PENDING) {
+            throw new AppException(ErrorCode.USER_NOT_ACTIVE);
+        }
 
         user.setStatus(UserStatus.ACTIVE);
         user.setUpdateAt(LocalDateTime.now());
@@ -622,6 +751,7 @@ public class UserServiceImpl implements UserService {
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
 
         user.setStatus(UserStatus.ACTIVE);
+        user.setLockedAt(null);
         user.setUpdateAt(LocalDateTime.now());
         userRepository.save(user);
     }
@@ -633,9 +763,11 @@ public class UserServiceImpl implements UserService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
 
-        user.setStatus(UserStatus.INACTIVE);
+        user.setStatus(UserStatus.LOCKED);
+        user.setLockedAt(LocalDateTime.now());
         user.setUpdateAt(LocalDateTime.now());
         userRepository.save(user);
+        forceShipperOffline(user);
     }
 
     @Override
@@ -714,6 +846,12 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public long countDeliveryFailures(int buyerId) {
+        User buyer = userRepository.findById(buyerId).orElse(null);
+        if (buyer != null && buyer.getPenaltyResetAt() != null) {
+            return orderRepository.countByBuyer_IdAndStatusInAndFailReasonInAndFailedAtAfter(
+                    buyerId, PENALTY_ORDER_STATUSES, SUBJECTIVE_FAIL_REASONS, buyer.getPenaltyResetAt()
+            );
+        }
         return orderRepository.countByBuyer_IdAndStatusInAndFailReasonIn(
                 buyerId, PENALTY_ORDER_STATUSES, SUBJECTIVE_FAIL_REASONS
         );
@@ -835,6 +973,7 @@ public class UserServiceImpl implements UserService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_EXISTED));
         user.setLockedAt(null);
+        user.setPenaltyResetAt(LocalDateTime.now());
         if (user.getStatus() == UserStatus.LOCKED) {
             user.setStatus(UserStatus.ACTIVE);
         }

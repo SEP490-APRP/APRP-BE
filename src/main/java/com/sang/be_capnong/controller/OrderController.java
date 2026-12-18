@@ -216,6 +216,17 @@ public class OrderController {
                 .build();
     }
 
+    @Operation(summary = "Admin force-confirms return received",
+            description = "[ADMIN only] RETURNED_TO_SHOP → FAILED khi Shop không xác nhận để giải phóng ký quỹ COD cho Shipper.")
+    @PutMapping("/{id}/admin-confirm-return")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<OrderResponse> adminConfirmReturnReceived(@PathVariable("id") int orderId) {
+        return ApiResponse.<OrderResponse>builder()
+                .result(orderService.adminConfirmReturnReceived(orderId))
+                .message("Admin confirmed return received and stock restored.")
+                .build();
+    }
+
     // ── BUYER: Xác nhận đã nhận hàng -> chia tiền vào ví ──
     @Operation(summary = "Buyer confirms receipt",
             description = "[BUYER only] Buyer confirms the order was received. Transitions: DELIVERED → COMPLETED, then splits the money into Shop / Shipper / Platform wallets.")

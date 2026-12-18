@@ -53,6 +53,8 @@ public interface ReturnRequestRepository extends JpaRepository<ReturnRequest, In
 
     boolean existsByShipper_IdAndStatusIn(int shipperId, Collection<ReturnStatus> statuses);
 
+    boolean existsByShipper_IdAndStatusAndPickedUpAtIsNotNull(int shipperId, ReturnStatus status);
+
     long countByStatus(ReturnStatus status);
 
     long countByShop_IdAndStatus(int shopId, ReturnStatus status);

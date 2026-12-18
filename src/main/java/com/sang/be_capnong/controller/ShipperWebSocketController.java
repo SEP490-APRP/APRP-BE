@@ -36,9 +36,10 @@ public class ShipperWebSocketController {
             return;
         }
 
-        // Shipper tắt GPS -> broadcast gpsOff
+        // Shipper tắt GPS -> lưu trạng thái gpsOff xuống DB và broadcast
         if (Boolean.TRUE.equals(request.getGpsOff())) {
             log.info("[WS] Shipper GPS OFF for order: {}", request.getOrderId());
+            shipperService.updateLocation(request, principal);
             messagingTemplate.convertAndSend(
                     "/topic/order/" + request.getOrderId() + "/location",
                     Map.of("orderId", request.getOrderId(), "gpsOff", true)
