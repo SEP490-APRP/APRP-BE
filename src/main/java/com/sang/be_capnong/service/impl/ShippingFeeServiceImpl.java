@@ -186,8 +186,8 @@ public class ShippingFeeServiceImpl implements ShippingFeeService {
         }
 
         if (distanceKm > 150.0) {
-            log.warn("[ShippingFee] Khoảng cách quá lớn ({} km), có thể địa chỉ sai", distanceKm);
-            return fallbackResponse("Địa chỉ giao hàng có vẻ ở quá xa (> 150km), áp dụng phí mặc định", totalWeightKg);
+            log.warn("[ShippingFee] Khoảng cách vượt phạm vi phục vụ ({} km > 150 km)", distanceKm);
+            throw new com.sang.be_capnong.exception.AppException(com.sang.be_capnong.exception.ErrorCode.DISTANCE_OUT_OF_RANGE);
         }
 
         // Bước 4: Áp bảng giá khoảng cách + phụ phí cân nặng theo bậc

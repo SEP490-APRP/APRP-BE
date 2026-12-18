@@ -77,6 +77,8 @@ public class Order {
     Double shopLongitude;
 
     BigDecimal refundAmount;
+    /** Phần trong refundAmount đã được hệ thống hoàn tự động vào ví Buyer (không hiện ở danh sách chờ hoàn thủ công) */
+    BigDecimal walletRefundedAmount;
     String refundReason;
 
     // ── Trả bằng ví người mua: phần còn lại (totalAmount - walletPaidAmount) trả qua COD / PayOS ──

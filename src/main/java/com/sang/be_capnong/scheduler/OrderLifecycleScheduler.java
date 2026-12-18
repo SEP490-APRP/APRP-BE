@@ -84,6 +84,21 @@ public class OrderLifecycleScheduler {
         }
     }
 
+    /** Đơn RETURNED_TO_SHOP quá 24h mà Shop chưa xác nhận nhận lại hàng -> tự xác nhận để nhả ký quỹ COD & trả cước Shipper */
+    @Scheduled(fixedDelayString = "${capnong.scheduler.auto-complete-delay-ms:600000}", initialDelay = 75000)
+    public void autoConfirmReturnedToShopOrders() {
+        int hours = autoCompleteHours > 0 ? autoCompleteHours : 24;
+        LocalDateTime before = LocalDateTime.now().minusHours(hours);
+        for (Order o : orderRepository.findTop200ByStatusAndReturnedToShopAtBefore(OrderStatus.RETURNED_TO_SHOP, before)) {
+            try {
+                orderService.autoConfirmReturnReceived(o.getOrderId());
+                log.info("[Scheduler] Auto-confirmed RETURNED_TO_SHOP order #{}", o.getOrderId());
+            } catch (Exception e) {
+                log.error("[Scheduler] Auto-confirm return failed for order #{}: {}", o.getOrderId(), e.getMessage(), e);
+            }
+        }
+    }
+
     /** Đơn COMPLETED mà chưa được chia tiền (hoặc vừa hết 24h tạm giữ) -> quyết toán chia tiền vào ví */
     @Scheduled(fixedDelayString = "${capnong.scheduler.settle-delay-ms:600000}", initialDelay = 90000)
     public void settleCompletedOrders() {

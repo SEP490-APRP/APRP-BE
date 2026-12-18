@@ -47,6 +47,9 @@ public interface OrderRepository extends JpaRepository<Order, Integer> {
     /** Đơn đã giao xong quá N ngày mà Buyer chưa bấm "Đã nhận hàng" -> tự động hoàn tất */
     List<Order> findTop200ByStatusAndDeliveredAtBefore(OrderStatus status, LocalDateTime before);
 
+    /** Đơn hoàn về Shop quá N giờ mà Shop chưa bấm xác nhận -> tự động hoàn tất hoàn hàng để giải phóng ký quỹ COD cho Shipper */
+    List<Order> findTop200ByStatusAndReturnedToShopAtBefore(OrderStatus status, LocalDateTime before);
+
     /** Đơn COMPLETED nhưng chưa quyết toán (ví dụ lỗi giữa chừng) -> chạy bù */
     List<Order> findTop200ByStatusAndSettledAtIsNull(OrderStatus status);
 
@@ -70,6 +73,13 @@ public interface OrderRepository extends JpaRepository<Order, Integer> {
             int buyerId,
             java.util.Collection<OrderStatus> statuses,
             java.util.Collection<com.sang.be_capnong.enums.DeliveryFailReason> failReasons
+    );
+
+    long countByBuyer_IdAndStatusInAndFailReasonInAndFailedAtAfter(
+            int buyerId,
+            java.util.Collection<OrderStatus> statuses,
+            java.util.Collection<com.sang.be_capnong.enums.DeliveryFailReason> failReasons,
+            LocalDateTime after
     );
 
     List<Order> findByCreatedAtBetween(LocalDateTime start, LocalDateTime end);

@@ -217,4 +217,7 @@ public interface CampaignService {
 
     /** Huỷ một đơn PENDING quá hạn cọc */
     void expirePendingPreOrder(int preOrderId);
+
+    /** Tự động xác nhận hàng hỏng đã bàn giao về Hub/Điểm tập kết sau 24h để nhả ký quỹ COD cho Shipper */
+    void autoConfirmStaleFailedReturn(int preOrderId);
 }

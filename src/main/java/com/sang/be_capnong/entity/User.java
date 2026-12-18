@@ -95,6 +95,7 @@ public class User {
     BigDecimal totalRescuedWeight = BigDecimal.ZERO;
 
     LocalDateTime lockedAt;
+    LocalDateTime penaltyResetAt;
     LocalDateTime createAt;
     LocalDateTime updateAt;
 

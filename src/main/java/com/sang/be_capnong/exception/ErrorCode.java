@@ -146,6 +146,8 @@ public enum ErrorCode {
     FAIL_NOTE_REQUIRED(7010, "Vui lòng ghi rõ lý do giao thất bại", HttpStatus.BAD_REQUEST),
     DELIVERY_GEOFENCE_EXCEEDED(7011, "Bạn đang ở ngoài bán kính giao hàng cho phép", HttpStatus.BAD_REQUEST),
     DELIVERY_LOCATION_REQUIRED(7012, "Không xác định được vị trí GPS để đối soát giao hàng", HttpStatus.BAD_REQUEST),
+    DISTANCE_OUT_OF_RANGE(7013, "Khoảng cách giao hàng vượt quá phạm vi phục vụ tối đa (150 km)", HttpStatus.BAD_REQUEST),
+    SHIPPER_HAS_PENDING_RETURN_DISPUTE(7014, "Bạn đang giữ hàng hoàn trả gặp sự cố cần Admin xử lý trước khi nhận đơn mới", HttpStatus.BAD_REQUEST),
 
     // Cart Errors (Series 8000)
     CART_ITEM_NOT_FOUND(8001, "Không tìm thấy sản phẩm trong giỏ hàng", HttpStatus.NOT_FOUND),
@@ -252,6 +254,9 @@ public enum ErrorCode {
     TOPUP_NOT_FOUND(16016, "Không tìm thấy lệnh nạp tiền", HttpStatus.NOT_FOUND),
     WITHDRAW_PROOF_REQUIRED(16018, "Vui lòng tải lên ảnh bill đã chuyển khoản", HttpStatus.BAD_REQUEST),
     BANK_ACCOUNT_NOT_FOUND(16019, "Không tìm thấy tài khoản ngân hàng", HttpStatus.NOT_FOUND),
+    WALLET_NOT_ACTIVE(16020, "Ví của bạn hiện đang tạm khóa hoặc ngưng hoạt động", HttpStatus.FORBIDDEN),
+    WITHDRAW_PENDING_LIMIT(16021, "Bạn đang có quá nhiều lệnh rút tiền chờ duyệt. Vui lòng chờ xử lý trước khi tạo lệnh mới", HttpStatus.BAD_REQUEST),
+    WITHDRAW_AMOUNT_INVALID(16022, "Số tiền rút phải là số nguyên dương (VNĐ)", HttpStatus.BAD_REQUEST),
 
     // Return & Refund Errors (Series 17000)
     RETURN_REQUEST_NOT_FOUND(17001, "Không tìm thấy yêu cầu trả hàng", HttpStatus.NOT_FOUND),
@@ -300,6 +305,10 @@ public enum ErrorCode {
     HUB_TRIP_NOT_ARRIVED_SITE(18088, "Bạn cần xác nhận đã tới điểm tập kết (trong bán kính 500m) trước khi nhận hàng lên xe", HttpStatus.BAD_REQUEST),
     HUB_TRIP_SHORTAGE_PENDING(18089, "Đơn báo thiếu hàng đang chờ Admin xử lý, chưa thể xuất phát", HttpStatus.BAD_REQUEST),
     HUB_TRIP_TRACKING_FORBIDDEN(18090, "Bạn không có quyền xem bản đồ theo dõi chuyến xe này", HttpStatus.FORBIDDEN),
+    SHIPPER_KYC_DOCS_REQUIRED(18092, "Vui lòng tải đầy đủ ảnh GPLX và giấy đăng ký xe khi thay đổi phương tiện/bằng lái", HttpStatus.BAD_REQUEST),
+    SHIPPER_KYC_CHANGE_BUSY(18093, "Vui lòng hoàn tất toàn bộ đơn/chuyến xe đang thực hiện trước khi đổi thông tin xe hoặc giấy tờ KYC", HttpStatus.BAD_REQUEST),
+    VEHICLE_NUMBER_EXISTED(18094, "Biển số xe này đã được tài khoản tài xế khác đăng ký", HttpStatus.BAD_REQUEST),
+    LICENSE_EXISTED(18095, "Số giấy phép lái xe này đã được tài khoản khác đăng ký", HttpStatus.BAD_REQUEST),
     CAMPAIGN_ORDERS_NOT_PACKED(18072, "Còn đơn chưa đóng gói, đóng gói xong mới chốt xe ra hub", HttpStatus.BAD_REQUEST),
     HUB_ORDER_NOT_RECEIVED(18073, "Hub chưa xác nhận đã nhận đơn này, chưa giao cho shipper được", HttpStatus.BAD_REQUEST),
     HUB_PICKUP_BOXES_MISSING(18074, "Chưa kiểm đủ thùng của đơn, đủ rồi mới lấy hàng", HttpStatus.BAD_REQUEST),

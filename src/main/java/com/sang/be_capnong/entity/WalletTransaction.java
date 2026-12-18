@@ -45,6 +45,10 @@ public class WalletTransaction {
     @Column(name = "referral_commission_id", unique = true)
     Long referralCommissionId;
 
+    /** Khóa idempotency chống ghi trùng bút toán khi retry / concurrent webhook */
+    @Column(name = "idempotency_key", unique = true, length = 120)
+    String idempotencyKey;
+
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "type", nullable = false, length = 40)
@@ -54,6 +58,10 @@ public class WalletTransaction {
     @Column(nullable = false, precision = 15, scale = 2)
     BigDecimal amount;
 
+    /** Số dư trước bút toán (null với dữ liệu cũ) */
+    @Column(precision = 15, scale = 2)
+    BigDecimal balanceBefore;
+
     /** Số dư rút được sau bút toán */
     @Column(nullable = false, precision = 15, scale = 2)
     BigDecimal balanceAfter;
@@ -61,6 +69,10 @@ public class WalletTransaction {
     /** Số tiền tạm giữ sau bút toán (null với dữ liệu cũ) */
     @Column(precision = 15, scale = 2)
     BigDecimal frozenAfter;
+
+    /** Số tiền đang ký quỹ COD sau bút toán (null với dữ liệu cũ) */
+    @Column(name = "cod_reserved_after", precision = 15, scale = 2)
+    BigDecimal codReservedAfter;
 
     @Column(length = 500)
     String description;

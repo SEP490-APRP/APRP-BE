@@ -30,6 +30,10 @@ public interface OrderService {
     OrderResponse returnOrderToShop(int orderId, com.sang.be_capnong.dto.request.DeliverOrderRequest request);
     /** Shop xác nhận đã nhận lại hàng hoàn từ Shipper -> cộng lại tồn kho */
     OrderResponse confirmReturnReceived(int orderId);
+    /** Admin xác nhận nhận lại hàng hoàn hộ Shop khi quá hạn / kẹt trạng thái */
+    OrderResponse adminConfirmReturnReceived(int orderId);
+    /** Hệ thống tự xác nhận hàng hoàn về Shop quá hạn (giải phóng ký quỹ COD cho Shipper) */
+    OrderResponse autoConfirmReturnReceived(int orderId);
     /** BUYER xác nhận đã nhận hàng: DELIVERED -> COMPLETED, sau đó chia tiền vào ví */
     OrderResponse markOrderAsCompleted(int orderId);
     /** Hệ thống tự hoàn tất đơn DELIVERED quá hạn (không kiểm tra người gọi) */

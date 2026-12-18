@@ -96,7 +96,8 @@ public class ShipperTaskGuard {
             userRepository.findByIdForUpdate(shipperId).ifPresent(ShipperTaskGuard::requireActiveShipper);
         }
         boolean hasOrder = orderRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_ORDER_STATUSES);
-        boolean hasReturn = returnRequestRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_RETURN_STATUSES);
+        boolean hasReturn = returnRequestRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_RETURN_STATUSES)
+                || hasPendingReturnDispute(shipperId);
         boolean hasPreOrder = preOrderRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_PRE_ORDER_STATUSES);
         boolean hasUnreturnedPreOrder = hasPendingDamagedReturn(shipperId);
         boolean hasOtherExecutingTrip = hubTripRepository
@@ -115,7 +116,8 @@ public class ShipperTaskGuard {
         }
         LocalDate today = LocalDate.now(com.sang.be_capnong.BE_CapNong.VN_ZONE);
         boolean hasOrder = orderRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_ORDER_STATUSES);
-        boolean hasReturn = returnRequestRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_RETURN_STATUSES);
+        boolean hasReturn = returnRequestRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_RETURN_STATUSES)
+                || hasPendingReturnDispute(shipperId);
         boolean hasUnreturnedPreOrder = hasPendingDamagedReturn(shipperId);
         boolean hasExecutingHubTrip = hubTripRepository.findByDriver_IdAndStatusIn(shipperId, ACTIVE_HUB_TRIP_STATUSES)
                 .stream()
@@ -128,6 +130,11 @@ public class ShipperTaskGuard {
     private boolean hasPendingDamagedReturn(int shipperId) {
         return preOrderRepository.existsByShipper_IdAndStatusAndReturnToHubRequiredTrueAndReturnedToHubAtIsNull(
                 shipperId, PreOrderStatus.FAILED);
+    }
+
+    private boolean hasPendingReturnDispute(int shipperId) {
+        return returnRequestRepository.existsByShipper_IdAndStatusAndPickedUpAtIsNotNull(
+                shipperId, ReturnStatus.DISPUTED);
     }
 
     public void ensureCanAccept(int shipperId, TaskKind target) {
@@ -144,7 +151,8 @@ public class ShipperTaskGuard {
         }
         LocalDate today = LocalDate.now(com.sang.be_capnong.BE_CapNong.VN_ZONE);
         boolean hasOrder = orderRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_ORDER_STATUSES);
-        boolean hasReturn = returnRequestRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_RETURN_STATUSES);
+        boolean hasReturn = returnRequestRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_RETURN_STATUSES)
+                || hasPendingReturnDispute(shipperId);
         boolean hasUnreturnedPreOrder = hasPendingDamagedReturn(shipperId);
         List<HubTrip> heldTrips = hubTripRepository.findByDriver_IdAndStatusIn(shipperId, ACTIVE_HUB_TRIP_STATUSES).stream()
                 .filter(t -> excludeTripId == null || t.getTripId() != excludeTripId)

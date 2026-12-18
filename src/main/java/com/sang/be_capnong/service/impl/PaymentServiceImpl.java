@@ -31,6 +31,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import vn.payos.PayOS;
 import vn.payos.model.v2.paymentRequests.CreatePaymentLinkRequest;
 import vn.payos.model.v2.paymentRequests.CreatePaymentLinkResponse;
@@ -63,6 +64,9 @@ public class PaymentServiceImpl implements PaymentService {
     final UserRepository userRepository;
     final WalletService walletService;
     final com.sang.be_capnong.service.CampaignService campaignService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    TransactionTemplate transactionTemplate;
     final com.sang.be_capnong.repository.WalletTopupRepository walletTopupRepository;
     final com.sang.be_capnong.service.ReferralService referralService;
 
@@ -413,7 +417,6 @@ public class PaymentServiceImpl implements PaymentService {
     }
 
     @Override
-    @Transactional
     public PaymentResponse confirmPaymentFromClient(String orderCode) {
         log.info("[PaymentConfirm] Client requesting confirm for orderCode: {}", orderCode);
 
@@ -430,11 +433,15 @@ public class PaymentServiceImpl implements PaymentService {
             return loadPaymentByOrderCode(orderCode);
         }
 
-        // 2. Xác thực với PayOS API để đảm bảo tiền thực sự đã thanh toán
+        // 2. Xác thực với PayOS API ngoài transaction để không giữ L1 cache snapshot cũ
         try {
             PaymentLink linkData = payOS.paymentRequests().get(Long.parseLong(orderCode));
             if (linkData != null && PaymentLinkStatus.PAID.equals(linkData.getStatus())) {
-                settlePaidOrderCode(orderCode);
+                if (transactionTemplate != null) {
+                    transactionTemplate.executeWithoutResult(s -> settlePaidOrderCode(orderCode));
+                } else {
+                    settlePaidOrderCode(orderCode);
+                }
             }
         } catch (Exception e) {
             log.warn("[PaymentConfirm] Error checking PayOS API for orderCode {}: {}", orderCode, e.getMessage());
@@ -513,7 +520,8 @@ public class PaymentServiceImpl implements PaymentService {
 
             List<Order> notPayable = new java.util.ArrayList<>();
             BigDecimal appliedAmount = BigDecimal.ZERO;
-            for (Order o : coveredOrders) {
+            for (Order rawOrder : coveredOrders) {
+                Order o = orderRepository.findByIdForUpdate(rawOrder.getOrderId()).orElse(rawOrder);
                 if (o.getStatus() == OrderStatus.AWAITING_PAYMENT || o.getStatus() == OrderStatus.PENDING) {
                     o.setStatus(OrderStatus.PAID);
                     orderRepository.save(o);
@@ -618,7 +626,8 @@ public class PaymentServiceImpl implements PaymentService {
             checkoutBatchRepository.save(batch);
 
             List<Order> orders = orderRepository.findByCheckoutBatch_Id(batch.getId());
-            for (Order o : orders) {
+            for (Order rawOrder : orders) {
+                Order o = orderRepository.findByIdForUpdate(rawOrder.getOrderId()).orElse(rawOrder);
                 if (o.getStatus() == OrderStatus.AWAITING_PAYMENT || o.getStatus() == OrderStatus.PENDING) {
                     restoreOrderStockAndVouchers(o);
                     cartService.restoreOrderItemsToCart(o);
@@ -650,7 +659,8 @@ public class PaymentServiceImpl implements PaymentService {
             payment.setUpdatedAt(LocalDateTime.now());
             paymentRepository.save(payment);
 
-            Order order = payment.getOrder();
+            Order rawOrder = payment.getOrder();
+            Order order = rawOrder != null ? orderRepository.findByIdForUpdate(rawOrder.getOrderId()).orElse(rawOrder) : null;
             if (order != null && (order.getStatus() == OrderStatus.AWAITING_PAYMENT || order.getStatus() == OrderStatus.PENDING)) {
                 restoreOrderStockAndVouchers(order);
                 cartService.restoreOrderItemsToCart(order);
@@ -678,7 +688,7 @@ public class PaymentServiceImpl implements PaymentService {
     @Override
     @Transactional
     public boolean expireAwaitingOrder(int orderId) {
-        Order order = orderRepository.findById(orderId).orElse(null);
+        Order order = orderRepository.findByIdForUpdate(orderId).orElse(null);
         if (order == null || order.getStatus() != OrderStatus.AWAITING_PAYMENT) {
             return false;
         }

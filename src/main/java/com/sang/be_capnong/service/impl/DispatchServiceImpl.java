@@ -276,6 +276,14 @@ public class DispatchServiceImpl implements DispatchService {
                 buyerMsg = "Đơn #" + orderId + " đã giao thành công. Hãy bấm \"Đã nhận hàng\" nếu hàng ổn nhé.";
                 shopMsg = "Đơn #" + orderId + " đã giao thành công cho khách.";
             }
+            case RETURNING_TO_SHOP -> {
+                buyerMsg = "Đơn #" + orderId + " giao không thành công, tài xế đang hoàn hàng về nhà vườn.";
+                shopMsg = null;
+            }
+            case RETURNED_TO_SHOP -> {
+                buyerMsg = null;
+                shopMsg = null;
+            }
             case FAILED -> {
                 buyerMsg = "Đơn #" + orderId + " giao không thành công. Đơn đã được huỷ"
                         + (order.getRefundAmount() != null && order.getRefundAmount().signum() > 0
@@ -295,9 +303,13 @@ public class DispatchServiceImpl implements DispatchService {
 
         // Broadcast WebSocket cập nhật trạng thái tracking cho các bên theo dõi (Buyer, Shop, Shipper)
         try {
-            boolean trackingActive = order.getStatus() == OrderStatus.SHIPPING || order.getStatus() == OrderStatus.PICKED_UP;
+            boolean trackingActive = order.getStatus() == OrderStatus.SHIPPING
+                    || order.getStatus() == OrderStatus.PICKED_UP
+                    || order.getStatus() == OrderStatus.RETURNING_TO_SHOP;
             String phase = switch (order.getStatus()) {
                 case PICKED_UP -> "TO_BUYER";
+                case RETURNING_TO_SHOP -> "RETURN_TO_SHOP";
+                case RETURNED_TO_SHOP -> "RETURNED";
                 case DELIVERED, COMPLETED -> "DELIVERED";
                 case FAILED, CANCELLED -> "FAILED";
                 default -> "TO_SHOP";

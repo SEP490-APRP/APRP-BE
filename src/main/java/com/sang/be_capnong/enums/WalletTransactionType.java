@@ -97,6 +97,8 @@ public enum WalletTransactionType {
     HUB_TRIP_DAMAGE_DEDUCT,
     /** Ví Sàn: thu hồi tiền bồi thường hàng thiếu/hư từ tài xế chở ra hub (dương) */
     HUB_TRIP_DAMAGE_COMPENSATION,
+    /** Ví Shipper: phí dịch vụ sàn thu trên đơn hoàn trả COD (âm, không cộng trừ vào hoa hồng sàn của Shipper) */
+    RETURN_SHIPPER_SERVICE_FEE,
 
     // ── Tiếp thị liên kết (Referral / Affiliate) ──
     /** Cộng hoa hồng tiếp thị liên kết vào ví Buyer (dương = cộng ví Buyer) */

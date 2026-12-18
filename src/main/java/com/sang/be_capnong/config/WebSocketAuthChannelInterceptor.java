@@ -301,7 +301,9 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
             if (!canViewOrderLocation(orderId, userId)) {
                 throw new MessageDeliveryException("Forbidden: Order tracking subscription not allowed");
             }
+            return;
         }
+        throw new MessageDeliveryException("Forbidden: Subscription destination not allowed");
     }
 
     private boolean tripHasHub(int tripId, int hubId) {

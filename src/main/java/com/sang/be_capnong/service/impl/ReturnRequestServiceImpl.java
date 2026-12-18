@@ -74,6 +74,11 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
     com.sang.be_capnong.service.ShipperTaskGuard shipperTaskGuard;
 
     @NonFinal
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    com.sang.be_capnong.repository.ShipperLocationRepository shipperLocationRepository;
+
+    @NonFinal
     @Value("${capnong.order.geofence-radius-meters:500}")
     double geofenceRadiusMeters = 500;
 
@@ -137,10 +142,11 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
             throw new AppException(ErrorCode.RETURN_ALREADY_REQUESTED);
         }
 
-        // 5. Số tiền hoàn tự động tính bằng đúng số tiền người mua đã thanh toán cho dòng sản phẩm này
+        // 5. Số tiền hoàn tự động tính pro-rata theo đúng tiền hàng thực trả sau voucher (không vượt thực chi của Buyer)
         BigDecimal itemUnitPrice = orderDetail.getUnitPrice() != null ? orderDetail.getUnitPrice() : BigDecimal.ZERO;
         int itemQty = orderDetail.getQuantity() != null ? orderDetail.getQuantity() : 1;
-        BigDecimal refundAmount = itemUnitPrice.multiply(BigDecimal.valueOf(itemQty));
+        BigDecimal lineGross = itemUnitPrice.multiply(BigDecimal.valueOf(itemQty));
+        BigDecimal refundAmount = computeEffectiveLineRefund(order, lineGross);
 
         boolean isReturnGoods = request.getIsReturnGoods() == null || request.getIsReturnGoods();
 
@@ -240,7 +246,10 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
             }
 
             if (Boolean.FALSE.equals(returnRequest.getIsReturnGoods())) {
-                // Shop chọn KHÔNG lấy lại hàng -> Hoàn tiền ngay cho người mua, không tốn ship hoàn
+                // Shop chọn KHÔNG lấy lại hàng -> Hoàn cước ship hoàn (nếu đã trừ trước đó) & hoàn tiền ngay cho người mua
+                if (Boolean.TRUE.equals(returnRequest.getIsShippingFeePaid())) {
+                    walletService.refundShopReturnShippingFee(returnRequest);
+                }
                 returnRequest.setStatus(ReturnStatus.COMPLETED);
                 returnRequest.setReturnShippingFee(BigDecimal.ZERO);
                 processRefundSettlement(order, returnRequest);
@@ -255,59 +264,58 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
                 // Shop chọn LẤY LẠI HÀNG -> Phí ship hoàn hoàn toàn do shop chịu 100%
                 returnRequest.setIsReturnGoods(true);
 
-                // 1. Xác định mức phí ship hoàn (từ request hoặc mặc định cước của đơn hàng)
-                BigDecimal shipFee = request.getReturnShippingFee();
-                if (shipFee == null || shipFee.compareTo(BigDecimal.ZERO) <= 0) {
-                    shipFee = order.getShippingFee() != null ? order.getShippingFee() : BigDecimal.valueOf(20000);
-                }
-                returnRequest.setReturnShippingFee(shipFee);
+                // Nếu Shipper đã lấy hàng từ khách trước đó rồi bị kẹt DISPUTED: tiếp tục chặng trả hàng về Shop
+                boolean alreadyPickedUpByShipper = returnRequest.getShipper() != null && returnRequest.getPickedUpAt() != null;
+                if (alreadyPickedUpByShipper) {
+                    returnRequest.setStatus(ReturnStatus.RETURN_PICKED_UP);
+                    notificationService.sendNotificationToUser(
+                            returnRequest.getShipper(),
+                            "Nhà vườn sẵn sàng nhận lại hàng hoàn #" + returnRequest.getReturnId(),
+                            "Nhà vườn đã đồng ý nhận lại hàng hoàn \"" + prodName + "\". Vui lòng hoàn tất giao về nhà vườn.",
+                            "RETURN_SHIPPING",
+                            returnRequest.getReturnId()
+                    );
+                } else {
+                    // 1. Khóa phí ship hoàn theo cước thực tế của đơn hàng (BE tự tính, không tin giá trị tùy ý từ Shop)
+                    BigDecimal shipFee = order.getShippingFee() != null && order.getShippingFee().compareTo(BigDecimal.ZERO) > 0
+                            ? order.getShippingFee()
+                            : BigDecimal.valueOf(20000);
+                    returnRequest.setReturnShippingFee(shipFee);
 
-                // 2. Xác định phương thức thanh toán tiền ship hoàn: WALLET hoặc COD
-                String method = request.getShippingPaymentMethod();
-                if (method == null || method.isBlank()) {
-                    method = "WALLET";
-                }
-                method = method.trim().toUpperCase();
-                if (!"WALLET".equals(method) && !"COD".equals(method)) {
-                    method = "WALLET";
-                }
-                returnRequest.setShippingPaymentMethod(method);
-
-                // 3. Nếu chọn WALLET: Kiểm tra số dư ví khả dụng của Shop và trừ cước hoàn (tránh trừ 2 lần nếu đã thanh toán trước đó)
-                if ("WALLET".equals(method)) {
-                    if (!Boolean.TRUE.equals(returnRequest.getIsShippingFeePaid())) {
-                        walletService.deductShopReturnShippingFee(returnRequest);
-                        returnRequest.setIsShippingFeePaid(true);
+                    // 2. Xác định phương thức thanh toán tiền ship hoàn: WALLET hoặc COD
+                    String method = request.getShippingPaymentMethod();
+                    if (method == null || method.isBlank()) {
+                        method = "WALLET";
                     }
-                } else if (!Boolean.TRUE.equals(returnRequest.getIsShippingFeePaid())) {
-                    // Nếu chọn COD (và chưa từng trả cước qua ví): Shop sẽ đưa tiền mặt trực tiếp cho Shipper khi shipper giao hàng hoàn tới shop
-                    returnRequest.setIsShippingFeePaid(false);
-                }
-
-                returnRequest.setStatus(ReturnStatus.RETURN_SHIPPING);
-
-                notificationService.sendNotificationToUser(
-                        buyer,
-                        "Shop đã đồng ý yêu cầu trả hàng",
-                        "Shop đã chấp thuận yêu cầu hoàn trả cho sản phẩm \"" + prodName + "\". Đơn hoàn hàng đã được tạo, shipper sẽ được điều phối đến lấy hàng từ bạn (Người mua không phải trả phí ship).",
-                        "RETURN_SHIPPING",
-                        returnRequest.getReturnId()
-                );
-
-                // Thông báo cho các tài xế (SHIPPER) có đơn hoàn mới sẵn sàng để nhận
-                try {
-                    List<User> shippers = userRepository.findByRole_NameIn(List.of("SHIPPER", "ROLE_SHIPPER"));
-                    for (User s : shippers) {
-                        notificationService.sendNotificationToUser(
-                                s,
-                                "Có đơn hoàn hàng mới cần nhận",
-                                "Đơn hoàn #" + returnRequest.getReturnId() + " (sản phẩm \"" + prodName + "\") cần lấy từ khách giao về shop. Mở app nhận đơn ngay!",
-                                "RETURN_SHIPPING_AVAILABLE",
-                                returnRequest.getReturnId()
-                        );
+                    method = method.trim().toUpperCase();
+                    if (!"WALLET".equals(method) && !"COD".equals(method)) {
+                        method = "WALLET";
                     }
-                } catch (Exception e) {
-                    log.warn("[ReturnRequest] Failed to notify shippers: {}", e.getMessage());
+                    returnRequest.setShippingPaymentMethod(method);
+
+                    // 3. Nếu chọn WALLET: Kiểm tra số dư ví khả dụng của Shop và trừ cước hoàn (tránh trừ 2 lần nếu đã thanh toán trước đó)
+                    if ("WALLET".equals(method)) {
+                        if (!Boolean.TRUE.equals(returnRequest.getIsShippingFeePaid())) {
+                            walletService.deductShopReturnShippingFee(returnRequest);
+                            returnRequest.setIsShippingFeePaid(true);
+                        }
+                    } else if (!Boolean.TRUE.equals(returnRequest.getIsShippingFeePaid())) {
+                        // Nếu chọn COD (và chưa từng trả cước qua ví): Shop sẽ đưa tiền mặt trực tiếp cho Shipper khi shipper giao hàng hoàn tới shop
+                        returnRequest.setIsShippingFeePaid(false);
+                    }
+
+                    returnRequest.setStatus(ReturnStatus.RETURN_SHIPPING);
+
+                    notificationService.sendNotificationToUser(
+                            buyer,
+                            "Shop đã đồng ý yêu cầu trả hàng",
+                            "Shop đã chấp thuận yêu cầu hoàn trả cho sản phẩm \"" + prodName + "\". Đơn hoàn hàng đã được tạo, shipper sẽ được điều phối đến lấy hàng từ bạn (Người mua không phải trả phí ship).",
+                            "RETURN_SHIPPING",
+                            returnRequest.getReturnId()
+                    );
+
+                    // Thông báo CHỈ cho các tài xế ACTIVE & đang trực tuyến (online)
+                    notifyOnlineShippersNewReturn(returnRequest.getReturnId(), prodName);
                 }
             }
         } else {
@@ -354,7 +362,7 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
             throw new AppException(ErrorCode.UNAUTHORIZED);
         }
 
-        ReturnRequest returnRequest = findReturnRequestById(returnId);
+        ReturnRequest returnRequest = lockReturnRequestById(returnId);
         if (returnRequest.getStatus() != ReturnStatus.DISPUTED) {
             log.warn("[ReturnRequest] Admin tried to decide on return #{} with invalid status: {}", returnId, returnRequest.getStatus());
             throw new AppException(ErrorCode.INVALID_RETURN_STATUS,
@@ -379,8 +387,12 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
             returnRequest.setStatus(ReturnStatus.ADMIN_APPROVED);
             returnRequest = returnRequestRepository.save(returnRequest);
 
-            // Gắn 1 Risk Flag cho Shop khi Admin xác nhận khiếu nại giao hàng hỏng
-            userService.addRiskFlagForAdminApprovedReturn(returnRequest, effectiveRemark);
+            // Chỉ gắn Risk Flag cho Shop khi khiếu nại xuất phát từ tranh chấp chất lượng Shop-Buyer,
+            // KHÔNG phạt oan Shop khi tranh chấp do sự cố giao hoàn của Shipper (shipper != null && pickedUpAt != null)
+            boolean shipperDeliveryIssue = returnRequest.getShipper() != null && returnRequest.getPickedUpAt() != null;
+            if (!shipperDeliveryIssue) {
+                userService.addRiskFlagForAdminApprovedReturn(returnRequest, effectiveRemark);
+            }
 
             if (shop != null) {
                 notificationService.sendNotificationToUser(
@@ -438,6 +450,9 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
             throw new AppException(ErrorCode.UNAUTHORIZED);
         }
         com.sang.be_capnong.service.ShipperTaskGuard.requireActiveShipper(shipper);
+        if (!shipperService.isOnline(currentUserId)) {
+            throw new AppException(ErrorCode.SHIPPER_NOT_ONLINE);
+        }
 
         ReturnRequest returnRequest = lockReturnRequestById(returnId);
 
@@ -756,7 +771,7 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
 
     @Override
     public ReturnRequestResponse getReturnRequestById(int returnId) {
-        ReturnRequest returnRequest = findReturnRequestById(returnId);
+        ReturnRequest returnRequest = lockReturnRequestById(returnId);
         validateAccess(returnRequest);
         return returnRequestMapper.toResponse(returnRequest);
     }
@@ -802,6 +817,10 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
 
     @Override
     public PageResponse<ReturnRequestResponse> getAvailableReturnOrdersForShipper(int page, int size) {
+        Integer currentUserId = SecurityUtils.getCurrentUserId();
+        if (!shipperService.isOnline(currentUserId)) {
+            throw new AppException(ErrorCode.SHIPPER_NOT_ONLINE);
+        }
         Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.ASC, "createdAt"));
         Page<ReturnRequest> resultPage = returnRequestRepository.findByStatusAndShipperIsNull(ReturnStatus.RETURN_SHIPPING, pageable);
         return PageResponse.from(resultPage, returnRequestMapper.toResponseList(resultPage.getContent()));
@@ -836,7 +855,8 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
 
     @Override
     public ReturnRequestResponse checkPayoutStatus(int returnId) {
-        ReturnRequest returnRequest = findReturnRequestById(returnId);
+        ReturnRequest returnRequest = lockReturnRequestById(returnId);
+        validateAccess(returnRequest);
         return returnRequestMapper.toResponse(returnRequest);
     }
 
@@ -848,6 +868,9 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
             return;
         }
         Order order = returnRequest.getOrderDetail().getOrder();
+        if (Boolean.TRUE.equals(returnRequest.getIsShippingFeePaid())) {
+            walletService.refundShopReturnShippingFee(returnRequest);
+        }
         returnRequest.setIsReturnGoods(false);
         returnRequest.setReturnShippingFee(BigDecimal.ZERO);
         returnRequest.setStatus(ReturnStatus.COMPLETED);
@@ -905,11 +928,14 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
         }
     }
 
-    private void processRefundSettlement(Order order, ReturnRequest returnRequest) {
-        if (order == null) return;
+    private void processRefundSettlement(Order refOrder, ReturnRequest returnRequest) {
+        if (refOrder == null) return;
+        Order order = orderRepository.findByIdForUpdate(refOrder.getOrderId()).orElse(refOrder);
         BigDecimal currentRefund = order.getRefundAmount() != null ? order.getRefundAmount() : BigDecimal.ZERO;
         BigDecimal additionalRefund = returnRequest.getRefundAmount() != null ? returnRequest.getRefundAmount() : BigDecimal.ZERO;
         order.setRefundAmount(currentRefund.add(additionalRefund));
+        BigDecimal currentWalletRefunded = order.getWalletRefundedAmount() != null ? order.getWalletRefundedAmount() : BigDecimal.ZERO;
+        order.setWalletRefundedAmount(currentWalletRefunded.add(additionalRefund));
 
         List<OrderDetail> allDetails = order.getOrderDetails() != null ? order.getOrderDetails() : Collections.emptyList();
         List<ReturnRequest> allReturns = returnRequestRepository.findByOrderDetail_Order_OrderId(order.getOrderId());
@@ -1032,6 +1058,65 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
                             "destinationAddress", targetAddress != null ? targetAddress : ""
                     ));
         }
+    }
+
+    private void notifyOnlineShippersNewReturn(int returnId, String prodName) {
+        try {
+            List<User> recipients;
+            if (shipperLocationRepository != null) {
+                recipients = shipperLocationRepository.findOnlineSince(LocalDateTime.now().minusMinutes(5)).stream()
+                        .map(com.sang.be_capnong.entity.ShipperLocation::getShipper)
+                        .filter(Objects::nonNull)
+                        .filter(s -> s.getStatus() == com.sang.be_capnong.enums.UserStatus.ACTIVE)
+                        .collect(Collectors.toMap(User::getId, s -> s, (a, b) -> a))
+                        .values().stream().toList();
+            } else {
+                recipients = userRepository.findByRole_NameInAndStatus(
+                        List.of("SHIPPER", "ROLE_SHIPPER"),
+                        com.sang.be_capnong.enums.UserStatus.ACTIVE);
+            }
+            for (User s : recipients) {
+                notificationService.sendNotificationToUser(
+                        s,
+                        "Có đơn hoàn hàng mới cần nhận",
+                        "Đơn hoàn #" + returnId + " (sản phẩm \"" + prodName + "\") cần lấy từ khách giao về shop. Mở app nhận đơn ngay!",
+                        "RETURN_SHIPPING_AVAILABLE",
+                        returnId
+                );
+            }
+        } catch (Exception e) {
+            log.warn("[ReturnRequest] Failed to notify online shippers: {}", e.getMessage());
+        }
+    }
+
+    private BigDecimal computeEffectiveLineRefund(Order order, BigDecimal lineGross) {
+        if (lineGross == null || lineGross.signum() <= 0 || order == null) {
+            return BigDecimal.ZERO;
+        }
+        List<OrderDetail> details = order.getOrderDetails();
+        if (details == null || details.isEmpty() || order.getTotalAmount() == null) {
+            return lineGross;
+        }
+        BigDecimal goodsGross = details.stream()
+                .map(d -> (d.getUnitPrice() != null ? d.getUnitPrice() : BigDecimal.ZERO)
+                        .multiply(BigDecimal.valueOf(d.getQuantity() != null ? d.getQuantity() : 0)))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (goodsGross.signum() <= 0) {
+            return lineGross;
+        }
+        BigDecimal shippingFee = order.getShippingFee() != null ? order.getShippingFee() : BigDecimal.ZERO;
+        BigDecimal shipDiscount = order.getShippingDiscountAmount() != null ? order.getShippingDiscountAmount() : BigDecimal.ZERO;
+        BigDecimal netShipping = shippingFee.subtract(shipDiscount).max(BigDecimal.ZERO);
+        BigDecimal actualGoodsPaid = order.getTotalAmount().subtract(netShipping).max(BigDecimal.ZERO);
+        BigDecimal alreadyRefunded = order.getRefundAmount() != null ? order.getRefundAmount() : BigDecimal.ZERO;
+        BigDecimal remainingCap = actualGoodsPaid.subtract(alreadyRefunded).max(BigDecimal.ZERO);
+
+        if (actualGoodsPaid.compareTo(goodsGross) >= 0) {
+            return lineGross.min(remainingCap);
+        }
+        BigDecimal proRata = lineGross.multiply(actualGoodsPaid)
+                .divide(goodsGross, 0, java.math.RoundingMode.HALF_UP);
+        return proRata.min(remainingCap);
     }
 
     private void saveShipperProofImage(ReturnRequest returnRequest, String proofImageUrl) {

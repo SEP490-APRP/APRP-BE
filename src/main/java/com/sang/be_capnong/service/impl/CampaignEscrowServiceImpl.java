@@ -285,10 +285,21 @@ public class CampaignEscrowServiceImpl implements CampaignEscrowService {
             reserve(driverWallet, releaseFromReserve.negate(), WalletTransactionType.COD_RESERVE_RELEASED,
                     "Xe " + trip.getTripNo() + " đơn " + p.getCode() + ": gỡ " + plain(releaseFromReserve) + "đ ký quỹ để khấu trừ hàng thiếu/hư");
         }
-        adjust(driverWallet, BigDecimal.ZERO, damageAmount.negate(), WalletTransactionType.HUB_TRIP_DAMAGE_DEDUCT,
-                "Xe " + trip.getTripNo() + " đơn " + p.getCode() + ": trừ " + plain(damageAmount) + "đ do thiếu/hư hàng khi giao tới hub");
-        adjust(platformWallet(), BigDecimal.ZERO, damageAmount, WalletTransactionType.HUB_TRIP_DAMAGE_COMPENSATION,
-                "Thu bồi thường " + plain(damageAmount) + "đ từ tài xế #" + driver.getId() + " cho đơn " + p.getCode() + " bị thiếu/hư khi chở ra hub");
+        BigDecimal driverAvailBefore = nz(driverWallet.getTotalBalance())
+                .subtract(nz(driverWallet.getCodReserved()))
+                .max(BigDecimal.ZERO);
+        BigDecimal coveredFromWallet = driverAvailBefore.min(damageAmount);
+        BigDecimal uncollectedDebt = damageAmount.subtract(coveredFromWallet).max(BigDecimal.ZERO);
+        String driverNote = uncollectedDebt.signum() > 0
+                ? "Xe " + trip.getTripNo() + " đơn " + p.getCode() + ": trừ " + plain(damageAmount)
+                        + "đ do thiếu/hư hàng (khấu trừ " + plain(coveredFromWallet) + "đ ví, ghi nợ " + plain(uncollectedDebt) + "đ)"
+                : "Xe " + trip.getTripNo() + " đơn " + p.getCode() + ": trừ " + plain(damageAmount) + "đ do thiếu/hư hàng khi giao tới hub";
+        adjust(driverWallet, BigDecimal.ZERO, damageAmount.negate(), WalletTransactionType.HUB_TRIP_DAMAGE_DEDUCT, driverNote);
+        // Chỉ ghi nhận tiền thật vào ví Sàn phần tài xế đã có số dư trang trải (tránh tạo tiền ảo khi ví tài xế âm; phần nợ sẽ được bù bằng tiền thật khi tài xế nạp ví)
+        if (coveredFromWallet.signum() > 0) {
+            adjust(platformWallet(), BigDecimal.ZERO, coveredFromWallet, WalletTransactionType.HUB_TRIP_DAMAGE_COMPENSATION,
+                    "Thu bồi thường " + plain(coveredFromWallet) + "đ từ ví tài xế #" + driver.getId() + " cho đơn " + p.getCode() + " bị thiếu/hư khi chở ra hub");
+        }
         return damageAmount;
     }
 
@@ -360,8 +371,9 @@ public class CampaignEscrowServiceImpl implements CampaignEscrowService {
     private void adjust(Wallet wallet, BigDecimal frozenDelta, BigDecimal balanceDelta, WalletTransactionType type, String description) {
         Wallet locked = walletRepository.findByIdForUpdate(wallet.getWalletId())
                 .orElseThrow(() -> new AppException(ErrorCode.WALLET_NOT_FOUND));
+        BigDecimal balanceBefore = nz(locked.getTotalBalance());
         BigDecimal frozen = nz(locked.getFrozenBalance()).add(frozenDelta).max(BigDecimal.ZERO);
-        BigDecimal balance = nz(locked.getTotalBalance()).add(balanceDelta);
+        BigDecimal balance = balanceBefore.add(balanceDelta);
         locked.setFrozenBalance(frozen);
         locked.setTotalBalance(balance);
         if (type == WalletTransactionType.CAMPAIGN_FARM_INCOME || type == WalletTransactionType.SHIPPER_INCOME) {
@@ -370,13 +382,15 @@ public class CampaignEscrowServiceImpl implements CampaignEscrowService {
         locked.setUpdateAt(LocalDateTime.now());
         walletRepository.save(locked);
 
-        BigDecimal amount = frozenDelta.signum() != 0 ? frozenDelta : balanceDelta;
+        BigDecimal amount = balanceDelta.signum() != 0 ? balanceDelta : frozenDelta;
         walletTransactionRepository.save(WalletTransaction.builder()
                 .wallet(locked)
                 .type(type)
                 .amount(amount.setScale(2, RoundingMode.HALF_UP))
+                .balanceBefore(balanceBefore)
                 .balanceAfter(balance)
                 .frozenAfter(frozen)
+                .codReservedAfter(nz(locked.getCodReserved()))
                 .description(description.length() > 500 ? description.substring(0, 500) : description)
                 .createdAt(LocalDateTime.now())
                 .build());
@@ -384,6 +398,7 @@ public class CampaignEscrowServiceImpl implements CampaignEscrowService {
 
     /** Cộng/trừ tiền giữ chỗ (codReserved), số dư không đổi; ghi 1 dòng sổ cái */
     private void reserve(Wallet locked, BigDecimal delta, WalletTransactionType type, String description) {
+        BigDecimal balanceBefore = nz(locked.getTotalBalance());
         BigDecimal reserved = nz(locked.getCodReserved()).add(delta).max(BigDecimal.ZERO);
         locked.setCodReserved(reserved);
         locked.setUpdateAt(LocalDateTime.now());
@@ -392,8 +407,10 @@ public class CampaignEscrowServiceImpl implements CampaignEscrowService {
                 .wallet(locked)
                 .type(type)
                 .amount(delta.negate().setScale(2, RoundingMode.HALF_UP))
-                .balanceAfter(nz(locked.getTotalBalance()))
+                .balanceBefore(balanceBefore)
+                .balanceAfter(balanceBefore)
                 .frozenAfter(nz(locked.getFrozenBalance()))
+                .codReservedAfter(reserved)
                 .description(description.length() > 500 ? description.substring(0, 500) : description)
                 .createdAt(LocalDateTime.now())
                 .build());
@@ -417,13 +434,19 @@ public class CampaignEscrowServiceImpl implements CampaignEscrowService {
         if (found.isEmpty() && TYPE_BUYER.equals(type)) {
             found = walletRepository.findFirstByUser_IdAndType(user.getId(), TYPE_REFERRAL);
         }
-        return found.orElseGet(() -> walletRepository.save(Wallet.builder()
-                .user(user)
-                .type(type)
-                .status(WalletStatus.ACTIVE)
-                .createAt(LocalDateTime.now())
-                .updateAt(LocalDateTime.now())
-                .build()));
+        if (found.isPresent()) return found.get();
+        try {
+            return walletRepository.save(Wallet.builder()
+                    .user(user)
+                    .type(type)
+                    .status(WalletStatus.ACTIVE)
+                    .createAt(LocalDateTime.now())
+                    .updateAt(LocalDateTime.now())
+                    .build());
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            return walletRepository.findFirstByUser_IdAndType(user.getId(), type)
+                    .orElseThrow(() -> ex);
+        }
     }
 
     private static BigDecimal nz(BigDecimal v) {

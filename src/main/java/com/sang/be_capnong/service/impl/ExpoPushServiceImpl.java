@@ -13,6 +13,7 @@ import org.springframework.http.*;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestTemplate;
 
 import java.time.LocalDateTime;
@@ -31,6 +32,10 @@ public class ExpoPushServiceImpl implements ExpoPushService {
     RestTemplate restTemplate;
     ObjectMapper objectMapper;
     UserDeviceTokenRepository userDeviceTokenRepository;
+
+    @lombok.experimental.NonFinal
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    TransactionTemplate transactionTemplate;
 
     @Override
     @Async("pushNotificationExecutor")
@@ -172,7 +177,12 @@ public class ExpoPushServiceImpl implements ExpoPushService {
 
                 if (!deadTokens.isEmpty()) {
                     log.info("[ExpoPush] Deactivating {} unregistered device tokens", deadTokens.size());
-                    userDeviceTokenRepository.deactivateTokens(deadTokens, LocalDateTime.now());
+                    if (transactionTemplate != null) {
+                        transactionTemplate.executeWithoutResult(s ->
+                                userDeviceTokenRepository.deactivateTokens(deadTokens, LocalDateTime.now()));
+                    } else {
+                        userDeviceTokenRepository.deactivateTokens(deadTokens, LocalDateTime.now());
+                    }
                 }
             }
         } catch (Exception e) {

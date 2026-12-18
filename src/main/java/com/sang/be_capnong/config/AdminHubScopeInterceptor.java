@@ -37,7 +37,7 @@ public class AdminHubScopeInterceptor implements HandlerInterceptor {
             "^/admin/campaigns(/\\d+(/(registrations|pre-orders|shortfall-preview|dispatch-board|hub-trips|nearby-shops|shop-search))?|/hub-trip-fee-config|/hub-options)?$"
     );
     static final Pattern CAMP_PUT = Pattern.compile(
-            "^/admin/campaigns(/\\d+(/(banner|hub-trips))?|/pre-orders/\\d+/crates)$"
+            "^/admin/campaigns(/\\d+(/(banner|hub-trips|pre-orders/\\d+/confirm-return))?|/pre-orders/\\d+/crates)$"
     );
     static final Pattern CAMP_POST = Pattern.compile(
             "^/admin/campaigns("
