@@ -2839,7 +2839,8 @@ public class CampaignServiceImpl implements CampaignService {
         p.setStatus(PreOrderStatus.FAILED);
         p.setFailReason(reason);
         p.setPodImageUrl(pod);
-        p.setReturnToHubRequired(damagedReturn);
+        // Mọi ca giao thất bại sau khi đã lấy hàng rời Hub đều phải hoàn hàng về Hub mới được nhả ký quỹ COD
+        p.setReturnToHubRequired(true);
         p.setReturnHandedOverAt(null);
         p.setReturnRejectedNote(null);
         p.setReturnedToHubAt(null);
@@ -2874,17 +2875,27 @@ public class CampaignServiceImpl implements CampaignService {
             return toPreOrderResponse(p);
         }
 
-        // Không thu được tiền (lỗi khách): gỡ ký quỹ; shipper vẫn nhận 100% cước chiều giao đi
-        escrowService.releaseShipperCod(p, "giao thất bại");
-        p.setCodReservedAmount(null);
-        BigDecimal tripFee = shipperGrossFee(p, shipper).setScale(0, RoundingMode.HALF_UP);
+        // Lỗi khách: giữ ký quỹ COD tới khi shipper hoàn hàng về Hub và Admin xác nhận; áp dụng tỷ lệ cước thất bại (failedTripRate = 50%)
+        BigDecimal rate = (failedTripRate != null && failedTripRate.signum() > 0) ? failedTripRate : BigDecimal.ONE;
+        BigDecimal tripFee = shipperGrossFee(p, shipper).multiply(rate).setScale(0, RoundingMode.HALF_UP);
         BigDecimal earned = escrowService.payShipper(p, tripFee, shipperFeeRate, "chiều giao đi (giao thất bại)");
         p.setShipperIncomeAmount(nz(p.getShipperIncomeAmount()).add(earned));
         preOrderRepository.save(p);
         syncRemainingPreOrderPhase(shipper, reqLat, reqLng);
         broadcastPreOrderStateAfterCommit(p.getPreOrderId());
+        String returnLocation = p.getHub() != null
+                ? p.getHub().getName()
+                : nvl(p.getCampaign().getCollectionSiteName(), "điểm tập kết");
+        if (p.getHub() != null) {
+            Integer hId = p.getHub().getHubId();
+            userRepository.findByRole_NameAndStatusAndManagedHub_HubId("ADMIN", com.sang.be_capnong.enums.UserStatus.ACTIVE, hId)
+                    .forEach(a -> notify(a, "Đơn chiến dịch giao thất bại — đang hoàn về hub",
+                            "Shipper đang hoàn đơn " + p.getCode() + " về " + returnLocation + noteSuffix(p.getFailReason())
+                                    + " Vui lòng kiểm tra và xác nhận khi nhận lại hàng."));
+        }
         notify(p.getBuyer(), "Giao đơn đặt trước thất bại",
-                "Shipper không giao được đơn " + p.getCode() + noteSuffix(p.getFailReason()) + " Hàng đã quay về hub."
+                "Shipper không giao được đơn " + p.getCode() + noteSuffix(p.getFailReason())
+                        + " Hàng đang được hoàn về " + returnLocation + "."
                         + " Hãy nhắn tin với CapNong trong hôm nay để hẹn giao lại; nếu không nhận hàng, tiền cọc "
                         + plain(p.getDepositAmount()) + "đ sẽ không được hoàn.");
         return toPreOrderResponse(p);

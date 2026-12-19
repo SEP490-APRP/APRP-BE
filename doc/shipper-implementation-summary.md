@@ -38,6 +38,10 @@ Tài liệu này tổng hợp toàn bộ các hạng mục đã sửa, tối ưu
      * `WalletServiceImpl.getPlatformOverview`: Trừ `codReserved` khi tính `shipperAvailable`.
      * `WalletServiceImpl.requestWithdraw` & `approveWithdraw`: Rút tiền bắt buộc số nguyên (`scale <= 0`), user & wallet `ACTIVE`, giới hạn tối đa 5 lệnh `PENDING`, khóa dòng `Wallet` trước khi cập nhật `totalWithdrawn`.
      * `WalletServiceImpl.getOrderSettlement`: Mở quyền xem cho Buyer của đơn hàng.
+   - **Quyết toán đơn hoàn tất & Giữ tiền 24h (`F-12` đã chốt)**:
+     * `WalletServiceImpl.settleOrder`: Bỏ ngoại lệ `buyerConfirmed` khi giải ngân sớm — giữ tiền của Shop trong `frozenBalance` đủ 24h kể từ `deliveredAt`/`completedAt` (kể cả khi Buyer đã bấm "Đã nhận hàng", trừ khi Admin chủ động quyết toán) để khớp cửa sổ hoàn hàng 24h và tránh ví Shop âm nợ xấu.
+   - **Đơn `PreOrder` giao thất bại (`F-07` đã chốt)**:
+     * `CampaignServiceImpl.failPreOrder`: Bắt buộc `returnToHubRequired = true` cho mọi ca giao thất bại sau khi rời Hub (kể cả `damagedReturn = false`), giữ `codReserved` tới khi Admin Hub xác nhận nhận lại hàng hoàn, áp dụng `failedTripRate` (`50%`) cho cước chiều đi khi lỗi khách, và gửi thông báo hoàn về Hub cho Hub Admin / người mua.
    - **Bồi thường hư hỏng chuyến xe HubTrip (`CampaignEscrowServiceImpl` & `CampaignServiceImpl`)**:
      * `deductDriverTripDamage`: Ví Sàn chỉ nhận phần thực thu từ ví tài xế (`coveredFromWallet`), không cộng tiền ảo nếu ví tài xế âm nợ.
      * Sửa dấu ghi sổ trong `adjust`; bổ sung ghi `recordDamagePenalty` khi tất toán `QR_TRANSFER`; sửa câu cảnh báo trong `ShipperChatHandler` khớp `requiredDeposit = 0`.
@@ -115,13 +119,8 @@ Tài liệu này tổng hợp toàn bộ các hạng mục đã sửa, tối ưu
 2. **Ký quỹ chuyến xe HubTrip (`requiredDeposit = 0`)**: Giữ nguyên không bật thu ký quỹ trước khi xuất phát; chỉ sửa phần kế toán phạt hư hỏng không cộng tiền ảo vào ví sàn.
 3. **Đơn hoàn trả 1 bước (`shipperDeliver -> COMPLETED`)**: Giữ nguyên luồng 1 bước hiện tại.
 
-### B. 2 Điểm nghiệp vụ TẠM HOÃN (chờ hỏi lại bạn cùng team trước khi sửa)
-1. **Quyết toán sớm khi Buyer bấm "Đã nhận hàng" vs cho Hoàn hàng 24h (`F-12`)**:
-   - *Hiện trạng BE*: `WalletServiceImpl` giải ngân ngay cho Shop khi Buyer bấm "Đã nhận hàng" (`completedAt != null`), trong khi `ReturnRequestServiceImpl` vẫn cho đơn `COMPLETED` tạo yêu cầu hoàn hàng trong vòng 24h. Rủi ro: Shop rút hết tiền về ngân hàng trước rồi mới bị trừ tiền hoàn làm ví Shop âm nợ xấu.
-   - *Cần chốt lại với team*: Hoặc khóa không cho tạo `ReturnRequest` nếu Buyer đã chủ động bấm "Đã nhận hàng", hoặc giữ tiền trong `frozenBalance` của Shop đủ 24h kể cả khi đã bấm nhận.
-2. **Cước `PreOrder` giao thất bại (`F-07`)**:
-   - *Hiện trạng BE*: Trong `CampaignServiceImpl.failPreOrder`: nhánh `damagedReturn = false` đang nhả `codReserved` ngay không ép hoàn hàng về Hub; ngoài ra `failedTripRate = 0.5` đã khai báo sẵn ở dòng 106 nhưng chưa áp dụng (đang trả 100% cước khi thất bại, và 200% nếu `damagedReturn = true`).
-   - *Cần chốt lại với team*: Có bắt buộc mọi ca thất bại (kể cả `damagedReturn = false`) phải hoàn hàng về Hub trước khi nhả ký quỹ hay không, và giữ 100% hay áp dụng 50% (`failedTripRate = 0.5`) / điều chỉnh mức 200% của ca hỏng hàng.
+### B. Các điểm nghiệp vụ đã chốt xong (không còn mục tạm hoãn)
+Toàn bộ các điểm nghiệp vụ (`O-09`, `F-12`, `F-07`, `O-03`) đã được chốt và triển khai đầy đủ trong code BE/Mobile ở Phần 1.
 
 ---
 
