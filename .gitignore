@@ -70,8 +70,6 @@ credentials.json
 **/credentials.json
 secrets/
 
-# Tests
-src/test/
 
 
 # Ghi chu rieng cho Claude Code, khong dua len git
