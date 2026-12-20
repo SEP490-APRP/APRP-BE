@@ -6,15 +6,18 @@ import com.sang.be_capnong.dto.response.ShipperLocationResponse;
 import com.sang.be_capnong.dto.response.ShipperStatusResponse;
 import com.sang.be_capnong.entity.Order;
 import com.sang.be_capnong.entity.PreOrder;
+import com.sang.be_capnong.entity.ReturnRequest;
 import com.sang.be_capnong.entity.ShipperLocation;
 import com.sang.be_capnong.entity.User;
 import com.sang.be_capnong.enums.OrderStatus;
 import com.sang.be_capnong.enums.PreOrderStatus;
+import com.sang.be_capnong.enums.ReturnStatus;
 import com.sang.be_capnong.enums.UserStatus;
 import com.sang.be_capnong.exception.AppException;
 import com.sang.be_capnong.exception.ErrorCode;
 import com.sang.be_capnong.repository.OrderRepository;
 import com.sang.be_capnong.repository.PreOrderRepository;
+import com.sang.be_capnong.repository.ReturnRequestRepository;
 import com.sang.be_capnong.repository.ShipperLocationRepository;
 import com.sang.be_capnong.repository.UserRepository;
 import com.sang.be_capnong.service.AdminScopeService;
@@ -45,6 +48,7 @@ public class ShipperServiceImpl implements ShipperService {
     private final UserRepository userRepository;
     private final OrderRepository orderRepository;
     private final PreOrderRepository preOrderRepository;
+    private final ReturnRequestRepository returnRequestRepository;
     private final GoogleMapService googleMapService;
     private final AdminScopeService adminScopeService;
 
@@ -181,7 +185,7 @@ public class ShipperServiceImpl implements ShipperService {
         }
         java.util.Optional<Order> orderOpt = orderRepository.findById(orderId);
         if (orderOpt.isPresent()) {
-            return orderOpt
+            boolean deliveryShipper = orderOpt
                     .filter(o -> o.getShipper() != null
                             && o.getShipper().getId() == userId
                             && o.getShipper().getStatus() == UserStatus.ACTIVE)
@@ -189,6 +193,8 @@ public class ShipperServiceImpl implements ShipperService {
                             || o.getStatus() == OrderStatus.PICKED_UP
                             || o.getStatus() == OrderStatus.RETURNING_TO_SHOP)
                     .isPresent();
+            // Đơn hoàn trả: shipper nhận yêu cầu hoàn đang đi lấy/chở hàng hoàn cũng được phát vị trí
+            return deliveryShipper || activeReturnOf(orderId, userId).isPresent();
         }
         return canPublishPreOrderLocation(orderId, principal);
     }
@@ -294,7 +300,10 @@ public class ShipperServiceImpl implements ShipperService {
         }
         // Suy diễn deliveryPhase từ trạng thái đơn trên server thay vì tin giá trị client gửi (tránh giả mạo phase)
         if (order != null) {
-            location.setDeliveryPhase(phaseOf(order.getStatus()));
+            ReturnRequest activeReturn = activeReturnOf(order.getOrderId(), shipper.getId()).orElse(null);
+            location.setDeliveryPhase(activeReturn != null
+                    ? returnPhaseOf(activeReturn.getStatus())
+                    : phaseOf(order.getStatus()));
         } else if (preOrder != null) {
             location.setDeliveryPhase(preOrderPhase(preOrder));
         } else if (request.getDeliveryPhase() != null && !request.getDeliveryPhase().isBlank()) {
@@ -697,6 +706,23 @@ public class ShipperServiceImpl implements ShipperService {
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
                 .toList();
+    }
+
+    /** Yêu cầu hoàn trả đang chờ shipper này lấy (RETURN_SHIPPING) hoặc đang chở về vườn (RETURN_PICKED_UP). */
+    private java.util.Optional<ReturnRequest> activeReturnOf(int orderId, int shipperId) {
+        return returnRequestRepository
+                .findByOrderDetail_Order_OrderIdAndStatusIn(orderId,
+                        List.of(ReturnStatus.RETURN_SHIPPING, ReturnStatus.RETURN_PICKED_UP))
+                .stream()
+                .filter(r -> r.getShipper() != null
+                        && r.getShipper().getId() == shipperId
+                        && r.getShipper().getStatus() == UserStatus.ACTIVE)
+                .findFirst();
+    }
+
+    /** Hoàn trả: RETURN_SHIPPING = đang tới chỗ khách lấy hàng, RETURN_PICKED_UP = đang chở hàng về vườn */
+    static String returnPhaseOf(ReturnStatus status) {
+        return status == ReturnStatus.RETURN_PICKED_UP ? "TO_BUYER" : "TO_SHOP";
     }
 
     /** SHIPPING = đang tới nhà vườn lấy hàng, PICKED_UP = đang giao cho khách */

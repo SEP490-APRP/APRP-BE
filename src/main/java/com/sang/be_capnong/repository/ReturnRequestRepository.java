@@ -29,6 +29,8 @@ public interface ReturnRequestRepository extends JpaRepository<ReturnRequest, In
 
     List<ReturnRequest> findByOrderDetail_Order_OrderId(int orderId);
 
+    List<ReturnRequest> findByOrderDetail_Order_OrderIdAndStatusIn(int orderId, Collection<ReturnStatus> statuses);
+
     Page<ReturnRequest> findByBuyer_Id(int buyerId, Pageable pageable);
 
     Page<ReturnRequest> findByBuyer_IdAndStatus(int buyerId, ReturnStatus status, Pageable pageable);
