@@ -1967,6 +1967,7 @@ public class WalletServiceImpl implements WalletService {
                 .walletId(t.getWallet().getWalletId())
                 .walletType(t.getWallet().getType())
                 .orderId(t.getOrder() != null ? t.getOrder().getOrderId() : null)
+                .returnId(returnIdOf(t.getType(), t.getIdempotencyKey(), t.getDescription()))
                 .type(t.getType().name())
                 .amount(t.getAmount())
                 .balanceAfter(t.getBalanceAfter())
@@ -1978,6 +1979,28 @@ public class WalletServiceImpl implements WalletService {
                 .description(t.getDescription())
                 .createdAt(t.getCreatedAt())
                 .build();
+    }
+
+    private static final java.util.regex.Pattern RETURN_KEY = java.util.regex.Pattern.compile("^RET_[A-Z_]+:(\\d+)$");
+    private static final java.util.regex.Pattern RETURN_DESC = java.util.regex.Pattern.compile(
+            "yêu cầu(?: hoàn)? #(\\d+)", java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
+
+    /**
+     * Mã yêu cầu hoàn trả của bút toán, null nếu không thuộc đơn hoàn.
+     * Bút toán hoàn đều ghi idempotencyKey dạng "RET_...:{returnId}"; riêng cước ship hoàn của Shop
+     * không có key nên đọc từ mô tả "Yêu cầu hoàn #{id}".
+     */
+    static Integer returnIdOf(WalletTransactionType type, String idempotencyKey, String description) {
+        if (idempotencyKey != null) {
+            java.util.regex.Matcher m = RETURN_KEY.matcher(idempotencyKey);
+            if (m.matches()) return Integer.valueOf(m.group(1));
+        }
+        if ((type == WalletTransactionType.SHOP_RETURN_SHIPPING_DEDUCT
+                || type == WalletTransactionType.SHOP_RETURN_SHIPPING_REFUND) && description != null) {
+            java.util.regex.Matcher m = RETURN_DESC.matcher(description);
+            if (m.find()) return Integer.valueOf(m.group(1));
+        }
+        return null;
     }
 
     // ───────────────────────────── Tiện ích ─────────────────────────────

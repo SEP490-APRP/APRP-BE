@@ -16,6 +16,8 @@ public class WalletTransactionResponse {
     int walletId;
     String walletType;
     Integer orderId;
+    /** Mã yêu cầu hoàn trả nếu bút toán phát sinh từ đơn hoàn (orderId khi đó là đơn gốc) */
+    Integer returnId;
     String type;
     BigDecimal amount;
     BigDecimal balanceAfter;
