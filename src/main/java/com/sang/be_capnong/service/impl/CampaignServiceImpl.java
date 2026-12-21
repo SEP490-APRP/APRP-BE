@@ -556,8 +556,13 @@ public class CampaignServiceImpl implements CampaignService {
         p.setStatus(PreOrderStatus.PROCESSING);
         p.setQrCode(newPackageToken());
         p.setDeliveryZone(request != null ? request.getDeliveryZone() : null);
-        // Gán hub chặng cuối: admin chọn, không thì hub gần người mua nhất (đơn tự đến lấy không qua hub)
-        if (!isPickup(p)) p.setHub(resolveHub(p, request != null ? request.getHubId() : null));
+        // Gán hub chặng cuối: ưu tiên admin chọn, kế tiếp hub đã xếp trong chuyến xe ra hub, không thì hub gần người mua nhất
+        if (!isPickup(p)) {
+            Integer plannedHubId = request != null && request.getHubId() != null
+                    ? request.getHubId()
+                    : (hubTripService != null ? hubTripService.plannedHubIdsByOrderId(campaignId).get(p.getPreOrderId()) : null);
+            p.setHub(resolveHub(p, plannedHubId));
+        }
         p.setPackedAt(now);
         p.setUpdatedAt(now);
         PreOrder saved = preOrderRepository.save(p);
@@ -1826,10 +1831,16 @@ public class CampaignServiceImpl implements CampaignService {
                     && loc.getLastSeenAt().isAfter(LocalDateTime.now().minusMinutes(10));
             long active = preOrderRepository.findByShipper_IdOrderByUpdatedAtDesc(s.getId()).stream()
                     .filter(p -> p.getStatus() == PreOrderStatus.READY || p.getStatus() == PreOrderStatus.SHIPPING).count();
+            boolean hasActiveTask = shipperTaskGuard != null && shipperTaskGuard.hasActiveNonHubTripTask(s.getId());
+            List<String> busyTripDates = shipperTaskGuard != null
+                    ? shipperTaskGuard.busyHubTripDatesExcludingCampaign(s.getId(), campaignId)
+                    : List.of();
             shippers.add(com.sang.be_capnong.dto.response.campaign.DispatchBoardResponse.ShipperOption.builder()
                     .id(s.getId()).name(nvl(s.getFullName(), "Shipper #" + s.getId())).phone(s.getPhoneNumber())
                     .vehicleNumber(s.getVehicleNumber()).vehicleType(s.getVehicleType())
                     .vehicleCapacityKg(com.sang.be_capnong.enums.VehicleType.capacityKgOf(s.getVehicleType())).online(online).activePreOrders(active)
+                    .hasActiveDeliveryTask(hasActiveTask)
+                    .busyHubTripDates(busyTripDates)
                     .latitude(loc != null ? loc.getLatitude() : null).longitude(loc != null ? loc.getLongitude() : null)
                     .locationUpdatedAt(loc != null ? loc.getUpdatedAt() : null).build());
         }

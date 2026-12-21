@@ -137,6 +137,24 @@ public class ShipperTaskGuard {
                 shipperId, ReturnStatus.DISPUTED);
     }
 
+    public boolean hasActiveNonHubTripTask(int shipperId) {
+        boolean hasOrder = orderRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_ORDER_STATUSES);
+        boolean hasReturn = returnRequestRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_RETURN_STATUSES)
+                || hasPendingReturnDispute(shipperId);
+        boolean hasPreOrder = preOrderRepository.existsByShipper_IdAndStatusIn(shipperId, ACTIVE_PRE_ORDER_STATUSES);
+        return hasOrder || hasReturn || hasPreOrder || hasPendingDamagedReturn(shipperId);
+    }
+
+    public List<String> busyHubTripDatesExcludingCampaign(int shipperId, int excludeCampaignId) {
+        LocalDate today = LocalDate.now(com.sang.be_capnong.BE_CapNong.VN_ZONE);
+        return hubTripRepository.findByDriver_IdAndStatusIn(shipperId, ACTIVE_HUB_TRIP_STATUSES).stream()
+                .filter(t -> t.getCampaign() == null || t.getCampaign().getCampaignId() != excludeCampaignId)
+                .map(t -> isExecutingHubTrip(t, today) ? "EXECUTING"
+                        : (t.getPickupDate() != null ? t.getPickupDate().toString() : "ANY"))
+                .distinct()
+                .toList();
+    }
+
     public void ensureCanAccept(int shipperId, TaskKind target) {
         ensureCanAccept(shipperId, target, null, null, null);
     }
