@@ -33,6 +33,9 @@ public interface HubTripService {
 
     Map<Integer, String> hubStagesByOrderId(int campaignId);
 
+    /** Hub đã xếp cho từng đơn trên các chuyến xe chưa huỷ của chiến dịch (preOrderId -> hubId) */
+    Map<Integer, Integer> plannedHubIdsByOrderId(int campaignId);
+
     Set<Integer> orderIdsArrived(int campaignId);
 
     Set<Integer> orderIdsOnTheWay(int campaignId);

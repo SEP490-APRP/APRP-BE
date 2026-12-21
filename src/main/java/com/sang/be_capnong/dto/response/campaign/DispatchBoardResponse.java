@@ -59,6 +59,10 @@ public class DispatchBoardResponse {
         boolean online;
         /** Số đơn chiến dịch đang cầm (chưa giao xong) */
         long activePreOrders;
+        /** Đang giữ đơn thường / đơn hoàn / đơn chiến dịch khác chưa hoàn tất */
+        boolean hasActiveDeliveryTask;
+        /** Các ngày lấy hàng của chuyến xe tải ở chiến dịch khác ("EXECUTING" hoặc "ANY" nếu đang chạy / chưa cố định ngày) */
+        List<String> busyHubTripDates;
         /** Vị trí gần nhất shipper báo về (null nếu chưa có) và thời điểm báo */
         Double latitude;
         Double longitude;

@@ -210,8 +210,17 @@ public class HubTripServiceImpl implements HubTripService {
                             if (po == null || po.getCampaign() == null || po.getCampaign().getCampaignId() != campaignId) {
                                 throw new AppException(ErrorCode.CAMPAIGN_INVALID_DATA);
                             }
-                            if (s.getHubId() != null && po.getHub() != null && !Objects.equals(s.getHubId(), po.getHub().getHubId())) {
-                                throw new AppException(ErrorCode.CAMPAIGN_INVALID_DATA);
+                            if (s.getHubId() != null && (po.getHub() == null || !Objects.equals(s.getHubId(), po.getHub().getHubId()))) {
+                                if (po.getHub() != null
+                                        && po.getStatus() != PreOrderStatus.DEPOSIT_PAID
+                                        && po.getStatus() != PreOrderStatus.PROCESSING) {
+                                    throw new AppException(ErrorCode.CAMPAIGN_INVALID_DATA);
+                                }
+                                com.sang.be_capnong.entity.DeliveryHub targetHub = hubRepository.findById(s.getHubId())
+                                        .orElseThrow(() -> new AppException(ErrorCode.CAMPAIGN_INVALID_DATA));
+                                po.setHub(targetHub);
+                                po.setUpdatedAt(now);
+                                preOrderRepository.save(po);
                             }
                             cleanOrderIds.add(oid);
                         }
@@ -350,6 +359,21 @@ public class HubTripServiceImpl implements HubTripService {
                     if (!"AT_HUB".equals(existing)) {
                         map.put(oid, stage);
                     }
+                }
+            }
+        }
+        return map;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<Integer, Integer> plannedHubIdsByOrderId(int campaignId) {
+        Map<Integer, Integer> map = new java.util.HashMap<>();
+        for (HubTrip t : tripRepository.findByCampaign_CampaignIdAndStatusNotOrderByTripNoAsc(campaignId, HubTripStatus.CANCELLED)) {
+            for (HubTripStop s : readStops(t.getStopsJson())) {
+                if (s.getHubId() == null || s.getOrderIds() == null) continue;
+                for (Integer oid : s.getOrderIds()) {
+                    if (oid != null) map.putIfAbsent(oid, s.getHubId());
                 }
             }
         }
