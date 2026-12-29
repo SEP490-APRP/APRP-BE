@@ -80,7 +80,7 @@ docker-compose up -d
 #### Bước 2: Cấu hình Môi trường (`.env`)
 Tạo hoặc kiểm tra file `.env` tại thư mục gốc của dự án với các cấu hình bí mật như JWT:
 ```env
-JWT_SIGNER_KEY=QArxkDscJw8ogDUNNKhwlvtbLR96CtEIgDbUzkkeN+iqXg6ucLvwU/LPkDVxHpzM
+JWT_SIGNER_KEY=your_jwt_signer_key
 JWT_VALID_DURATION=3600
 JWT_REFRESHABLE_DURATION=360000
 ```

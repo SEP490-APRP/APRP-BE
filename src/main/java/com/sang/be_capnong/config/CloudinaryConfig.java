@@ -14,10 +14,10 @@ public class CloudinaryConfig {
     @Value("${cloudinary.cloud-name:dkfolzb8m}")
     private String cloudName;
 
-    @Value("${cloudinary.api-key:336641818692124}")
+    @Value("${cloudinary.api-key:}")
     private String apiKey;
 
-    @Value("${cloudinary.api-secret:rTM22iLVUkrYqTHcb-G_hOGqunU}")
+    @Value("${cloudinary.api-secret:}")
     private String apiSecret;
 
     @Bean

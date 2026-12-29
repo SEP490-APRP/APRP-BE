@@ -21,9 +21,9 @@ Tài liệu này tổng hợp toàn bộ các công việc đã thực hiện tr
 # ===============================
 # PAYOS PAYMENT GATEWAY
 # ===============================
-PAYOS_CLIENT_ID=f7a9ffab-552f-4940-a7b0-10cb6993b071
-PAYOS_API_KEY=f9d8e4bc-75cc-4533-bec2-83125b6d1535
-PAYOS_CHECKSUM_KEY=22eb8ca119e9fa9bb913517b535217a6739ee0e727bec2a82d809f79e0a35eb6
+PAYOS_CLIENT_ID=your_payos_client_id
+PAYOS_API_KEY=your_payos_api_key
+PAYOS_CHECKSUM_KEY=your_payos_checksum_key
 # URL FE để PayOS redirect sau khi thanh toán
 PAYOS_RETURN_URL=http://localhost:3000/payment/result
 PAYOS_CANCEL_URL=http://localhost:3000/payment/result
@@ -33,19 +33,19 @@ PAYOS_CANCEL_URL=http://localhost:3000/payment/result
 # ===============================
 # Lấy tại https://aistudio.google.com/app/apikey
 # Thêm nhiều key để tự động rotate khi hết quota
-GEMINI_KEY_1=AQ.Ab8RN6Ko1UC0QqeCnFkVyYlegoFNYCtcfdSI7Vu5-IeEzps-bQ
-GEMINI_KEY_2=AQ.Ab8RN6KCDCTMsv3xekY5r8Muf4-tR7GyUv7oJuZLGDLSMBowDg
-GEMINI_KEY_3=AQ.Ab8RN6K8EQ_6X0SzZuhakaMRn14mvpMo32y2gHWAt3Vswa3bSA
-GEMINI_KEY_4=AQ.Ab8RN6IBQKwEhOrBGqHmUqW038dqKswHUYBW1xKUN-WHFM-ipQ
-GEMINI_KEY_5=AQ.Ab8RN6KPZtw413uHJFsR-YS-2_ATX6ecswTloJqWILuIcWMW0A
-GEMINI_KEY_6=AQ.Ab8RN6KF4r7hZkx6SsbTL6BaExaAWL9CZxw5FyFnPtD31n0-aA
-GEMINI_KEY_7=AQ.Ab8RN6I10JulVGpQspw-mM6-
-GEMINI_KEY_8=AIwSrdAkcBaqraZlCPiR0YrITQ
-GEMINI_KEY_9=AQ.Ab8RN6IQDaCV8RnR0utG3mvadgAcvW-gdnhFROTwxqrMj2_qxQ
-GEMINI_KEY_10=AQ.Ab8RN6K5EIduWVFMK2sqigkcNJ1WPN-Io8UhaErai86iP5MsUA
-GEMINI_KEY_11=AQ.Ab8RN6IsQcx6jmX7Y8_LH0ri600zIv1Tut-vJewJ18qL0FceZg
-GEMINI_KEY_12=AQ.Ab8RN6LcMGH6rGynrQH-6J9z45DGaAqGOh-tr985HCNdyAxqiw
-GEMINI_KEY_13=AQ.Ab8RN6IQDaCV8RnR0utG3mvadgAcvW-gdnhFROTwxqrMj2_qxQ
+GEMINI_KEY_1=your_gemini_api_key_1
+GEMINI_KEY_2=your_gemini_api_key_2
+GEMINI_KEY_3=your_gemini_api_key_3
+GEMINI_KEY_4=your_gemini_api_key_4
+GEMINI_KEY_5=your_gemini_api_key_5
+GEMINI_KEY_6=your_gemini_api_key_6
+GEMINI_KEY_7=your_gemini_api_key_7
+GEMINI_KEY_8=your_gemini_api_key_8
+GEMINI_KEY_9=your_gemini_api_key_9
+GEMINI_KEY_10=your_gemini_api_key_10
+GEMINI_KEY_11=your_gemini_api_key_11
+GEMINI_KEY_12=your_gemini_api_key_12
+GEMINI_KEY_13=your_gemini_api_key_13
 ```
 
 ---
